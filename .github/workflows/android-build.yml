@@ -3,7 +3,9 @@ name: Android APK
 on:
   push:
     branches: [main]
+    paths-ignore: ["vidgrab-pc/**", ".github/workflows/windows-build.yml"]
   pull_request:
+    paths-ignore: ["vidgrab-pc/**"]
   workflow_dispatch:
 
 jobs:

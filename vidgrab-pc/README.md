@@ -1,0 +1,37 @@
+# VidGrab — video downloader for Windows
+
+A desktop app (Windows 10/11) in the spirit of VidMate: paste a link or search, pick a quality, and download.
+It is a friendly window around [yt-dlp](https://github.com/yt-dlp/yt-dlp) and ffmpeg, so it works with
+YouTube, Facebook, Instagram, TikTok, X/Twitter, Vimeo, Dailymotion, SoundCloud, Reddit, Twitch and
+[~1,000 other sites](https://github.com/yt-dlp/yt-dlp/blob/master/supportedsites.md).
+
+## Features
+- **Paste any link** (or drag a link onto the window) — single videos and whole **playlists** (choose which videos)
+- **Search** YouTube inside the app, with category shortcuts (Trending, Music, Gaming, News…)
+- **Clipboard detection** — copy a link anywhere and VidGrab offers to download it
+- **Video up to 4K** (MP4) with quality choice, or **audio only** as MP3 / M4A (with cover art and tags)
+- **Download manager**: queue, several downloads at once, progress/speed/ETA, **pause / resume / cancel / retry**
+- **Schedule** a download to start at a given time
+- **Many links at once** (batch paste)
+- **Subtitles** (.srt), **speed limit**, **use your browser's login** for private / age-restricted videos
+- **Library** of finished downloads with a **built-in video/audio player** (speed control, fullscreen), open folder, delete
+- Dark / light theme, one-click **engine update** when a site changes
+
+> Use it for videos you have the right to save. Downloading from some sites may go against their terms of service.
+
+## Get the Windows app
+Every push builds it on GitHub Actions:
+
+1. Open the repo's **Actions** tab → latest **Windows build** run.
+2. Download the **VidGrab-windows** artifact and unzip it anywhere (e.g. `C:\Tools\VidGrab`).
+3. Run `VidGrab.exe`. (Windows SmartScreen may warn because the app is unsigned: *More info → Run anyway*.)
+
+Downloads go to `Downloads\VidGrab` by default (change it in **Settings**).
+If a site stops working, open **Settings → Update downloader engine**.
+
+## Run from source
+```
+pip install -r requirements-dev.txt
+python main.py
+python -m pytest tests
+```
