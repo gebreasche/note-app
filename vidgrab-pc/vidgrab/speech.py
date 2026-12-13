@@ -3,6 +3,7 @@
 Only short clips near candidate chapter breaks are listened to, never the whole book.
 """
 import re
+import shutil
 import subprocess
 import tempfile
 import threading
@@ -23,13 +24,14 @@ HEADING_RE = re.compile(
 
 def find_whisper():
     """-> (exe, model) or None."""
-    exe = find_tool("whisper-cli") or find_tool("main")
+    name = "whisper-cli.exe" if IS_WINDOWS else "whisper-cli"
+    exe = None
+    for d in (app_dir() / "bin" / "whisper", app_dir() / "whisper", app_dir() / "bin", app_dir()):
+        if (d / name).is_file():
+            exe = str(d / name)
+            break
     if not exe:
-        for d in (app_dir() / "bin" / "whisper", app_dir() / "whisper"):
-            p = d / ("whisper-cli.exe" if IS_WINDOWS else "whisper-cli")
-            if p.exists():
-                exe = str(p)
-                break
+        exe = shutil.which("whisper-cli")
     if not exe:
         return None
     for d in (app_dir() / "bin" / "models", app_dir() / "models", app_dir() / "bin" / "whisper"):
