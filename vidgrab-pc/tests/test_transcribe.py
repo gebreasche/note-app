@@ -89,6 +89,7 @@ def test_plan_segments_no_pauses_and_long():
 def test_pick_languages_restricts_and_carries_over():
     det = [("en", .9), ("fr", .4), ("am", .8), ("so", .5)]
     assert tr.pick_languages(det) == ["en", "en", "am", "am"]
+    assert tr.pick_languages([(None, 0), ("fr", .4), ("am", .8)]) == ["auto", "auto", "am"]
 
 
 def test_clean_drops_empty_and_loops():

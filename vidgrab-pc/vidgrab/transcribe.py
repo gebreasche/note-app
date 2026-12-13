@@ -172,13 +172,13 @@ def detect_languages(exe, model, files, cwd, job: Job):
     res = []
     for k in range(0, len(files), BATCH):
         chunk = files[k:k + BATCH]
-        rc, out = _run([exe, "-m", model, "-dl", "-t", str(_threads()), "-np"] + sum([["-f", f] for f in chunk], []),
+        rc, out = _run([exe, "-m", model, "-dl", "-t", str(_threads())] + sum([["-f", f] for f in chunk], []),
                        job, cwd)
         found = [(m.group(1).lower(), float(m.group(2))) for m in _DET.finditer(out)]
         if len(found) != len(chunk):      # old/odd builds: ask one file at a time
             found = []
             for f in chunk:
-                rc, out = _run([exe, "-m", model, "-dl", "-t", str(_threads()), "-np", "-f", f], job, cwd)
+                rc, out = _run([exe, "-m", model, "-dl", "-t", str(_threads()), "-f", f], job, cwd)
                 m = _DET.search(out)
                 found.append((m.group(1).lower(), float(m.group(2))) if m else (None, 0.0))
         res += found
@@ -186,8 +186,9 @@ def detect_languages(exe, model, files, cwd, job: Job):
 
 
 def pick_languages(detected, allowed=MIXED_LANGS):
-    """Keep only allowed languages; unsure / other pieces take the language of the previous piece."""
-    langs, last = [], allowed[0]
+    """Keep only allowed languages; unsure / other pieces take the language of the previous piece.
+    Before any piece is recognised they are left to the main model's own detection ('auto')."""
+    langs, last = [], "auto"
     for code, _p in detected:
         if code in allowed:
             last = code

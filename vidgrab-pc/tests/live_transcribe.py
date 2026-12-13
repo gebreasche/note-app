@@ -54,6 +54,8 @@ def main():
         print(f"{mode}: {[(round(s.start, 1), s.lang, s.text) for s in segs]}")
         if "storm" not in text.lower():
             bad.append(mode)
+        if mode == tr.MODE_MIXED and not all(s.lang == "en" for s in segs):
+            bad.append("mixed mode mislabelled English as " + str({s.lang for s in segs}))
     paths, _ = tr.transcribe_file(say, tmp, tr.MODE_EN, "", label, "transcribe", ["TXT", "SRT", "VTT", "DOCX"], Job())
     print("written:", [Path(p).name for p in paths])
     try:
