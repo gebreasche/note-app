@@ -1,6 +1,6 @@
 import sys
 
-from PySide6.QtGui import QIcon
+from PySide6.QtGui import QFont, QIcon
 from PySide6.QtWidgets import QApplication
 
 from vidgrab.gui import MainWindow, apply_theme
@@ -11,6 +11,7 @@ from vidgrab.paths import app_dir, data_dir
 def main():
     app = QApplication(sys.argv)
     app.setStyle("Fusion")
+    app.setFont(QFont("Segoe UI", 10))
     icon = app_dir() / "assets" / "icon.png"
     if icon.exists():
         app.setWindowIcon(QIcon(str(icon)))

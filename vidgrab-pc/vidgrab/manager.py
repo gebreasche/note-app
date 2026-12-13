@@ -34,6 +34,7 @@ class Settings:
     cookies_browser: str = "none"
     theme: str = "dark"
     watch_clipboard: bool = True
+    incognito: bool = True        # keep no history: nothing about downloads is saved to disk
 
     @classmethod
     def load(cls, path: Path):
@@ -75,6 +76,7 @@ class Item:
     filepath: str = ""
     error: str = ""
     added: float = field(default_factory=time.time)
+    stage: str = ""               # temp folder holding partial files
 
     def to_dict(self):
         return asdict(self)
@@ -95,6 +97,9 @@ class Manager:
 
     # ---- persistence -------------------------------------------------
     def _load(self):
+        if self.settings.incognito:
+            self._forget_state()
+            return
         try:
             raw = json.loads(self.state_path.read_text(encoding="utf-8"))
         except Exception:
@@ -107,7 +112,16 @@ class Manager:
                 it.speed = it.eta = 0
             self.items.append(it)
 
+    def _forget_state(self):
+        try:
+            self.state_path.unlink()
+        except OSError:
+            pass
+
     def _save(self):
+        if self.settings.incognito:
+            self._forget_state()      # incognito: never write the download list to disk
+            return
         with self.lock:
             data = [i.to_dict() for i in self.items]
         tmp = self.state_path.with_suffix(".tmp")
@@ -180,6 +194,8 @@ class Manager:
                 pass
         with self.lock:
             self.items = [i for i in self.items if i.id != item_id]
+        if it.status != "done" and (it.status in ACTIVE or self.settings.incognito):
+            threading.Timer(1.5, self._wipe_stage, args=(it,)).start()
         self._touch()
 
     def pause_all(self):
@@ -196,11 +212,47 @@ class Manager:
             self.items = [i for i in self.items if i.status not in ("cancelled",)]
         self._touch()
 
+    def clear_done(self):
+        """Remove finished downloads from the list (the files stay on disk)."""
+        with self.lock:
+            self.items = [i for i in self.items if i.status != "done"]
+        self._touch()
+
+    def clear_all(self):
+        """Forget everything: stop all downloads, delete partial files, empty the lists."""
+        for it in list(self.items):
+            self.remove(it.id)
+            self._wipe_stage(it)
+        self._touch()
+
+    def set_incognito(self, on: bool):
+        self.settings.incognito = on
+        if on:
+            self._forget_state()
+        else:
+            self._touch()
+
+    @staticmethod
+    def _wipe_stage(it):
+        if it.stage and it.status != "done":
+            shutil.rmtree(it.stage, ignore_errors=True)
+
     def shutdown(self):
         self._closing = True
-        for item_id in list(self._procs):
+        procs = list(self._procs.items())
+        for item_id, proc in procs:
             self._stop[item_id] = "pause"
             self._kill(item_id)
+        for _, proc in procs:
+            try:
+                proc.wait(timeout=5)
+            except Exception:
+                pass
+        if self.settings.incognito:
+            for it in list(self.items):
+                self._wipe_stage(it)      # no leftovers of unfinished downloads
+            self._forget_state()
+            return
         try:
             self._save()
         except Exception:
@@ -246,6 +298,7 @@ class Manager:
         try:
             folder.mkdir(parents=True, exist_ok=True)
             stage = folder / (".part-" + it.id)
+            it.stage = str(stage)
             args = engine.build_download_args(it, self.settings, stage)
             proc = engine.start_process(args, it.url)
         except Exception as e:

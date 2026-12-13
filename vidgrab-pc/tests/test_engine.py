@@ -46,7 +46,7 @@ def test_extract_urls():
 
 
 def test_download_video_and_audio(server, tmp_path):
-    s = Settings(folder=str(tmp_path / "out"))
+    s = Settings(folder=str(tmp_path / "out"), incognito=False)
     m = Manager(s, tmp_path / "state.json")
     v = m.add(server, kind="Video (MP4)", quality="720p")
     a = m.add(server, kind="Audio (MP3)")
@@ -72,3 +72,20 @@ def test_cancel_and_error(tmp_path):
     m.cancel(bad.id)
     wait(m, bad, ("cancelled", "error"))
     m.shutdown()
+
+
+def test_incognito_keeps_no_history(server, tmp_path):
+    s = Settings(folder=str(tmp_path / "out"), incognito=True)
+    state = tmp_path / "state.json"
+    state.write_text("[]")                      # a leftover file from before must be removed
+    m = Manager(s, state)
+    it = m.add(server, kind="Video (MP4)", quality="360p")
+    wait(m, it, ("done", "error"))
+    assert it.status == "done", it.error
+    time.sleep(1.2)
+    assert not state.exists()                   # nothing was written while running
+    assert Path(it.filepath).exists()           # but the downloaded file is there
+    m.shutdown()
+    assert not state.exists()
+    assert Manager(s, state).items == []        # a new session starts empty
+    assert not any(p.name.startswith(".part-") for p in (tmp_path / "out").iterdir())

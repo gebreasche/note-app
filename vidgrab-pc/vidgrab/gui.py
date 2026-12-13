@@ -7,17 +7,17 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from PySide6.QtCore import Qt, QTime, QTimer
-from PySide6.QtGui import QDesktopServices, QGuiApplication
+from PySide6.QtGui import QDesktopServices, QGuiApplication, QPixmap
 from PySide6.QtCore import QUrl
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QFrame,
     QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMainWindow, QMenu, QMessageBox, QPlainTextEdit,
-    QProgressBar, QPushButton, QScrollArea, QSpinBox, QTabWidget, QTimeEdit, QVBoxLayout, QWidget,
+    QProgressBar, QPushButton, QScrollArea, QSpinBox, QStackedWidget, QTimeEdit, QVBoxLayout, QWidget,
 )
 
 from . import engine
 from .manager import Manager, Settings
-from .paths import IS_WINDOWS, data_dir
+from .paths import IS_WINDOWS, app_dir, data_dir
 from .player import PlayerDialog
 from .theme import stylesheet
 from .widgets import ElidedLabel, fmt_size, fmt_time, load_thumb, run_bg
@@ -145,6 +145,8 @@ class DownloadRow(QFrame):
             self.b1.setText("Pause" if running else ("Retry" if s in ("error", "cancelled") else "Resume"))
             self.b2.setVisible(s not in ("cancelled",))
             self.b2.setText("Cancel")
+            self.b2.setObjectName("danger")
+            self.b2.style().unpolish(self.b2); self.b2.style().polish(self.b2)
             self.b3.setVisible(not running)
 
 
@@ -271,6 +273,37 @@ class BatchDialog(QDialog):
         lay.addWidget(bb)
 
 
+class SideTabs:
+    """Sidebar navigation that drives a stack of pages (same small API as a QTabWidget)."""
+
+    def __init__(self, nav_layout):
+        self.nav = nav_layout
+        self.first = nav_layout.count()   # nav buttons go here, above the stretch
+        self.stack = QStackedWidget()
+        self.buttons = []
+
+    def addTab(self, widget, label):  # noqa: N802
+        i = len(self.buttons)
+        b = QPushButton(label)
+        b.setObjectName("nav")
+        b.setCheckable(True)
+        b.setCursor(Qt.PointingHandCursor)
+        b.clicked.connect(lambda _=False, i=i: self.setCurrentIndex(i))
+        self.nav.insertWidget(self.first + i, b)
+        self.buttons.append(b)
+        self.stack.addWidget(widget)
+        if i == 0:
+            b.setChecked(True)
+
+    def setCurrentIndex(self, i):  # noqa: N802
+        self.stack.setCurrentIndex(i)
+        for n, b in enumerate(self.buttons):
+            b.setChecked(n == i)
+
+    def setTabText(self, i, text):  # noqa: N802
+        self.buttons[i].setText(text)
+
+
 # -------------------------------------------------------------- main window
 class MainWindow(QMainWindow):
     def __init__(self, settings: Settings, manager: Manager):
@@ -286,15 +319,79 @@ class MainWindow(QMainWindow):
 
         root = QWidget()
         self.setCentralWidget(root)
-        v = QVBoxLayout(root)
+        outer = QHBoxLayout(root)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
 
-        # --- add bar
-        bar = QHBoxLayout()
+        # --- sidebar
+        side = QFrame()
+        side.setObjectName("sidebar")
+        side.setFixedWidth(210)
+        sl = QVBoxLayout(side)
+        sl.setContentsMargins(14, 18, 14, 14)
+        sl.setSpacing(4)
+        brand = QHBoxLayout()
+        logo = QLabel()
+        icon = app_dir() / "assets" / "icon.png"
+        if icon.exists():
+            logo.setPixmap(QPixmap(str(icon)).scaled(38, 38, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+        names = QVBoxLayout()
+        names.setSpacing(0)
+        b1 = QLabel("VidGrab")
+        b1.setObjectName("brand")
+        b2 = QLabel("Video downloader")
+        b2.setObjectName("tagline")
+        names.addWidget(b1)
+        names.addWidget(b2)
+        brand.addWidget(logo)
+        brand.addLayout(names)
+        brand.addStretch(1)
+        sl.addLayout(brand)
+        sl.addSpacing(18)
+        self.tabs = SideTabs(sl)
+        sl.addStretch(1)
+        self.incog = QPushButton()
+        self.incog.setObjectName("incog")
+        self.incog.setCheckable(True)
+        self.incog.setCursor(Qt.PointingHandCursor)
+        self.incog.setChecked(settings.incognito)
+        self.incog.toggled.connect(self._set_incognito)
+        sl.addWidget(self.incog)
+        outer.addWidget(side)
+
+        # --- main column
+        main = QWidget()
+        v = QVBoxLayout(main)
+        v.setContentsMargins(22, 20, 22, 10)
+        v.setSpacing(12)
+        outer.addWidget(main, 1)
+
+        hero = QFrame()
+        hero.setObjectName("hero")
+        hv = QVBoxLayout(hero)
+        hv.setContentsMargins(16, 14, 16, 14)
+        hv.setSpacing(10)
+        row1 = QHBoxLayout()
         self.url = QLineEdit()
-        self.url.setPlaceholderText("Paste a video / playlist link here (YouTube, Facebook, Instagram, TikTok, X, Vimeo…)")
+        self.url.setObjectName("hero")
+        self.url.setClearButtonEnabled(True)
+        self.url.setPlaceholderText("Paste a video or playlist link…  (YouTube, Facebook, Instagram, TikTok, X, Vimeo…)")
         self.url.returnPressed.connect(self.on_add)
         paste = QPushButton("Paste")
+        paste.setToolTip("Paste the link you copied")
         paste.clicked.connect(lambda: self.url.setText(QGuiApplication.clipboard().text().strip()))
+        add = QPushButton("⬇  Download")
+        add.setObjectName("primary")
+        add.setProperty("class", "big")
+        add.setStyleSheet("padding: 13px 26px; font-size: 15px; border-radius: 12px;")
+        add.clicked.connect(self.on_add)
+        row1.addWidget(self.url, 1)
+        row1.addWidget(paste)
+        row1.addWidget(add)
+        hv.addLayout(row1)
+
+        row2 = QHBoxLayout()
+        row2.setSpacing(8)
         self.kind = QComboBox()
         self.kind.addItems(engine.KINDS)
         self.kind.setCurrentText(settings.default_kind)
@@ -302,20 +399,25 @@ class MainWindow(QMainWindow):
         self.quality.addItems(engine.QUALITIES)
         self.quality.setCurrentText(settings.default_quality)
         self.kind.currentTextChanged.connect(self._kind_changed)
-        self.sched = QCheckBox("Start at")
+        self.sched = QCheckBox("Start later at")
         self.when = QTimeEdit(QTime.currentTime().addSecs(3600))
         self.when.setDisplayFormat("HH:mm")
         self.when.setEnabled(False)
         self.sched.toggled.connect(self.when.setEnabled)
-        add = QPushButton("⬇  Download")
-        add.setObjectName("primary")
-        add.clicked.connect(self.on_add)
-        batch = QPushButton("Many links…")
+        batch = QPushButton("Add many links…")
         batch.clicked.connect(self.on_batch)
-        for w in (self.url, paste, self.kind, self.quality, self.sched, self.when, batch, add):
-            bar.addWidget(w)
-        bar.setStretch(0, 1)
-        v.addLayout(bar)
+        lbl = QLabel("Save as")
+        lbl.setObjectName("sub")
+        row2.addWidget(lbl)
+        row2.addWidget(self.kind)
+        row2.addWidget(self.quality)
+        row2.addSpacing(14)
+        row2.addWidget(self.sched)
+        row2.addWidget(self.when)
+        row2.addStretch(1)
+        row2.addWidget(batch)
+        hv.addLayout(row2)
+        v.addWidget(hero)
 
         # --- clipboard banner
         self.banner = QFrame()
@@ -333,14 +435,14 @@ class MainWindow(QMainWindow):
         self.banner.hide()
         v.addWidget(self.banner)
 
-        # --- tabs
-        self.tabs = QTabWidget()
-        v.addWidget(self.tabs, 1)
+        # --- pages
+        v.addWidget(self.tabs.stack, 1)
         self._build_search_tab()
         self._build_downloads_tab()
         self._build_library_tab()
         self._build_settings_tab()
         self._kind_changed(self.kind.currentText())
+        self._update_incognito_ui()
 
         self.statusBar().showMessage("Ready")
         QGuiApplication.clipboard().dataChanged.connect(self._clipboard_changed)
@@ -386,12 +488,12 @@ class MainWindow(QMainWindow):
         sites.addStretch(1)
         lay.addLayout(sites)
         self.search_area, self.search_lay = scroll_area()
-        self.search_hint = QLabel("Search above, or pick a category. You can also paste any link in the bar at the top.")
+        self.search_hint = QLabel("🔍\n\nSearch for a video or song, or pick a category.\nYou can also paste any link in the box above.")
         self.search_hint.setObjectName("empty")
         self.search_hint.setAlignment(Qt.AlignCenter)
         self.search_lay.insertWidget(0, self.search_hint)
         lay.addWidget(self.search_area, 1)
-        self.tabs.addTab(w, "Search")
+        self.tabs.addTab(w, "🔍   Discover")
 
     def _build_downloads_tab(self):
         w = QWidget()
@@ -400,20 +502,24 @@ class MainWindow(QMainWindow):
         self.total_lbl = QLabel("")
         self.total_lbl.setObjectName("sub")
         pa, ra, cc = QPushButton("Pause all"), QPushButton("Resume all"), QPushButton("Clear cancelled")
+        wipe = QPushButton("Cancel all")
+        wipe.setObjectName("danger")
+        wipe.setToolTip("Stop everything and delete the unfinished files")
+        wipe.clicked.connect(self._confirm_clear_all)
         pa.clicked.connect(self.manager.pause_all)
         ra.clicked.connect(self.manager.resume_all)
         cc.clicked.connect(self.manager.clear_finished)
         row.addWidget(self.total_lbl, 1)
-        for b in (pa, ra, cc):
+        for b in (pa, ra, cc, wipe):
             row.addWidget(b)
         lay.addLayout(row)
         self.dl_area, self.dl_lay = scroll_area()
-        self.dl_empty = QLabel("No active downloads.\nPaste a link above to start.")
+        self.dl_empty = QLabel("⬇\n\nNo downloads yet.\nPaste a link above and press Download.")
         self.dl_empty.setObjectName("empty")
         self.dl_empty.setAlignment(Qt.AlignCenter)
         self.dl_lay.insertWidget(0, self.dl_empty)
         lay.addWidget(self.dl_area, 1)
-        self.tabs.addTab(w, "Downloads")
+        self.tabs.addTab(w, "⬇   Downloads")
 
     def _build_library_tab(self):
         w = QWidget()
@@ -424,16 +530,20 @@ class MainWindow(QMainWindow):
         of = QPushButton("Open download folder")
         of.clicked.connect(lambda: (Path(self.settings.folder).mkdir(parents=True, exist_ok=True),
                                     open_path(self.settings.folder)))
+        cl = QPushButton("Clear list")
+        cl.setToolTip("Remove these entries from the list (your files are kept)")
+        cl.clicked.connect(self.manager.clear_done)
         row.addWidget(self.lib_lbl, 1)
+        row.addWidget(cl)
         row.addWidget(of)
         lay.addLayout(row)
         self.lib_area, self.lib_lay = scroll_area()
-        self.lib_empty = QLabel("Finished downloads will show up here.")
+        self.lib_empty = QLabel("📁\n\nFinished downloads from this session show up here.")
         self.lib_empty.setObjectName("empty")
         self.lib_empty.setAlignment(Qt.AlignCenter)
         self.lib_lay.insertWidget(0, self.lib_empty)
         lay.addWidget(self.lib_area, 1)
-        self.tabs.addTab(w, "Library")
+        self.tabs.addTab(w, "📁   Library")
 
     def _build_settings_tab(self):
         w = QWidget()
@@ -477,10 +587,15 @@ class MainWindow(QMainWindow):
         form.addRow("Use logins from browser", self.f_cookies)
 
         self.f_theme = QComboBox()
-        self.f_theme.addItems(["dark", "light", "system"])
+        self.f_theme.addItems(["dark", "light"])
         self.f_theme.setCurrentText(s.theme)
         self.f_theme.currentTextChanged.connect(self._apply_settings)
         form.addRow("Theme", self.f_theme)
+
+        self.f_incog = QCheckBox("Incognito — keep no history (list, library and unfinished downloads are not saved)")
+        self.f_incog.setChecked(s.incognito)
+        self.f_incog.toggled.connect(self._set_incognito)
+        form.addRow("Privacy", self.f_incog)
 
         self.f_clip = QCheckBox("Offer to download links I copy")
         self.f_clip.setChecked(s.watch_clipboard)
@@ -502,7 +617,7 @@ class MainWindow(QMainWindow):
         note.setWordWrap(True)
         lay.addWidget(note)
         lay.addStretch(1)
-        self.tabs.addTab(w, "Settings")
+        self.tabs.addTab(w, "⚙   Settings")
         run_bg(engine.version, lambda t: self.ver.setText(f"yt-dlp version: {t}"))
 
     # ---- settings
@@ -543,6 +658,31 @@ class MainWindow(QMainWindow):
             QMessageBox.warning(self, "Update", msg)
 
         run_bg(engine.update, ok, err)
+
+    def _set_incognito(self, on):
+        self.manager.set_incognito(on)
+        self.settings.incognito = on
+        self.settings.save(data_dir() / "settings.json")
+        self.f_incog.blockSignals(True)
+        self.f_incog.setChecked(on)
+        self.f_incog.blockSignals(False)
+        self._update_incognito_ui()
+        self.status("Incognito is ON — nothing about your downloads is remembered." if on
+                    else "Incognito is OFF — your download list is saved between sessions.")
+
+    def _update_incognito_ui(self):
+        on = self.settings.incognito
+        self.incog.blockSignals(True)
+        self.incog.setChecked(on)
+        self.incog.blockSignals(False)
+        self.incog.setText("🕶  Incognito: ON" if on else "Incognito: OFF")
+        self.incog.setToolTip("ON: no history. The download list and library are never saved and "
+                              "unfinished downloads are deleted when you quit.\nYour finished files stay in your folder.")
+
+    def _confirm_clear_all(self):
+        n = len([i for i in self.manager.items if i.status != "done"])
+        if n and QMessageBox.question(self, "Cancel all", f"Stop and delete {n} unfinished download(s)?") == QMessageBox.Yes:
+            self.manager.clear_all()
 
     def _kind_changed(self, text):
         self.quality.setEnabled(text.startswith("Video"))
@@ -708,8 +848,8 @@ class MainWindow(QMainWindow):
         self.total_lbl.setText(
             f"{len(active)} active · {len(dl)} in list" + (f" · {fmt_size(speed)}/s" if speed else ""))
         self.lib_lbl.setText(f"{len(lib)} downloaded · saved in {self.settings.folder}")
-        self.tabs.setTabText(1, f"Downloads ({len(dl)})" if dl else "Downloads")
-        self.tabs.setTabText(2, f"Library ({len(lib)})" if lib else "Library")
+        self.tabs.setTabText(1, f"⬇   Downloads ({len(dl)})" if dl else "⬇   Downloads")
+        self.tabs.setTabText(2, f"📁   Library ({len(lib)})" if lib else "📁   Library")
 
     def _sync(self, key, layout, items, cls, update=True):
         rows = self._rows[key]
@@ -732,7 +872,9 @@ class MainWindow(QMainWindow):
         if active:
             r = QMessageBox.question(
                 self, "Quit VidGrab",
-                f"{len(active)} download(s) are in progress. They will be paused and can be resumed next time.\n\nQuit?")
+                f"{len(active)} download(s) are still in progress.\n\n" + (
+                    "Incognito is ON, so unfinished downloads will be deleted." if self.settings.incognito
+                    else "They will be paused and can be resumed next time.") + "\n\nQuit?")
             if r != QMessageBox.Yes:
                 e.ignore()
                 return
@@ -742,9 +884,4 @@ class MainWindow(QMainWindow):
 
 
 def apply_theme(theme: str):
-    app = QApplication.instance()
-    if theme == "system":
-        dark = QGuiApplication.styleHints().colorScheme() == Qt.ColorScheme.Dark
-    else:
-        dark = theme == "dark"
-    app.setStyleSheet(stylesheet(dark))
+    QApplication.instance().setStyleSheet(stylesheet(theme if theme in ("dark", "light") else "dark"))

@@ -39,7 +39,7 @@ def _base():
 
 
 def _common(cookies_browser="none"):
-    args = ["--ignore-config", "--no-colors", "--no-warnings"]
+    args = ["--ignore-config", "--no-colors", "--no-warnings", "--no-cache-dir"]
     if cookies_browser and cookies_browser != "none":
         args += ["--cookies-from-browser", cookies_browser]
     return args

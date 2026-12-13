@@ -15,7 +15,9 @@ YouTube, Facebook, Instagram, TikTok, X/Twitter, Vimeo, Dailymotion, SoundCloud,
 - **Many links at once** (batch paste)
 - **Subtitles** (.srt), **speed limit**, **use your browser's login** for private / age-restricted videos
 - **Library** of finished downloads with a **built-in video/audio player** (speed control, fullscreen), open folder, delete
-- Dark / light theme, one-click **engine update** when a site changes
+- **Incognito mode (on by default): no history.** The download list and library are never saved to disk, nothing is
+  remembered between sessions, and unfinished downloads are deleted when you quit. Your finished files stay in your folder.
+- Dark-green (default) or light theme, one-click **engine update** when a site changes
 
 > Use it for videos you have the right to save. Downloading from some sites may go against their terms of service.
 
