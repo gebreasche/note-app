@@ -6,6 +6,7 @@ Apps:  F-Droid (open-source Android apps, signed by F-Droid) and GitHub releases
 import gzip
 import json
 import re
+import xml.etree.ElementTree as ET
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -92,10 +93,49 @@ def _person(name):
     return name or ""
 
 
-def search_gutenberg(query, lang=None):
-    url = f"https://gutendex.com/books?search={_q(query)}" + (f"&languages={lang}" if lang else "")
+def _gutenberg_options(book_id, title):
+    """Gutenberg's own stable download addresses."""
+    base, name = f"https://www.gutenberg.org/ebooks/{book_id}", safe_name(title or f"book {book_id}")[:100]
+    return [Opt("EPUB", f"{base}.epub3.images", f"{name}.epub"),
+            Opt("Kindle (MOBI)", f"{base}.kf8.images", f"{name}.mobi"),
+            Opt("Plain text", f"{base}.txt.utf-8", f"{name}.txt"),
+            Opt("Web page (HTML)", f"{base}.html.images", f"{name}.html")]
+
+
+def _gutenberg_opds(query):
+    """Fallback: Project Gutenberg's official catalog feed (used when gutendex.com is down)."""
+    url = "https://www.gutenberg.org/ebooks/search.opds/?query=" + _q(query)
+    req = urllib.request.Request(url, headers={"User-Agent": UA})
+    try:
+        with urllib.request.urlopen(req, timeout=25) as r:
+            root = ET.fromstring(r.read())
+    except (urllib.error.URLError, TimeoutError, OSError, ET.ParseError):
+        raise StoreError("Could not reach Project Gutenberg. Check your internet connection.")
+    ns = {"a": "http://www.w3.org/2005/Atom"}
     out = []
-    for b in (http_json(url).get("results") or [])[:32]:
+    for e in root.findall("a:entry", ns):
+        href = next((l.get("href", "") for l in e.findall("a:link", ns)
+                     if re.search(r"/ebooks/\d+\.opds", l.get("href", ""))), "")
+        m = re.search(r"/ebooks/(\d+)\.opds", href)
+        if not m:
+            continue
+        bid = m.group(1)
+        title = (e.findtext("a:title", "", ns) or "Untitled").strip()
+        author = (e.findtext("a:content", "", ns) or "").strip()
+        out.append(Result(
+            title=title, subtitle=author, source="Project Gutenberg", page_url=f"https://www.gutenberg.org/ebooks/{bid}",
+            thumb=f"https://www.gutenberg.org/cache/epub/{bid}/pg{bid}.cover.medium.jpg",
+            options=_gutenberg_options(bid, title)))
+    return out[:30]
+
+
+def search_gutenberg(query, lang=None):
+    try:
+        data = http_json(f"https://gutendex.com/books?search={_q(query)}" + (f"&languages={lang}" if lang else ""))
+    except StoreError:
+        return _gutenberg_opds(query)
+    out = []
+    for b in (data.get("results") or [])[:32]:
         fm = b.get("formats") or {}
         opts, seen = [], set()
         for mime, label, ext in GUT_FORMATS:

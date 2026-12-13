@@ -3,6 +3,7 @@ import sys
 import tempfile
 from pathlib import Path
 
+sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from vidgrab import filedl, store  # noqa: E402
 
@@ -31,6 +32,13 @@ if g:
     p = step("download first Gutenberg book", lambda: filedl.download(opt.url, tmp, opt.filename))
     if p:
         print("       saved", Path(p).name, Path(p).stat().st_size, "bytes")
+
+step("gutenberg official catalog (fallback)", lambda: describe(store._gutenberg_opds("pride and prejudice")))
+og = store._gutenberg_opds("pride and prejudice")
+if og:
+    tmp2 = Path(tempfile.mkdtemp())
+    step("download via Gutenberg address pattern", lambda: (lambda p: f"{Path(p).name} {Path(p).stat().st_size} bytes")(
+        filedl.download(og[0].options[0].url, tmp2, og[0].options[0].filename)))
 
 a = step("archive search", lambda: store.search_archive("pride and prejudice", "eng"))
 if a:

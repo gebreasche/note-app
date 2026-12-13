@@ -122,3 +122,32 @@ def test_errors_are_friendly(monkeypatch):
     monkeypatch.setattr(store.urllib.request, "urlopen", boom)
     with pytest.raises(store.StoreError, match="internet"):
         store.http_json("https://example.org/x")
+
+
+OPDS = b"""<?xml version="1.0" encoding="utf-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom"><title>Search</title>
+<entry><title>Pride and Prejudice</title><content type="text">Austen, Jane</content>
+ <link type="application/atom+xml;type=entry;profile=opds-catalog" href="/ebooks/1342.opds"/></entry>
+<entry><title>Austen, Jane</title><content>12 books</content><link href="/ebooks/author/68.opds"/></entry>
+</feed>"""
+
+
+def test_gutenberg_falls_back_to_official_catalog(monkeypatch):
+    import io
+
+    def down(url, timeout=25):
+        raise store.StoreError("down")
+
+    class R(io.BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    monkeypatch.setattr(store, "http_json", down)
+    monkeypatch.setattr(store.urllib.request, "urlopen", lambda req, timeout=25: R(OPDS))
+    r = store.search_gutenberg("pride")
+    assert [x.title for x in r] == ["Pride and Prejudice"]
+    assert r[0].options[0].url == "https://www.gutenberg.org/ebooks/1342.epub3.images"
+    assert r[0].thumb.endswith("pg1342.cover.medium.jpg") and r[0].options[0].filename == "Pride and Prejudice.epub"
