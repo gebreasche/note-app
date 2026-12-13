@@ -26,7 +26,8 @@ YouTube, Facebook, Instagram, TikTok, X/Twitter, Vimeo, Dailymotion, SoundCloud,
   (up to 1.1 GB) downloads once. Amharic accuracy is limited: treat it as a draft.
 - **Convert several files at once:** choose how many run in parallel.
 - **Reader (stage 1, in progress):** read PDF, EPUB, MOBI, FB2, CBZ, TXT and HTML files with smooth scrolling, zoom, page
-  jump and adjustable text size. Search, highlights, notes, OCR and editing come in the next steps.
+  jump and adjustable text size, a contents list, and whole-book search with every match highlighted (Ctrl+F).
+  Highlights, notes, OCR and editing come in the next steps.
 - **Books tool:** convert books between EPUB, MOBI, AZW3, PDF, DOCX, FB2, TXT, RTF, HTML and CBZ, or **make them smaller**
   (PDF, EPUB and comics get lighter pictures; text stays sharp). PDF/TXT/HTML/CBZ work instantly; the other formats use the
   free Calibre engine, downloaded once (~190 MB) when first needed. DRM-protected books are not supported.

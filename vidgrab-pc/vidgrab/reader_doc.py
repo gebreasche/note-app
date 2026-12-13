@@ -85,6 +85,14 @@ class BookDoc:
         pix = page.get_pixmap(matrix=pm.Matrix(scale, scale), alpha=False, colorspace=pm.csRGB)
         return bytes(pix.samples), pix.width, pix.height, pix.stride
 
+    # --- text
+    def page_text(self, index):
+        return self.doc.load_page(index).get_text("text")
+
+    def search_page(self, index, needle):
+        """-> [(x0, y0, x1, y1)] of every match of `needle` on the page, in points, reading order."""
+        return [(r.x0, r.y0, r.x1, r.y1) for r in self.doc.load_page(index).search_for(needle)]
+
     # --- structure
     def outline(self):
         try:

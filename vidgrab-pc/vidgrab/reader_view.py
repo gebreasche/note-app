@@ -28,6 +28,8 @@ class PageView(QAbstractScrollArea):
         self.paper = QColor("#ffffff")
         self.invert = False
         self._cur = -1
+        self.marks = {}          # page -> [(x0, y0, x1, y1)] search matches, in points
+        self.active = None       # (page, index into marks[page]) of the current match
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
         self._timer.setInterval(0)
@@ -41,6 +43,7 @@ class PageView(QAbstractScrollArea):
     def set_doc(self, doc):
         self.doc = doc
         self.cache.clear()
+        self.marks, self.active = {}, None
         self._cur = -1
         self.sizes = doc.page_sizes() if doc else []
         self.max_w = max((w for w, _ in self.sizes), default=1.0)
@@ -193,11 +196,51 @@ class PageView(QAbstractScrollArea):
             else:
                 self.cache.move_to_end(self._key(i))
                 p.drawPixmap(r, pm, QRectF(pm.rect()))
+            self._paint_marks(p, i, r)
             p.setPen(QPen(QColor(0, 0, 0, 90), 1))
             p.drawRect(r.adjusted(-0.5, -0.5, 0.5, 0.5))
         p.end()
         if missing:
             self._timer.start()
+
+    def _paint_marks(self, p, i, page_rect):
+        rects = self.marks.get(i)
+        if not rects:
+            return
+        p.save()
+        p.setCompositionMode(QPainter.CompositionMode_Multiply)   # like a real highlighter: text stays readable
+        z = self.zoom
+        for k, (x0, y0, x1, y1) in enumerate(rects):
+            r = QRectF(page_rect.x() + x0 * z, page_rect.y() + y0 * z, (x1 - x0) * z, (y1 - y0) * z)
+            now = self.active == (i, k)
+            p.fillRect(r, QColor(255, 140, 0) if now else QColor(255, 235, 59))
+        p.restore()
+        if self.active and self.active[0] == i:
+            x0, y0, x1, y1 = rects[self.active[1]]
+            p.setPen(QPen(QColor(230, 90, 0), 2))
+            p.drawRect(QRectF(page_rect.x() + x0 * z, page_rect.y() + y0 * z, (x1 - x0) * z, (y1 - y0) * z))
+
+    def set_marks(self, marks, active=None):
+        self.marks, self.active = marks, active
+        self.viewport().update()
+
+    def goto_rect(self, page, rect):
+        """Scroll so the rectangle (page coordinates, points) is comfortably in view."""
+        if not self.offsets or not (0 <= page < len(self.offsets)):
+            return
+        x0, y0, x1, y1 = rect
+        z = self.zoom
+        vb, hb = self.verticalScrollBar(), self.horizontalScrollBar()
+        top = self.offsets[page] + y0 * z
+        bottom = self.offsets[page] + y1 * z
+        if top < vb.value() + 20 or bottom > vb.value() + self.viewport().height() - 20:
+            vb.setValue(int(max(0, top - self.viewport().height() / 3)))
+        r = self.page_rect(page)
+        left, right = r.x() + x0 * z, r.x() + x1 * z
+        if left < 20 or right > self.viewport().width() - 20:
+            hb.setValue(int(hb.value() + left - self.viewport().width() / 3))
+        self.viewport().update()
+        self._after_scroll()
 
     def _wanted(self):
         first, last = self.visible_range()

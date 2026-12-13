@@ -2,11 +2,14 @@
 from pathlib import Path
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import (QComboBox, QFileDialog, QHBoxLayout, QLabel, QPushButton, QSpinBox, QStackedWidget,
-                               QVBoxLayout, QWidget)
+from PySide6.QtGui import QKeySequence, QShortcut
+from PySide6.QtWidgets import (QComboBox, QFileDialog, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem,
+                               QPushButton, QSpinBox, QStackedWidget, QTreeWidget, QTreeWidgetItem, QVBoxLayout,
+                               QWidget)
 
 from .media import MediaError
 from .reader_doc import READER_FILTER, BookDoc
+from .reader_search import SearchJob
 from .reader_view import PageView
 from .widgets import ElidedLabel
 
@@ -32,6 +35,10 @@ class ReaderPage(QWidget):
         self.open_btn = QPushButton("📖  Open book…")
         self.open_btn.setObjectName("primary")
         self.open_btn.clicked.connect(self.open_dialog)
+        self.panel_btn = QPushButton("☰")
+        self.panel_btn.setCheckable(True)
+        self.panel_btn.setFixedWidth(44)
+        self.panel_btn.setToolTip("Contents and search (Ctrl+F)")
         self.title = ElidedLabel("")
         self.title.setObjectName("title")
         self.page_spin = QSpinBox()
@@ -51,6 +58,7 @@ class ReaderPage(QWidget):
             b.setFixedWidth(44)
             b.setToolTip("Text size (for e-books that reflow)")
         bar.addWidget(self.open_btn)
+        bar.addWidget(self.panel_btn)
         bar.addSpacing(10)
         bar.addWidget(self.title, 1)
         bar.addWidget(_label("Page"))
@@ -69,7 +77,13 @@ class ReaderPage(QWidget):
         self.view = PageView()
         self.stack.addWidget(self.empty)
         self.stack.addWidget(self.view)
-        v.addWidget(self.stack, 1)
+        body = QHBoxLayout()
+        body.setSpacing(8)
+        self.panel = self._build_panel()
+        self.panel.setVisible(False)
+        body.addWidget(self.panel)
+        body.addWidget(self.stack, 1)
+        v.addLayout(body, 1)
         self.msg = _label("")
         self.msg.setWordWrap(True)
         v.addWidget(self.msg)
@@ -80,7 +94,202 @@ class ReaderPage(QWidget):
         self.zoom_box.activated.connect(self._zoom_picked)
         self.smaller_text.clicked.connect(lambda: self._text_size(-0.5))
         self.bigger_text.clicked.connect(lambda: self._text_size(+0.5))
+        self.panel_btn.toggled.connect(self.panel.setVisible)
+        self.search = SearchJob(self)
+        self.search.hits_found.connect(self._hits_found)
+        self.search.progress.connect(self._search_progress)
+        self.search.finished.connect(self._search_finished)
+        self.hits, self.cur_hit, self._marks, self._start_page = [], -1, {}, 0
+        sc = QShortcut(QKeySequence.Find, self)
+        sc.setContext(Qt.WidgetWithChildrenShortcut)
+        sc.activated.connect(self.focus_search)
         self._set_controls(False)
+
+    # --- side panel
+    def _build_panel(self):
+        panel = QWidget()
+        panel.setFixedWidth(310)
+        lay = QVBoxLayout(panel)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(6)
+        seg = QHBoxLayout()
+        self.tab_toc = QPushButton("Contents")
+        self.tab_find = QPushButton("Search")
+        for b in (self.tab_toc, self.tab_find):
+            b.setObjectName("seg")
+            b.setCheckable(True)
+            seg.addWidget(b)
+        lay.addLayout(seg)
+        self.panel_stack = QStackedWidget()
+        # contents
+        self.toc = QTreeWidget()
+        self.toc.setHeaderHidden(True)
+        self.toc.setIndentation(16)
+        self.toc.setStyleSheet("QTreeWidget::item{padding:4px 2px;} "
+                               "QTreeWidget::item:selected{background:rgba(34,209,124,0.28);color:#ffffff;}")
+        self.toc.itemClicked.connect(lambda it, _c: self.view.goto_page(it.data(0, Qt.UserRole)))
+        self.toc_empty = _label("This book has no contents list.", "sub")
+        self.toc_empty.setAlignment(Qt.AlignCenter)
+        toc_page = QWidget()
+        tl = QVBoxLayout(toc_page)
+        tl.setContentsMargins(0, 0, 0, 0)
+        tl.addWidget(self.toc)
+        tl.addWidget(self.toc_empty)
+        # search
+        find_page = QWidget()
+        fl = QVBoxLayout(find_page)
+        fl.setContentsMargins(0, 0, 0, 0)
+        row = QHBoxLayout()
+        self.find_edit = QLineEdit()
+        self.find_edit.setPlaceholderText("Search this book…")
+        self.find_edit.setClearButtonEnabled(True)
+        self.find_edit.returnPressed.connect(self.run_search)
+        self.find_edit.textChanged.connect(lambda t: self.clear_search() if not t else None)
+        self.prev_btn = QPushButton("↑")
+        self.next_btn = QPushButton("↓")
+        for b in (self.prev_btn, self.next_btn):
+            b.setFixedWidth(36)
+        self.prev_btn.setToolTip("Previous match (Shift+F3)")
+        self.next_btn.setToolTip("Next match (F3)")
+        self.prev_btn.clicked.connect(lambda: self.step_hit(-1))
+        self.next_btn.clicked.connect(lambda: self.step_hit(+1))
+        row.addWidget(self.find_edit, 1)
+        row.addWidget(self.prev_btn)
+        row.addWidget(self.next_btn)
+        fl.addLayout(row)
+        self.find_status = _label("Type a word or phrase and press Enter.")
+        self.find_status.setWordWrap(True)
+        fl.addWidget(self.find_status)
+        self.hit_list = QListWidget()
+        self.hit_list.setWordWrap(True)
+        self.hit_list.setUniformItemSizes(False)
+        self.hit_list.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.hit_list.setStyleSheet("QListWidget::item{padding:5px 4px;} "
+                                    "QListWidget::item:selected{background:rgba(34,209,124,0.28);color:#ffffff;}")
+        self.hit_list.currentRowChanged.connect(self._hit_row_changed)
+        fl.addWidget(self.hit_list, 1)
+        self.panel_stack.addWidget(toc_page)
+        self.panel_stack.addWidget(find_page)
+        lay.addWidget(self.panel_stack, 1)
+        self.tab_toc.clicked.connect(lambda: self.show_panel(0))
+        self.tab_find.clicked.connect(lambda: self.show_panel(1))
+        self.show_panel(0)
+        for key, step in ((Qt.Key_F3, 1),):
+            sc = QShortcut(QKeySequence(key), self)
+            sc.setContext(Qt.WidgetWithChildrenShortcut)
+            sc.activated.connect(lambda s=step: self.step_hit(s))
+        sc2 = QShortcut(QKeySequence("Shift+F3"), self)
+        sc2.setContext(Qt.WidgetWithChildrenShortcut)
+        sc2.activated.connect(lambda: self.step_hit(-1))
+        return panel
+
+    def show_panel(self, i):
+        self.panel_stack.setCurrentIndex(i)
+        self.tab_toc.setChecked(i == 0)
+        self.tab_find.setChecked(i == 1)
+
+    def focus_search(self):
+        if not self.doc:
+            return
+        self.panel_btn.setChecked(True)
+        self.show_panel(1)
+        self.find_edit.setFocus()
+        self.find_edit.selectAll()
+
+    def fill_toc(self):
+        self.toc.clear()
+        outline = self.doc.outline() if self.doc else []
+        stack = []     # (level, item)
+        for o in outline:
+            item = QTreeWidgetItem([o.title])
+            item.setData(0, Qt.UserRole, o.page)
+            item.setToolTip(0, f"{o.title} — page {o.page + 1}")
+            while stack and stack[-1][0] >= o.level:
+                stack.pop()
+            (stack[-1][1].addChild(item) if stack else self.toc.addTopLevelItem(item))
+            stack.append((o.level, item))
+        self.toc.expandToDepth(0)
+        self.toc_empty.setVisible(not outline)
+        self.toc.setVisible(bool(outline))
+
+    # --- search
+    def run_search(self):
+        text = self.find_edit.text().strip()
+        if not (self.doc and text):
+            return
+        self.clear_search(keep_text=True)
+        self._start_page = self.view.current_page()
+        self.find_status.setText("Searching…")
+        self.search.start(self.doc, text)
+
+    def clear_search(self, keep_text=False):
+        self.search.cancel()
+        self.hits, self.cur_hit = [], -1
+        self.hit_list.blockSignals(True)
+        self.hit_list.clear()
+        self.hit_list.blockSignals(False)
+        self.view.set_marks({}, None)
+        if not keep_text:
+            self.find_status.setText("Type a word or phrase and press Enter.")
+
+    def _hits_found(self, hits):
+        base = len(self.hits)
+        self.hit_list.blockSignals(True)
+        for h in hits:
+            item = QListWidgetItem(f"p. {h.page + 1} · {h.snippet}")
+            item.setToolTip(h.snippet)
+            self.hit_list.addItem(item)
+        self.hit_list.blockSignals(False)
+        self.hits += hits
+        marks = {}
+        for h in self.hits:
+            marks.setdefault(h.page, []).append(h.rect)
+        self._marks = marks
+        self.view.set_marks(marks, self._active_key())
+        if self.cur_hit < 0:          # jump to the first match at or after the page being read
+            for k in range(base, len(self.hits)):
+                if self.hits[k].page >= self._start_page:
+                    self.select_hit(k)
+                    break
+
+    def _active_key(self):
+        if self.cur_hit < 0:
+            return None
+        h = self.hits[self.cur_hit]
+        return (h.page, sum(1 for x in self.hits[:self.cur_hit] if x.page == h.page))
+
+    def _search_progress(self, done, total, count):
+        if self.search.running:
+            self.find_status.setText(f"Searching… page {done} of {total} · {count} found")
+
+    def _search_finished(self, count, capped):
+        if count and self.cur_hit < 0:
+            self.select_hit(0)
+        if not count:
+            self.find_status.setText(f"No results for “{self.find_edit.text().strip()}”.")
+        else:
+            self.find_status.setText((f"{count}+ results (showing the first {count})" if capped else
+                                      f"{count} result" + ("s" if count != 1 else "")) + " · F3 next, Shift+F3 previous")
+
+    def select_hit(self, i):
+        if not self.hits:
+            return
+        i = i % len(self.hits)
+        self.cur_hit = i
+        self.hit_list.blockSignals(True)
+        self.hit_list.setCurrentRow(i)
+        self.hit_list.blockSignals(False)
+        h = self.hits[i]
+        self.view.set_marks(self._marks, self._active_key())
+        self.view.goto_rect(h.page, h.rect)
+
+    def _hit_row_changed(self, row):
+        if row >= 0 and row != self.cur_hit:
+            self.select_hit(row)
+
+    def step_hit(self, d):
+        if self.hits:
+            self.select_hit(max(self.cur_hit, 0) + d if self.cur_hit >= 0 else 0)
 
     # --- opening
     def open_dialog(self):
@@ -101,7 +310,10 @@ class ReaderPage(QWidget):
             return False
         old, self.doc = self.doc, doc
         self.msg.setText("")
+        self.clear_search()
+        self.find_edit.clear()
         self.view.set_doc(doc)
+        self.fill_toc()
         if old:
             old.close()
         self.title.setText(doc.title if doc.title != Path(path).stem else Path(path).name)
@@ -150,10 +362,16 @@ class ReaderPage(QWidget):
         if size == self.doc.font_size:
             return
         progress = self.view.progress()
+        again = self.find_edit.text().strip() if self.hits else ""
+        self.clear_search()
         self.doc.set_font_size(size)
+        self.fill_toc()
         self.view.relayout_keep_position(progress)
         self.page_spin.blockSignals(True)
         self.page_spin.setMaximum(self.doc.page_count)
         self.page_spin.blockSignals(False)
         self.page_total.setText(f"/ {self.doc.page_count}")
         self._page_changed(self.view.current_page())
+        if again:
+            self.find_edit.setText(again)
+            self.run_search()
