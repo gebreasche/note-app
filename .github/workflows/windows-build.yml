@@ -64,8 +64,21 @@ jobs:
           Copy-Item "$($exe.DirectoryName)/*" bin/whisper -Recurse
           if (-not (Test-Path bin/whisper/whisper-cli.exe)) { Copy-Item bin/whisper/main.exe bin/whisper/whisper-cli.exe }
           Invoke-WebRequest "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base-q5_1.bin" -OutFile bin/models/ggml-base-q5_1.bin
+          Get-ChildItem bin/whisper -Filter *.exe | Where-Object { $_.Name -ne 'whisper-cli.exe' } | Remove-Item
           Get-ChildItem bin/whisper, bin/models | Select-Object Name, Length
-          ./bin/whisper/whisper-cli.exe --help 2>&1 | Select-Object -First 3
+
+      - name: Check speech recognition end to end (Windows voice says a chapter title)
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          Add-Type -AssemblyName System.Speech
+          $s = New-Object System.Speech.Synthesis.SpeechSynthesizer
+          $s.SetOutputToWaveFile("$PWD\say_raw.wav")
+          $s.Speak("Chapter five. The storm.")
+          $s.Dispose()
+          $env:PATH = "$PWD\bin;$env:PATH"
+          ffmpeg -y -loglevel error -i say_raw.wav -ar 16000 -ac 1 say.wav
+          python -c "from vidgrab import speech, media; print('AVAILABLE:', speech.available()); t = speech.listen('say.wav', 0, media.Job(), 8); print('HEARD:', repr(t)); print('HEADING:', speech.heading_in(t))"
 
       - name: Run tests (Windows)
         shell: pwsh
