@@ -1,0 +1,276 @@
+"""Continuous-scroll page view. Only the pages on screen (plus one either side) are ever rendered."""
+from bisect import bisect_right
+from collections import OrderedDict
+
+from PySide6.QtCore import QRectF, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QImage, QPainter, QPen, QPixmap
+from PySide6.QtWidgets import QAbstractScrollArea
+
+GAP = 14          # between pages (px)
+MARGIN = 18       # around the whole document (px)
+ZOOM_MIN, ZOOM_MAX = 0.2, 6.0
+FIT_MAX = 1.5     # "Fit width" never enlarges a page beyond this, so wide windows stay comfortable
+CACHE_PAGES = 32
+
+
+class PageView(QAbstractScrollArea):
+    page_changed = Signal(int)       # 0-based page nearest the top of the window
+    zoom_changed = Signal(float, bool)   # zoom factor, is "fit width"
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.doc = None
+        self.sizes = []
+        self.zoom, self.fit_width = 1.0, True
+        self.offsets, self.total_h, self.max_w = [], 0, 1.0
+        self.cache = OrderedDict()
+        self.bg = QColor("#0e1713")
+        self.paper = QColor("#ffffff")
+        self.invert = False
+        self._cur = -1
+        self._timer = QTimer(self)
+        self._timer.setSingleShot(True)
+        self._timer.setInterval(0)
+        self._timer.timeout.connect(self._render_next)
+        self.verticalScrollBar().setSingleStep(70)
+        self.horizontalScrollBar().setSingleStep(70)
+        self.setFocusPolicy(Qt.StrongFocus)
+        self.viewport().setAttribute(Qt.WA_OpaquePaintEvent, True)
+
+    # ------------------------------------------------------------ document
+    def set_doc(self, doc):
+        self.doc = doc
+        self.cache.clear()
+        self._cur = -1
+        self.sizes = doc.page_sizes() if doc else []
+        self.max_w = max((w for w, _ in self.sizes), default=1.0)
+        self._layout()
+        self.verticalScrollBar().setValue(0)
+        self.horizontalScrollBar().setValue(0)
+        self._after_scroll()
+        self.viewport().update()
+
+    def relayout_keep_position(self, progress=None):
+        """Call after the page count changed (e.g. new text size). progress: 0..1 of the book to stay at."""
+        if progress is None:
+            progress = self.progress()
+        self.cache.clear()
+        self.sizes = self.doc.page_sizes()
+        self.max_w = max((w for w, _ in self.sizes), default=1.0)
+        self._layout()
+        self.goto_page(int(progress * max(0, len(self.sizes) - 1) + 0.5))
+        self.viewport().update()
+
+    def progress(self):
+        n = len(self.sizes)
+        return self._cur / (n - 1) if n > 1 and self._cur >= 0 else 0.0
+
+    # ------------------------------------------------------------ layout
+    def _ref(self):
+        return self.viewport().height() // 3
+
+    def _anchor(self):
+        """(page, fraction down that page) at the reading line, to restore after zooming."""
+        if not self.offsets:
+            return 0, 0.0
+        y = self.verticalScrollBar().value() + self._ref()
+        p = max(0, bisect_right(self.offsets, y) - 1)
+        h = self.sizes[p][1] * self.zoom
+        return p, (y - self.offsets[p]) / h if h else 0.0
+
+    def _restore(self, anchor):
+        p, frac = anchor
+        if self.offsets:
+            y = self.offsets[p] + frac * self.sizes[p][1] * self.zoom - self._ref()
+            self.verticalScrollBar().setValue(int(max(0, y)))
+
+    def _layout(self):
+        vw, vh = self.viewport().width(), self.viewport().height()
+        if self.fit_width and self.sizes:
+            self.zoom = max(ZOOM_MIN, min(FIT_MAX, (vw - 2 * MARGIN) / self.max_w))
+        y, self.offsets = MARGIN, []
+        for _w, h in self.sizes:
+            self.offsets.append(y)
+            y += int(round(h * self.zoom)) + GAP
+        self.total_h = y - GAP + MARGIN if self.sizes else 0
+        content_w = int(self.max_w * self.zoom) + 2 * MARGIN
+        vb, hb = self.verticalScrollBar(), self.horizontalScrollBar()
+        vb.setRange(0, max(0, self.total_h - vh))
+        vb.setPageStep(max(50, int(vh * 0.9)))
+        hb.setRange(0, max(0, content_w - vw))
+        hb.setPageStep(max(50, int(vw * 0.9)))
+        self.zoom_changed.emit(self.zoom, self.fit_width)
+
+    def set_zoom(self, zoom, fit=False):
+        if not self.sizes:
+            return
+        anchor = self._anchor()
+        self.fit_width = fit
+        self.zoom = max(ZOOM_MIN, min(ZOOM_MAX, zoom))
+        self.cache.clear()
+        self._layout()
+        self._restore(anchor)
+        self.viewport().update()
+        self._after_scroll()
+
+    def zoom_by(self, factor):
+        self.set_zoom(self.zoom * factor)
+
+    def set_fit_width(self):
+        self.set_zoom(self.zoom, fit=True)
+
+    def resizeEvent(self, e):  # noqa: N802
+        anchor = self._anchor()
+        old = self.zoom
+        self._layout()
+        if self.fit_width and abs(old - self.zoom) > 1e-6:
+            self.cache.clear()
+        self._restore(anchor)
+        super().resizeEvent(e)
+
+    # ------------------------------------------------------------ navigation
+    def goto_page(self, index):
+        if not self.offsets:
+            return
+        index = max(0, min(len(self.offsets) - 1, index))
+        self.verticalScrollBar().setValue(max(0, self.offsets[index] - MARGIN))
+        self._after_scroll()
+
+    def current_page(self):
+        return max(0, self._cur)
+
+    def _after_scroll(self):
+        if not self.offsets:
+            return
+        y = self.verticalScrollBar().value() + self._ref()
+        p = max(0, min(len(self.offsets) - 1, bisect_right(self.offsets, y) - 1))
+        if p != self._cur:
+            self._cur = p
+            self.page_changed.emit(p)
+
+    def scrollContentsBy(self, dx, dy):  # noqa: N802
+        self.viewport().update()
+        self._after_scroll()
+
+    def visible_range(self):
+        if not self.offsets:
+            return 0, -1
+        top = self.verticalScrollBar().value()
+        bottom = top + self.viewport().height()
+        first = max(0, bisect_right(self.offsets, top) - 1)
+        if self.offsets[first] + self.sizes[first][1] * self.zoom < top:
+            first += 1
+        last = first
+        while last + 1 < len(self.offsets) and self.offsets[last + 1] <= bottom:
+            last += 1
+        return first, min(last, len(self.offsets) - 1)
+
+    # ------------------------------------------------------------ painting / rendering
+    def _key(self, i):
+        return (i, round(self.zoom * self.devicePixelRatioF(), 3), self.invert)
+
+    def page_rect(self, i):
+        vw = self.viewport().width()
+        content_w = max(int(self.max_w * self.zoom) + 2 * MARGIN, vw)
+        w, h = self.sizes[i][0] * self.zoom, self.sizes[i][1] * self.zoom
+        x = (content_w - w) / 2 - self.horizontalScrollBar().value()
+        y = self.offsets[i] - self.verticalScrollBar().value()
+        return QRectF(x, y, w, h)
+
+    def paintEvent(self, e):  # noqa: N802
+        p = QPainter(self.viewport())
+        p.fillRect(e.rect(), self.bg)
+        if not self.doc:
+            return
+        first, last = self.visible_range()
+        missing = False
+        for i in range(first, last + 1):
+            r = self.page_rect(i)
+            pm = self.cache.get(self._key(i))
+            if pm is None:
+                p.fillRect(r, QColor("#1b2a22") if self.invert else self.paper)
+                missing = True
+            else:
+                self.cache.move_to_end(self._key(i))
+                p.drawPixmap(r, pm, QRectF(pm.rect()))
+            p.setPen(QPen(QColor(0, 0, 0, 90), 1))
+            p.drawRect(r.adjusted(-0.5, -0.5, 0.5, 0.5))
+        p.end()
+        if missing:
+            self._timer.start()
+
+    def _wanted(self):
+        first, last = self.visible_range()
+        order = list(range(first, last + 1))
+        for extra in (last + 1, first - 1):
+            if 0 <= extra < len(self.sizes):
+                order.append(extra)
+        return order
+
+    def _render_next(self):
+        if not self.doc:
+            return
+        order = self._wanted()
+        for i in order:
+            if self._key(i) in self.cache:
+                continue
+            self.cache[self._key(i)] = self._render(i)
+            keep = {self._key(j) for j in order}
+            while len(self.cache) > CACHE_PAGES:
+                for k in list(self.cache):
+                    if k not in keep:
+                        del self.cache[k]
+                        break
+                else:
+                    break
+            self.viewport().update()
+            self._timer.start()      # one page per tick so scrolling stays smooth
+            return
+
+    def _render(self, i):
+        dpr = self.devicePixelRatioF()
+        data, w, h, stride = self.doc.render(i, self.zoom * dpr)
+        img = QImage(data, w, h, stride, QImage.Format_RGB888).copy()
+        if self.invert:
+            img.invertPixels()
+        pm = QPixmap.fromImage(img)
+        pm.setDevicePixelRatio(1.0)
+        return pm
+
+    # ------------------------------------------------------------ input
+    def wheelEvent(self, e):  # noqa: N802
+        if e.modifiers() & Qt.ControlModifier:
+            steps = e.angleDelta().y() / 120.0
+            if steps:
+                self.zoom_by(1.1 ** steps)
+            e.accept()
+            return
+        super().wheelEvent(e)
+
+    def keyPressEvent(self, e):  # noqa: N802
+        vb, hb = self.verticalScrollBar(), self.horizontalScrollBar()
+        k, ctrl = e.key(), bool(e.modifiers() & Qt.ControlModifier)
+        if ctrl and k in (Qt.Key_Plus, Qt.Key_Equal):
+            self.zoom_by(1.15)
+        elif ctrl and k == Qt.Key_Minus:
+            self.zoom_by(1 / 1.15)
+        elif ctrl and k == Qt.Key_0:
+            self.set_fit_width()
+        elif k in (Qt.Key_PageDown, Qt.Key_Space):
+            vb.setValue(vb.value() + vb.pageStep() * (-1 if e.modifiers() & Qt.ShiftModifier else 1))
+        elif k == Qt.Key_PageUp:
+            vb.setValue(vb.value() - vb.pageStep())
+        elif k == Qt.Key_Home:
+            vb.setValue(0)
+        elif k == Qt.Key_End:
+            vb.setValue(vb.maximum())
+        elif k == Qt.Key_Down:
+            vb.setValue(vb.value() + vb.singleStep())
+        elif k == Qt.Key_Up:
+            vb.setValue(vb.value() - vb.singleStep())
+        elif k == Qt.Key_Right:
+            hb.setValue(hb.value() + hb.singleStep())
+        elif k == Qt.Key_Left:
+            hb.setValue(hb.value() - hb.singleStep())
+        else:
+            super().keyPressEvent(e)

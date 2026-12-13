@@ -22,6 +22,8 @@ from .manager import Manager, Settings
 from .paths import IS_WINDOWS, app_dir, data_dir
 from .player import PlayerDialog
 from .theme import stylesheet
+from .reader_doc import NATIVE_EXTS as READER_EXTS
+from .reader_gui import ReaderPage
 from .store_gui import StorePage
 from .tools_gui import ToolsPage
 from .widgets import ElidedLabel, fmt_size, fmt_time, load_thumb, open_path, reveal, run_bg
@@ -231,6 +233,12 @@ class LibraryRow(QFrame):
             op = QPushButton("Open")
             op.setObjectName("primary")
             op.setToolTip("Open with the default program (for a program or app: install / run it)")
+            if ext_ in READER_EXTS and ext_ not in (".png", ".jpg", ".jpeg", ".gif", ".bmp", ".webp", ".svg"):
+                rd = QPushButton("📖 Read")
+                rd.setObjectName("primary")
+                rd.clicked.connect(lambda: win.open_reader(win.manager.get(self.id).filepath))
+                op.setObjectName("")
+                buttons.insert(0, rd)
             if ext_ in books.BOOK_EXTS - {".txt", ".htm", ".html"}:
                 bc = QPushButton("Convert")
                 bc.setToolTip("Convert this book to another format")
@@ -518,6 +526,8 @@ class MainWindow(QMainWindow):
         self.tabs.addTab(self.store, "📚   Books && Apps")
         self.tools = ToolsPage(self)
         self.tabs.addTab(self.tools, "🛠   Tools")
+        self.reader = ReaderPage(self)
+        self.tabs.addTab(self.reader, "📖   Reader")
         self._build_settings_tab()
         self.tabs.on_change = self._page_changed
         self._kind_changed(self.kind.currentText())
@@ -744,6 +754,11 @@ class MainWindow(QMainWindow):
             self.tools.pages["cut"].stop()
 
     TOOLS_INDEX = 4
+    READER_INDEX = 5
+
+    def open_reader(self, path):
+        self.tabs.setCurrentIndex(self.READER_INDEX)
+        self.reader.open_path(path)
 
     def open_book_tool(self, mode, path):
         self.open_tool("books", [path])
@@ -940,6 +955,9 @@ class MainWindow(QMainWindow):
                 page = self.tools.stack.currentWidget()
                 key = next(k for k, w in self.tools.pages.items() if w is page)
                 self.open_tool(key if self.tabs.stack.currentIndex() == self.TOOLS_INDEX else "convert", files)
+                return
+            if self.tabs.stack.currentIndex() == self.READER_INDEX:
+                self.reader.open_path(files[0])
                 return
             from .books_gui import book_files
             if book_files(files):
