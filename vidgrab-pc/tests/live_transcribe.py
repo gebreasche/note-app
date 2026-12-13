@@ -40,6 +40,14 @@ def main():
     if not say.exists():
         print("FAIL no test clip")
         sys.exit(1)
+    # show the raw language-detection output of the small model
+    import shutil
+    work = Path(tempfile.mkdtemp())
+    shutil.copy(say, work / "s0.wav")
+    exe, det = tr.whisper_exe(), tr.detector_model(path)
+    rc, out = tr._run([exe, "-m", det, "-dl", "-np", "-f", "s0.wav"], Job(), str(work))
+    print("DETECT RAW (rc=%s, model=%s):" % (rc, Path(det).name), out[-900:])
+    print("DETECT PARSED:", tr.detect_languages(exe, det, ["s0.wav"], str(work), Job()))
     for mode in (tr.MODE_EN, tr.MODE_MIXED):
         segs = tr.transcribe(say, mode, "", label, "transcribe", Job())
         text = " ".join(s.text for s in segs)
