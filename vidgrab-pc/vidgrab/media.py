@@ -169,6 +169,7 @@ class Job:
         self.on_progress = on_progress
         self.cancelled = False
         self._procs = set()
+        self.children = []
 
     def report(self, frac, text=""):
         if self.on_progress:
@@ -178,9 +179,19 @@ class Job:
         self.cancelled = True
         for p in list(self._procs):
             kill_tree(p)
+        for c in list(self.children):
+            c.cancel()
+
+    def sub(self, base, span):
+        """A child job reporting into base..base+span of this one; cancelling either cancels both."""
+        child = Job(lambda f, t: self.report(base + span * f, t) if span else None)
+        child.cancelled = self.cancelled
+        self.children.append(child)
+        return child
 
     def check(self):
-        if self.cancelled:
+        if self.cancelled or any(c.cancelled for c in self.children):
+            self.cancelled = True
             raise Cancelled()
 
     def attach(self, proc):

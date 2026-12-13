@@ -21,6 +21,10 @@ YouTube, Facebook, Instagram, TikTok, X/Twitter, Vimeo, Dailymotion, SoundCloud,
 - **Tools (100% offline):** convert any audio/video to any format (one or many files, any length), cut, merge, extract
   audio from video, and **split audiobooks into chapters** (embedded chapter markers, pauses, and optional spoken-title
   recognition) — tested on 10-hour books, designed for 70-hour ones
+- **Transcribe (offline):** speech to text with Whisper — English, Amharic, mixed Amharic/English in one file (each piece is
+  detected and written in its own language), and ~95 other languages. Any length. Saves TXT, SRT, VTT or Word. The model
+  (up to 1.1 GB) downloads once. Amharic accuracy is limited: treat it as a draft.
+- **Convert several files at once:** choose how many run in parallel.
 - **Books tool:** convert books between EPUB, MOBI, AZW3, PDF, DOCX, FB2, TXT, RTF, HTML and CBZ, or **make them smaller**
   (PDF, EPUB and comics get lighter pictures; text stays sharp). PDF/TXT/HTML/CBZ work instantly; the other formats use the
   free Calibre engine, downloaded once (~190 MB) when first needed. DRM-protected books are not supported.

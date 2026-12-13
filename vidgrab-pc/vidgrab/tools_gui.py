@@ -1,4 +1,5 @@
 """The Tools page: Convert, Cut, Merge and Audiobook chapters (all offline)."""
+import os
 import threading
 from pathlib import Path
 
@@ -231,9 +232,17 @@ class ConvertPage(QWidget):
         self.res = QComboBox()
         self.res.addItems(media.RESOLUTIONS)
         self.out = FolderField("Same folder as each original file")
+        self.parallel = QComboBox()
+        cpu = os.cpu_count() or 4
+        auto = max(1, min(4, cpu // 4))
+        self.parallel.addItem(f"Automatic ({auto})", auto)
+        for n in (1, 2, 3, 4, 6, 8):
+            self.parallel.addItem(f"{n} at a time" if n > 1 else "1 at a time", n)
+        self.parallel.setToolTip("How many files to convert at the same time")
         self.fmt.currentTextChanged.connect(self._fmt_changed)
         self._fmt_changed(self.fmt.currentText())
-        for text, w in (("Convert to", self.fmt), ("Quality", self.quality), ("Video size", self.res)):
+        for text, w in (("Convert to", self.fmt), ("Quality", self.quality), ("Video size", self.res),
+                        ("Files at once", self.parallel)):
             col = QVBoxLayout()
             col.addWidget(label(text))
             col.addWidget(w)
@@ -311,17 +320,29 @@ class ConvertPage(QWidget):
         self.go.setEnabled(False)
         self.prog.running()
 
+        workers = max(1, int(self.parallel.currentData() or 1))
+        self._frac = [0.0] * len(todo)
+        self._running = 0
+
+        def one(i, row, job):
+            sub = job.sub(0, 0)
+            sub.on_progress = lambda f, t, i=i: w.event.emit(("prog", i, f, t))
+            w.event.emit(("start", i))
+            try:
+                out = media.convert(row.path, outdir or str(Path(row.path).parent), fmt, q, res, sub)
+                w.event.emit(("done", i, str(out)))
+            except media.Cancelled:
+                w.event.emit(("fail", i, "Cancelled"))
+            except Exception as e:  # noqa: BLE001
+                w.event.emit(("fail", i, str(e)))
+
         def work(job):
-            for i, row in enumerate(todo):
-                job.check()
-                w.event.emit(("start", i))
-                try:
-                    out = media.convert(row.path, outdir or str(Path(row.path).parent), fmt, q, res, job)
-                    w.event.emit(("done", i, str(out)))
-                except media.Cancelled:
-                    raise
-                except Exception as e:  # noqa: BLE001
-                    w.event.emit(("fail", i, str(e)))
+            from concurrent.futures import ThreadPoolExecutor
+            with ThreadPoolExecutor(max_workers=workers) as pool:
+                futs = [pool.submit(one, i, r, job) for i, r in enumerate(todo)]
+                for f in futs:
+                    f.result()
+            job.check()
             return len(todo)
 
         w.start(work)
@@ -330,18 +351,33 @@ class ConvertPage(QWidget):
         kind, i = ev[0], ev[1]
         row = self._todo[i]
         if kind == "start":
-            self._cur = i
+            self._running += 1
             row.info.setText("Converting…")
             row.set_progress(0)
+        elif kind == "prog":
+            self._frac[i] = ev[2]
+            row.set_progress(ev[2])
+            row.info.setText("Converting… " + ev[3])
+            self._update_overall()
         elif kind == "done":
+            self._frac[i] = 1.0
+            self._running -= 1
             row.set_done(ev[2])
+            self._update_overall()
         else:
+            self._frac[i] = 1.0
+            self._running -= 1
             row.set_failed(ev[2])
+            self._update_overall()
+
+    def _update_overall(self):
+        n = max(1, len(self._todo))
+        finished = sum(1 for r in self._todo if r.state in ("done", "failed"))
+        self.prog.update_to(sum(self._frac) / n,
+                            f"{finished} of {n} finished · {max(0, self._running)} converting now")
 
     def _on_progress(self, f, text):
-        n = max(1, len(self._todo))
-        self._todo[self._cur].set_progress(f)
-        self.prog.update_to((self._cur + f) / n, f"File {self._cur + 1} of {n} · {text}")
+        pass
 
     def _on_finished(self, n):
         ok = sum(1 for r in self._todo if r.state == "done")
@@ -1138,12 +1174,13 @@ class ToolsPage(QWidget):
         head.addWidget(title)
         head.addSpacing(16)
         self.stack = QStackedWidget()
-        from .books_gui import BooksPage  # late import: books_gui builds on this module
+        from .books_gui import BooksPage  # late imports: these pages build on this module
+        from .transcribe_gui import TranscribePage
         self.pages = {"convert": ConvertPage(win), "cut": CutPage(win), "merge": MergePage(win),
-                      "chapters": ChaptersPage(win), "books": BooksPage(win)}
+                      "chapters": ChaptersPage(win), "transcribe": TranscribePage(win), "books": BooksPage(win)}
         self.btns = {}
         for key, text in (("convert", "🔄  Convert"), ("cut", "✂  Cut"), ("merge", "🔗  Merge"),
-                          ("chapters", "📖  Audiobook chapters"), ("books", "📚  Books")):
+                          ("chapters", "📖  Audiobook chapters"), ("transcribe", "🎙  Transcribe"), ("books", "📚  Books")):
             b = QPushButton(text)
             b.setObjectName("seg")
             b.setCheckable(True)

@@ -89,6 +89,19 @@ jobs:
         continue-on-error: true
         run: python tests/live_calibre.py
 
+      - name: Live check of transcription (downloads the large model, real speech)
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          Add-Type -AssemblyName System.Speech
+          $s = New-Object System.Speech.Synthesis.SpeechSynthesizer
+          $s.SetOutputToWaveFile("$PWD\say_raw2.wav")
+          $s.Speak("Hello and welcome. This is the first part of the recording. Chapter five. The storm. It rained all night long.")
+          $s.Dispose()
+          $env:PATH = "$PWD\bin;$env:PATH"
+          ffmpeg -y -loglevel error -i say_raw2.wav -ar 16000 -ac 1 say_long.wav
+          python tests/live_transcribe.py
+
       - name: Run tests (Windows)
         shell: pwsh
         continue-on-error: true
