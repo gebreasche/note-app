@@ -165,6 +165,9 @@ class ConvRow(QFrame):
         self.rm.clicked.connect(lambda: page.remove_row(self))
         lay.addWidget(self.show_btn)
         lay.addWidget(self.rm)
+        self._start_probe(path)
+
+    def _start_probe(self, path):
         run_bg(lambda: media.probe(path), self._probed, lambda e: self.info.setText("⚠ " + e))
 
     def _probed(self, i):
@@ -1135,11 +1138,12 @@ class ToolsPage(QWidget):
         head.addWidget(title)
         head.addSpacing(16)
         self.stack = QStackedWidget()
+        from .books_gui import BooksPage  # late import: books_gui builds on this module
         self.pages = {"convert": ConvertPage(win), "cut": CutPage(win), "merge": MergePage(win),
-                      "chapters": ChaptersPage(win)}
+                      "chapters": ChaptersPage(win), "books": BooksPage(win)}
         self.btns = {}
         for key, text in (("convert", "🔄  Convert"), ("cut", "✂  Cut"), ("merge", "🔗  Merge"),
-                          ("chapters", "📖  Audiobook chapters")):
+                          ("chapters", "📖  Audiobook chapters"), ("books", "📚  Books")):
             b = QPushButton(text)
             b.setObjectName("seg")
             b.setCheckable(True)

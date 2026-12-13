@@ -85,6 +85,10 @@ jobs:
         continue-on-error: true
         run: python tests/live_check.py
 
+      - name: Live check of Calibre install and book conversion
+        continue-on-error: true
+        run: python tests/live_calibre.py
+
       - name: Run tests (Windows)
         shell: pwsh
         continue-on-error: true

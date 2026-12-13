@@ -1,3 +1,4 @@
+import multiprocessing
 import sys
 
 from PySide6.QtGui import QFont, QIcon
@@ -23,4 +24,5 @@ def main():
 
 
 if __name__ == "__main__":
+    multiprocessing.freeze_support()  # needed for the book converter's helper process in the .exe
     main()

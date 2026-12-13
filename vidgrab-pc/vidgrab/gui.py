@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (
 
 import hashlib
 
-from . import engine, filedl, media
+from . import books, engine, filedl, media
 from .manager import Manager, Settings
 from .paths import IS_WINDOWS, app_dir, data_dir
 from .player import PlayerDialog
@@ -231,6 +231,13 @@ class LibraryRow(QFrame):
             op = QPushButton("Open")
             op.setObjectName("primary")
             op.setToolTip("Open with the default program (for a program or app: install / run it)")
+            if ext_ in books.BOOK_EXTS - {".txt", ".htm", ".html"}:
+                bc = QPushButton("Convert")
+                bc.setToolTip("Convert this book to another format")
+                bc.clicked.connect(lambda: win.open_book_tool("convert", win.manager.get(self.id).filepath))
+                bs = QPushButton("Make smaller")
+                bs.clicked.connect(lambda: win.open_book_tool("shrink", win.manager.get(self.id).filepath))
+                buttons += [bc, bs]
             op.clicked.connect(lambda: open_path(win.manager.get(self.id).filepath))
             buttons.append(op)
             if ext_ in (filedl.SOFTWARE_EXTS | filedl.ARCHIVE_EXTS):
@@ -738,6 +745,10 @@ class MainWindow(QMainWindow):
 
     TOOLS_INDEX = 4
 
+    def open_book_tool(self, mode, path):
+        self.open_tool("books", [path])
+        self.tools.pages["books"].set_mode(mode)
+
     def open_tool(self, key, paths):
         self.tabs.setCurrentIndex(self.TOOLS_INDEX)
         self.tools.open_files(key, paths)
@@ -929,6 +940,10 @@ class MainWindow(QMainWindow):
                 page = self.tools.stack.currentWidget()
                 key = next(k for k, w in self.tools.pages.items() if w is page)
                 self.open_tool(key if self.tabs.stack.currentIndex() == self.TOOLS_INDEX else "convert", files)
+                return
+            from .books_gui import book_files
+            if book_files(files):
+                self.open_tool("books", files)
                 return
         urls = engine.extract_urls(e.mimeData().text())
         if urls:

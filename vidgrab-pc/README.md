@@ -21,6 +21,9 @@ YouTube, Facebook, Instagram, TikTok, X/Twitter, Vimeo, Dailymotion, SoundCloud,
 - **Tools (100% offline):** convert any audio/video to any format (one or many files, any length), cut, merge, extract
   audio from video, and **split audiobooks into chapters** (embedded chapter markers, pauses, and optional spoken-title
   recognition) — tested on 10-hour books, designed for 70-hour ones
+- **Books tool:** convert books between EPUB, MOBI, AZW3, PDF, DOCX, FB2, TXT, RTF, HTML and CBZ, or **make them smaller**
+  (PDF, EPUB and comics get lighter pictures; text stays sharp). PDF/TXT/HTML/CBZ work instantly; the other formats use the
+  free Calibre engine, downloaded once (~190 MB) when first needed. DRM-protected books are not supported.
 - **Incognito mode (on by default): no history.** The download list and library are never saved to disk, nothing is
   remembered between sessions, and unfinished downloads are deleted when you quit. Your finished files stay in your folder.
 - Dark-green (default) or light theme, one-click **engine update** when a site changes
