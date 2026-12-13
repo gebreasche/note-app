@@ -8,7 +8,7 @@ import uuid
 from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 
-from . import engine
+from . import engine, filedl
 from .paths import data_dir
 
 
@@ -77,6 +77,9 @@ class Item:
     error: str = ""
     added: float = field(default_factory=time.time)
     stage: str = ""               # temp folder holding partial files
+    filename: str = ""            # preferred file name (plain file downloads)
+    category: str = ""            # Book | App | File (plain file downloads)
+    source: str = ""              # where it came from, e.g. Project Gutenberg
 
     def to_dict(self):
         return asdict(self)
@@ -90,6 +93,7 @@ class Manager:
         self.lock = threading.RLock()
         self._procs = {}
         self._stop = {}               # item id -> "pause" | "cancel"
+        self._events = {}             # item id -> threading.Event (plain file downloads)
         self._dirty = False
         self._closing = False
         self._load()
@@ -143,6 +147,20 @@ class Manager:
             quality=quality or self.settings.default_quality,
             subfolder=subfolder, start_at=start_at,
         )
+        if start_at and start_at > time.time():
+            it.status = "scheduled"
+        with self.lock:
+            self.items.append(it)
+        self._touch()
+        return it
+
+    def add_file(self, url, title="", filename="", category="", source="", thumb="", subfolder=None, start_at=0.0):
+        """Queue a plain file download (book, program, APK, archive…)."""
+        name = filename or Path(filedl.urllib.parse.unquote(filedl.urllib.parse.urlparse(url).path)).name
+        cat = category or filedl.category_for(name or url)
+        it = Item(url=url, title=title or name or url, thumb=thumb or "", kind="File", quality="",
+                  subfolder={"Book": "Books", "App": "Apps"}.get(cat, "Files") if subfolder is None else subfolder,
+                  filename=filename, category=cat, source=source, start_at=start_at)
         if start_at and start_at > time.time():
             it.status = "scheduled"
         with self.lock:
@@ -240,7 +258,7 @@ class Manager:
     def shutdown(self):
         self._closing = True
         procs = list(self._procs.items())
-        for item_id, proc in procs:
+        for item_id in [i for i, _ in procs] + list(self._events):
             self._stop[item_id] = "pause"
             self._kill(item_id)
         for _, proc in procs:
@@ -248,6 +266,10 @@ class Manager:
                 proc.wait(timeout=5)
             except Exception:
                 pass
+        for _ in range(50):               # let plain-file downloads close their files
+            if not self._events:
+                break
+            time.sleep(0.1)
         if self.settings.incognito:
             for it in list(self.items):
                 self._wipe_stage(it)      # no leftovers of unfinished downloads
@@ -263,6 +285,9 @@ class Manager:
         p = self._procs.get(item_id)
         if p:
             engine.kill_tree(p)
+        ev = self._events.get(item_id)
+        if ev:
+            ev.set()
 
     def _loop(self):
         while not self._closing:
@@ -295,6 +320,8 @@ class Manager:
         folder = Path(self.settings.folder)
         if it.subfolder:
             folder = folder / "".join(c for c in it.subfolder if c not in '<>:"/\\|?*').strip()
+        if it.kind == "File":
+            return self._run_file(it, folder)
         try:
             folder.mkdir(parents=True, exist_ok=True)
             stage = folder / (".part-" + it.id)
@@ -345,6 +372,49 @@ class Manager:
         self._touch()
         if it.status in ("done", "cancelled"):
             shutil.rmtree(stage, ignore_errors=True)   # partial files are only kept for resume
+
+    def _run_file(self, it: Item, folder: Path):
+        stage = folder / (".part-" + it.id)
+        it.stage = str(stage)
+        stop = threading.Event()
+        self._events[it.id] = stop
+        it.phase = "Downloading"
+
+        def progress(done, total, speed, eta):
+            it.downloaded, it.total, it.speed, it.eta = done, total or 0, speed, eta
+            it.progress = min(1.0, done / total) if total else 0.0
+            it.status = "downloading"
+
+        error, path = "", ""
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+            path = filedl.download(it.url, stage, it.filename, filedl.parse_rate(self.settings.limit_rate),
+                                   stop.is_set, progress)
+        except filedl.Stopped:
+            pass
+        except Exception as e:  # noqa: BLE001
+            error = str(e) or e.__class__.__name__
+        finally:
+            self._events.pop(it.id, None)
+        reason = self._stop.pop(it.id, None)
+        it.speed = it.eta = 0
+        if reason == "pause":
+            it.status = "paused"
+        elif reason == "cancel":
+            it.status = "cancelled"
+        elif error:
+            it.status, it.error = "error", error
+        elif path:
+            try:
+                it.filepath = self._publish(stage, folder, path)
+                it.status, it.progress, it.phase = "done", 1.0, "Done"
+            except Exception as e:  # noqa: BLE001
+                it.status, it.error = "error", f"Could not save the file: {e}"
+        else:
+            it.status = "paused"
+        self._touch()
+        if it.status in ("done", "cancelled"):
+            shutil.rmtree(stage, ignore_errors=True)
 
     @staticmethod
     def _publish(stage: Path, folder: Path, main_file: str) -> str:

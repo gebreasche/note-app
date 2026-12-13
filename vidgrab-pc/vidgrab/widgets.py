@@ -53,13 +53,13 @@ def run_bg(work, on_ok=None, on_err=None):
 _thumb_cache = {}
 
 
-def load_thumb(label: QLabel, url, size=(128, 72)):
+def load_thumb(label: QLabel, url, size=(128, 72), placeholder="▶"):
     """Fetch a thumbnail in the background and show it on the label."""
     label.setFixedSize(*size)
     label.setAlignment(Qt.AlignCenter)
     label.setObjectName("thumb")
     if not url:
-        label.setText("▶")
+        label.setText(placeholder)
         return
     if url in _thumb_cache:
         label.setPixmap(_thumb_cache[url])
@@ -78,7 +78,7 @@ def load_thumb(label: QLabel, url, size=(128, 72)):
             _thumb_cache[url] = pm
             label.setPixmap(pm)
 
-    label.setText("▶")
+    label.setText(placeholder)
     run_bg(fetch, show)
 
 

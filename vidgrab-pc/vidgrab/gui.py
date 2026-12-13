@@ -15,11 +15,14 @@ from PySide6.QtWidgets import (
     QProgressBar, QPushButton, QScrollArea, QSpinBox, QStackedWidget, QTimeEdit, QVBoxLayout, QWidget,
 )
 
-from . import engine
+import hashlib
+
+from . import engine, filedl, media
 from .manager import Manager, Settings
 from .paths import IS_WINDOWS, app_dir, data_dir
 from .player import PlayerDialog
 from .theme import stylesheet
+from .store_gui import StorePage
 from .tools_gui import ToolsPage
 from .widgets import ElidedLabel, fmt_size, fmt_time, load_thumb, open_path, reveal, run_bg
 
@@ -37,6 +40,60 @@ CATEGORIES = [
     ("🎬 Trailers", f"movie trailers {YEAR}"), ("😂 Comedy", "funny videos"),
     ("⚽ Sports", "sports highlights"), ("💻 Tech", f"tech reviews {YEAR}"),
 ]
+
+
+def file_icon(item):
+    return {"Book": "📖", "App": "📦"}.get(getattr(item, "category", ""), "📄") if item.kind == "File" else "▶"
+
+
+class VerifyDialog(QDialog):
+    """SHA-256 fingerprint of a downloaded program, with a one-click VirusTotal lookup."""
+
+    def __init__(self, path, parent):
+        super().__init__(parent)
+        self.setWindowTitle("Verify download")
+        self.resize(640, 260)
+        self.sha = ""
+        lay = QVBoxLayout(self)
+        lay.addWidget(QLabel(f"<b>{Path(path).name}</b>"))
+        self.out = QLineEdit("Calculating fingerprint…")
+        self.out.setReadOnly(True)
+        lay.addWidget(self.out)
+        note = QLabel("The fingerprint (SHA-256) identifies this exact file. “Look up on VirusTotal” opens your "
+                      "browser and only sends the fingerprint — your file is not uploaded. If VirusTotal has "
+                      "never seen the file, or many scanners flag it, don't install it.")
+        note.setWordWrap(True)
+        note.setObjectName("sub")
+        lay.addWidget(note)
+        row = QHBoxLayout()
+        self.cp = QPushButton("Copy")
+        self.vt = QPushButton("Look up on VirusTotal")
+        self.vt.setObjectName("primary")
+        close = QPushButton("Close")
+        for b in (self.cp, self.vt):
+            b.setEnabled(False)
+        self.cp.clicked.connect(lambda: QGuiApplication.clipboard().setText(self.sha))
+        self.vt.clicked.connect(lambda: webbrowser.open(f"https://www.virustotal.com/gui/file/{self.sha}"))
+        close.clicked.connect(self.accept)
+        row.addStretch(1)
+        for b in (self.cp, self.vt, close):
+            row.addWidget(b)
+        lay.addLayout(row)
+
+        def work():
+            h = hashlib.sha256()
+            with open(path, "rb") as f:
+                for chunk in iter(lambda: f.read(1 << 20), b""):
+                    h.update(chunk)
+            return h.hexdigest()
+
+        run_bg(work, self._done, lambda e: self.out.setText("Could not read the file: " + e))
+
+    def _done(self, sha):
+        self.sha = sha
+        self.out.setText(sha)
+        self.cp.setEnabled(True)
+        self.vt.setEnabled(True)
 
 
 def card():
@@ -65,7 +122,7 @@ class DownloadRow(QFrame):
         self.setObjectName("card")
         lay = QHBoxLayout(self)
         self.thumb = QLabel()
-        load_thumb(self.thumb, item.thumb, (112, 63))
+        load_thumb(self.thumb, item.thumb, (112, 63), file_icon(item))
         lay.addWidget(self.thumb)
         mid = QVBoxLayout()
         self.title = ElidedLabel()
@@ -108,7 +165,8 @@ class DownloadRow(QFrame):
         if s == "downloading":
             pct = f"{it.progress * 100:.0f}%"
             txt = (f"{it.phase} {pct} · {fmt_size(it.downloaded)} of {fmt_size(it.total)} · "
-                   f"{fmt_size(it.speed)}/s · ETA {fmt_time(it.eta)}")
+                   f"{fmt_size(it.speed)}/s · ETA {fmt_time(it.eta)}") if it.total else (
+                f"{it.phase} · {fmt_size(it.downloaded)} · {fmt_size(it.speed)}/s")
         elif s == "processing":
             txt = "Converting / merging…"
             self.bar.setValue(1000)
@@ -141,7 +199,7 @@ class LibraryRow(QFrame):
         self.setObjectName("card")
         lay = QHBoxLayout(self)
         self.thumb = QLabel()
-        load_thumb(self.thumb, item.thumb, (112, 63))
+        load_thumb(self.thumb, item.thumb, (112, 63), file_icon(item))
         lay.addWidget(self.thumb)
         mid = QVBoxLayout()
         t = ElidedLabel(item.title or Path(item.filepath).name)
@@ -158,24 +216,43 @@ class LibraryRow(QFrame):
         mid.addWidget(t)
         mid.addWidget(sub)
         lay.addLayout(mid, 1)
-        play = QPushButton("▶ Play")
-        play.setObjectName("primary")
-        play.clicked.connect(lambda: win.play(self.id))
+        ext_ = Path(item.filepath).suffix.lower()
+        is_media = ext_ in (media.AUDIO_EXTS | media.VIDEO_EXTS)
+        buttons = []
+        if is_media:
+            play = QPushButton("▶ Play")
+            play.setObjectName("primary")
+            play.clicked.connect(lambda: win.play(self.id))
+            conv = QPushButton("Convert")
+            conv.setToolTip("Convert this file to another format")
+            conv.clicked.connect(lambda: win.open_tool("convert", [win.manager.get(self.id).filepath]))
+            buttons += [play, conv]
+        else:
+            op = QPushButton("Open")
+            op.setObjectName("primary")
+            op.setToolTip("Open with the default program (for a program or app: install / run it)")
+            op.clicked.connect(lambda: open_path(win.manager.get(self.id).filepath))
+            buttons.append(op)
+            if ext_ in (filedl.SOFTWARE_EXTS | filedl.ARCHIVE_EXTS):
+                ver = QPushButton("Verify")
+                ver.setToolTip("Check the file's fingerprint (SHA-256) and look it up on VirusTotal")
+                ver.clicked.connect(lambda: VerifyDialog(win.manager.get(self.id).filepath, win).exec())
+                buttons.append(ver)
         folder = QPushButton("Folder")
         folder.clicked.connect(lambda: reveal(win.manager.get(self.id).filepath))
-        ext = QPushButton("Open")
-        ext.setToolTip("Open with the default Windows player")
-        ext.clicked.connect(lambda: open_path(win.manager.get(self.id).filepath))
-        conv = QPushButton("Convert")
-        conv.setToolTip("Convert this file to another format")
-        conv.clicked.connect(lambda: win.open_tool("convert", [win.manager.get(self.id).filepath]))
         rm = QPushButton("Remove")
         rm.setToolTip("Remove from this list (keeps the file)")
         rm.clicked.connect(lambda: win.manager.remove(self.id))
         dele = QPushButton("Delete")
         dele.setToolTip("Delete the file from disk")
         dele.clicked.connect(lambda: win.delete_file(self.id))
-        for b in (play, conv, ext, folder, rm, dele):
+        if is_media:
+            ext = QPushButton("Open")
+            ext.setToolTip("Open with the default Windows player")
+            ext.clicked.connect(lambda: open_path(win.manager.get(self.id).filepath))
+            buttons.append(ext)
+        buttons += [folder, rm, dele]
+        for b in buttons:
             lay.addWidget(b)
 
 
@@ -365,7 +442,7 @@ class MainWindow(QMainWindow):
         self.url = QLineEdit()
         self.url.setObjectName("hero")
         self.url.setClearButtonEnabled(True)
-        self.url.setPlaceholderText("Paste a video or playlist link…  (YouTube, Facebook, Instagram, TikTok, X, Vimeo…)")
+        self.url.setPlaceholderText("Paste any link — video, playlist, book, app or file…")
         self.url.returnPressed.connect(self.on_add)
         paste = QPushButton("Paste")
         paste.setToolTip("Paste the link you copied")
@@ -430,6 +507,8 @@ class MainWindow(QMainWindow):
         self._build_search_tab()
         self._build_downloads_tab()
         self._build_library_tab()
+        self.store = StorePage(self)
+        self.tabs.addTab(self.store, "📚   Books && Apps")
         self.tools = ToolsPage(self)
         self.tabs.addTab(self.tools, "🛠   Tools")
         self._build_settings_tab()
@@ -653,12 +732,14 @@ class MainWindow(QMainWindow):
         run_bg(engine.update, ok, err)
 
     def _page_changed(self, i):
-        self.hero.setVisible(i <= 2)   # the link box belongs to Discover / Downloads / Library
-        if i != 3:
+        self.hero.setVisible(i <= 3)   # the link box belongs to Discover / Downloads / Library / Books & Apps
+        if i != self.TOOLS_INDEX:
             self.tools.pages["cut"].stop()
 
+    TOOLS_INDEX = 4
+
     def open_tool(self, key, paths):
-        self.tabs.setCurrentIndex(3)
+        self.tabs.setCurrentIndex(self.TOOLS_INDEX)
         self.tools.open_files(key, paths)
 
     def _set_incognito(self, on):
@@ -721,12 +802,34 @@ class MainWindow(QMainWindow):
     def add_urls(self, urls):
         start_at = self._start_at()
         for url in urls:
+            if filedl.looks_like_file(url):          # a direct link to a book / program / APK / archive
+                self.manager.add_file(url, start_at=start_at)
+                self.status("Added file download")
+                self.tabs.setCurrentIndex(1)
+                continue
             self.status(f"Checking link… {url[:70]}")
-            run_bg(lambda u=url: engine.analyze(u, self.settings.cookies_browser),
-                   lambda info, u=url: self._analyzed(u, info, start_at),
-                   lambda err, u=url: self._link_failed(u, err))
+            run_bg(lambda u=url: self._check_link(u),
+                   lambda res, u=url: self._checked(u, res, start_at),
+                   lambda err, u=url: self._ask_add(u, err))
 
-    def _link_failed(self, url, err):
+    def _check_link(self, url):
+        """Runs in the background. A link that is a plain file download goes to the file downloader,
+        everything else is handed to the video engine."""
+        if not filedl.is_known_video_host(url):
+            p = filedl.probe(url, timeout=10)
+            if p.get("is_file") and not p.get("media"):
+                return ("file", p)
+        return ("video", engine.analyze(url, self.settings.cookies_browser))
+
+    def _checked(self, url, res, start_at):
+        if res[0] == "file":
+            self.manager.add_file(url, start_at=start_at)
+            self.status("Added file download")
+            self.tabs.setCurrentIndex(1)
+        else:
+            self._analyzed(url, res[1], start_at)
+
+    def _ask_add(self, url, err):
         self.status("Could not read that link")
         r = QMessageBox.question(
             self, "Could not read link",
@@ -749,6 +852,12 @@ class MainWindow(QMainWindow):
             self.queue_entry(info["entries"][0], start_at=start_at, switch=False)
             self.status("Added to downloads")
         self.tabs.setCurrentIndex(1)
+
+    def queue_option(self, result, opt):
+        """Called by the Books & Apps page: queue one chosen file."""
+        self.manager.add_file(opt.url, title=result.title, filename=opt.filename, category=result.category,
+                              source=result.source, thumb=result.thumb)
+        self.status(f"Added “{result.title}” to Downloads")
 
     def queue_entry(self, e, subfolder="", start_at=0.0, switch=True):
         self.manager.add(e["url"], e.get("title", ""), e.get("thumb", ""), self.kind.currentText(),
@@ -819,7 +928,7 @@ class MainWindow(QMainWindow):
             if local_media(files):
                 page = self.tools.stack.currentWidget()
                 key = next(k for k, w in self.tools.pages.items() if w is page)
-                self.open_tool(key if self.tabs.stack.currentIndex() == 3 else "convert", files)
+                self.open_tool(key if self.tabs.stack.currentIndex() == self.TOOLS_INDEX else "convert", files)
                 return
         urls = engine.extract_urls(e.mimeData().text())
         if urls:

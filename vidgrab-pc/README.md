@@ -15,6 +15,9 @@ YouTube, Facebook, Instagram, TikTok, X/Twitter, Vimeo, Dailymotion, SoundCloud,
 - **Many links at once** (batch paste)
 - **Subtitles** (.srt), **speed limit**, **use your browser's login** for private / age-restricted videos
 - **Library** of finished downloads with a **built-in video/audio player** (speed control, fullscreen), open folder, delete
+- **Books & apps:** paste a direct link to any file (PDF, EPUB, MOBI, ZIP, EXE, APK…) and it downloads with resume;
+  or search free, legal catalogs inside the app — Project Gutenberg and the Internet Archive for books, F-Droid and
+  GitHub releases for apps. A **Verify** button shows a program's SHA-256 and looks it up on VirusTotal
 - **Tools (100% offline):** convert any audio/video to any format (one or many files, any length), cut, merge, extract
   audio from video, and **split audiobooks into chapters** (embedded chapter markers, pauses, and optional spoken-title
   recognition) — tested on 10-hour books, designed for 70-hour ones

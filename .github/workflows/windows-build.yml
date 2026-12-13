@@ -80,13 +80,18 @@ jobs:
           ffmpeg -y -loglevel error -i say_raw.wav -ar 16000 -ac 1 say.wav
           python -c "from vidgrab import speech, media; print('AVAILABLE:', speech.available()); t = speech.listen('say.wav', 0, media.Job(), 8); print('HEARD:', repr(t)); print('HEADING:', speech.heading_in(t))"
 
+      - name: Live check of book and app catalogs (needs internet)
+        shell: pwsh
+        continue-on-error: true
+        run: python tests/live_check.py
+
       - name: Run tests (Windows)
         shell: pwsh
         continue-on-error: true
         run: |
           pip install pytest yt-dlp
           $env:PATH = "$PWD\bin;$env:PATH"
-          python -m pytest -q tests
+          python -m pytest -q tests --ignore=tests/live_check.py
 
       - name: Build app
         run: pyinstaller --noconfirm --windowed --name VidGrab --icon assets/icon.ico main.py
