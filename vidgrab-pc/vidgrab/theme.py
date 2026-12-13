@@ -41,7 +41,7 @@ def stylesheet(theme: str) -> str:
     QLabel#pct {{ color: {c['accent2']}; font-weight: 700; background: transparent; }}
     QLabel#err {{ color: {c['danger']}; background: transparent; }}
 
-    QLineEdit, QPlainTextEdit, QComboBox, QTimeEdit, QSpinBox {{
+    QLineEdit, QPlainTextEdit, QComboBox, QTimeEdit, QSpinBox, QDoubleSpinBox {{
         background: {c['input']}; border: 1px solid {c['border']}; border-radius: 10px; padding: 7px 10px;
         selection-background-color: {c['accent']}; selection-color: {c['on_accent']}; }}
     QLineEdit#hero {{ font-size: 15px; padding: 13px 16px; border-radius: 12px; }}
@@ -62,6 +62,8 @@ def stylesheet(theme: str) -> str:
     QPushButton#big {{ padding: 13px 26px; font-size: 15px; border-radius: 12px; }}
     QPushButton#chip {{ border-radius: 16px; padding: 6px 15px; }}
     QPushButton#chip:hover {{ background: {c['accent']}; color: {c['on_accent']}; }}
+    QPushButton#seg {{ border-radius: 12px; padding: 9px 18px; font-weight: 600; background: transparent; }}
+    QPushButton#seg:checked {{ background: {c['accent']}; color: {c['on_accent']}; border: none; }}
     QPushButton#danger:hover {{ border-color: {c['danger']}; color: {c['danger']}; }}
 
     QCheckBox::indicator {{ width: 18px; height: 18px; border-radius: 5px; border: 1px solid {c['border']};
@@ -80,6 +82,11 @@ def stylesheet(theme: str) -> str:
     QScrollBar::handle:vertical:hover {{ background: {c['glow']}; }}
     QScrollBar::add-line, QScrollBar::sub-line {{ height: 0; }}
     QStatusBar {{ color: {c['sub']}; background: {c['side']}; }}
+    QTableWidget {{ background: {c['card']}; border: 1px solid {c['border']}; border-radius: 10px;
+        gridline-color: {c['border']}; selection-background-color: {c['card2']}; selection-color: {c['text']}; }}
+    QTableWidget::item {{ padding: 4px; }}
+    QHeaderView::section {{ background: {c['card2']}; color: {c['sub']}; padding: 7px; border: none; font-weight: 600; }}
+    QDoubleSpinBox {{ background: {c['input']}; border: 1px solid {c['border']}; border-radius: 10px; padding: 7px 10px; }}
     QListWidget {{ background: {c['card']}; border: 1px solid {c['border']}; border-radius: 10px; padding: 4px; }}
     QListWidget::item {{ padding: 6px; border-radius: 6px; }}
     QListWidget::item:hover {{ background: {c['card2']}; }}

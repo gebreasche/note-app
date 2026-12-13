@@ -16,8 +16,9 @@ def fmt_time(sec):
 
 
 class PlayerDialog(QDialog):
-    def __init__(self, path, parent=None):
+    def __init__(self, path, parent=None, start_ms=0):
         super().__init__(parent)
+        self._start_ms = start_ms
         self.setWindowTitle(os.path.basename(path))
         self.resize(900, 560)
         self.setAttribute(Qt.WA_DeleteOnClose)
@@ -62,8 +63,15 @@ class PlayerDialog(QDialog):
         self.player.playbackStateChanged.connect(
             lambda st: self.play_btn.setText("Pause" if st == QMediaPlayer.PlayingState else "Play"))
 
+        if start_ms:
+            self.player.mediaStatusChanged.connect(self._seek_once)
         self.player.setSource(QUrl.fromLocalFile(path))
         self.player.play()
+
+    def _seek_once(self, status):
+        if status in (QMediaPlayer.LoadedMedia, QMediaPlayer.BufferedMedia) and self._start_ms:
+            ms, self._start_ms = self._start_ms, 0
+            self.player.setPosition(ms)
 
     def toggle(self):
         if self.player.playbackState() == QMediaPlayer.PlayingState:

@@ -38,6 +38,32 @@ jobs:
           ./bin/yt-dlp.exe --version
           ./bin/ffmpeg.exe -version | Select-Object -First 1
 
+      - name: Download offline speech recognizer (optional, for spoken chapter titles)
+        shell: pwsh
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          New-Item -ItemType Directory -Force bin/whisper, bin/models | Out-Null
+          $names = gh release view --repo ggml-org/whisper.cpp --json assets -q ".assets[].name"
+          $asset = $names | Where-Object { $_ -eq "whisper-bin-x64.zip" } | Select-Object -First 1
+          if (-not $asset) { $asset = $names | Where-Object { $_ -match "bin.*x64.*\.zip$" -and $_ -notmatch "blas|cublas|cuda|vulkan" } | Select-Object -First 1 }
+          Write-Host "Using asset: $asset"
+          gh release download --repo ggml-org/whisper.cpp --pattern $asset --dir whisper_dl
+          Expand-Archive "whisper_dl/$asset" -DestinationPath whisper_tmp
+          $exe = Get-ChildItem whisper_tmp -Recurse -Filter whisper-cli.exe | Select-Object -First 1
+          Copy-Item "$($exe.DirectoryName)/*" bin/whisper -Recurse
+          Invoke-WebRequest "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base-q5_1.bin" -OutFile bin/models/ggml-base-q5_1.bin
+          ./bin/whisper/whisper-cli.exe --help 2>&1 | Select-Object -First 3
+
+      - name: Run tests (Windows)
+        shell: pwsh
+        continue-on-error: true
+        run: |
+          pip install pytest yt-dlp
+          $env:PATH = "$PWD\bin;$env:PATH"
+          python -m pytest -q tests
+
       - name: Build app
         run: pyinstaller --noconfirm --windowed --name VidGrab --icon assets/icon.ico main.py
 

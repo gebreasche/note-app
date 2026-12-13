@@ -1,10 +1,15 @@
 """Small reusable Qt helpers and widgets."""
+import os
+import subprocess
 import threading
 import urllib.request
+from pathlib import Path
 
 from PySide6.QtCore import QObject, Qt, QUrl, Signal, Slot
-from PySide6.QtGui import QPainter, QPixmap
+from PySide6.QtGui import QDesktopServices, QPainter, QPixmap
 from PySide6.QtWidgets import QLabel, QSizePolicy
+
+from .paths import IS_WINDOWS
 
 
 class _Dispatcher(QObject):
@@ -128,3 +133,20 @@ def fmt_time(sec):
 
 def url_to_qurl(path):
     return QUrl.fromLocalFile(path)
+
+
+def open_path(path: str):
+    if not path or not os.path.exists(path):
+        return False
+    if IS_WINDOWS:
+        os.startfile(path)  # noqa: S606
+    else:
+        QDesktopServices.openUrl(QUrl.fromLocalFile(path))
+    return True
+
+
+def reveal(path: str):
+    if path and os.path.exists(path) and IS_WINDOWS:
+        subprocess.Popen(["explorer", "/select,", os.path.normpath(path)])
+    else:
+        open_path(str(Path(path).parent) if path else "")

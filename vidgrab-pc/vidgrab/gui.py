@@ -20,7 +20,8 @@ from .manager import Manager, Settings
 from .paths import IS_WINDOWS, app_dir, data_dir
 from .player import PlayerDialog
 from .theme import stylesheet
-from .widgets import ElidedLabel, fmt_size, fmt_time, load_thumb, run_bg
+from .tools_gui import ToolsPage
+from .widgets import ElidedLabel, fmt_size, fmt_time, load_thumb, open_path, reveal, run_bg
 
 SITES = [
     ("YouTube", "https://www.youtube.com"), ("Facebook", "https://www.facebook.com/watch"),
@@ -36,23 +37,6 @@ CATEGORIES = [
     ("🎬 Trailers", f"movie trailers {YEAR}"), ("😂 Comedy", "funny videos"),
     ("⚽ Sports", "sports highlights"), ("💻 Tech", f"tech reviews {YEAR}"),
 ]
-
-
-def open_path(path: str):
-    if not path or not os.path.exists(path):
-        return False
-    if IS_WINDOWS:
-        os.startfile(path)  # noqa: S606
-    else:
-        QDesktopServices.openUrl(QUrl.fromLocalFile(path))
-    return True
-
-
-def reveal(path: str):
-    if path and os.path.exists(path) and IS_WINDOWS:
-        subprocess.Popen(["explorer", "/select,", os.path.normpath(path)])
-    else:
-        open_path(str(Path(path).parent) if path else "")
 
 
 def card():
@@ -182,13 +166,16 @@ class LibraryRow(QFrame):
         ext = QPushButton("Open")
         ext.setToolTip("Open with the default Windows player")
         ext.clicked.connect(lambda: open_path(win.manager.get(self.id).filepath))
+        conv = QPushButton("Convert")
+        conv.setToolTip("Convert this file to another format")
+        conv.clicked.connect(lambda: win.open_tool("convert", [win.manager.get(self.id).filepath]))
         rm = QPushButton("Remove")
         rm.setToolTip("Remove from this list (keeps the file)")
         rm.clicked.connect(lambda: win.manager.remove(self.id))
         dele = QPushButton("Delete")
         dele.setToolTip("Delete the file from disk")
         dele.clicked.connect(lambda: win.delete_file(self.id))
-        for b in (play, ext, folder, rm, dele):
+        for b in (play, conv, ext, folder, rm, dele):
             lay.addWidget(b)
 
 
@@ -278,6 +265,7 @@ class SideTabs:
 
     def __init__(self, nav_layout):
         self.nav = nav_layout
+        self.on_change = None
         self.first = nav_layout.count()   # nav buttons go here, above the stretch
         self.stack = QStackedWidget()
         self.buttons = []
@@ -299,6 +287,8 @@ class SideTabs:
         self.stack.setCurrentIndex(i)
         for n, b in enumerate(self.buttons):
             b.setChecked(n == i)
+        if getattr(self, "on_change", None):
+            self.on_change(i)
 
     def setTabText(self, i, text):  # noqa: N802
         self.buttons[i].setText(text)
@@ -366,7 +356,7 @@ class MainWindow(QMainWindow):
         v.setSpacing(12)
         outer.addWidget(main, 1)
 
-        hero = QFrame()
+        hero = self.hero = QFrame()
         hero.setObjectName("hero")
         hv = QVBoxLayout(hero)
         hv.setContentsMargins(16, 14, 16, 14)
@@ -440,7 +430,10 @@ class MainWindow(QMainWindow):
         self._build_search_tab()
         self._build_downloads_tab()
         self._build_library_tab()
+        self.tools = ToolsPage(self)
+        self.tabs.addTab(self.tools, "🛠   Tools")
         self._build_settings_tab()
+        self.tabs.on_change = self._page_changed
         self._kind_changed(self.kind.currentText())
         self._update_incognito_ui()
 
@@ -659,6 +652,15 @@ class MainWindow(QMainWindow):
 
         run_bg(engine.update, ok, err)
 
+    def _page_changed(self, i):
+        self.hero.setVisible(i <= 2)   # the link box belongs to Discover / Downloads / Library
+        if i != 3:
+            self.tools.pages["cut"].stop()
+
+    def open_tool(self, key, paths):
+        self.tabs.setCurrentIndex(3)
+        self.tools.open_files(key, paths)
+
     def _set_incognito(self, on):
         self.manager.set_incognito(on)
         self.settings.incognito = on
@@ -811,6 +813,14 @@ class MainWindow(QMainWindow):
             e.acceptProposedAction()
 
     def dropEvent(self, e):  # noqa: N802
+        files = [u.toLocalFile() for u in e.mimeData().urls() if u.isLocalFile()]
+        if files:
+            from .tools_gui import local_media
+            if local_media(files):
+                page = self.tools.stack.currentWidget()
+                key = next(k for k, w in self.tools.pages.items() if w is page)
+                self.open_tool(key if self.tabs.stack.currentIndex() == 3 else "convert", files)
+                return
         urls = engine.extract_urls(e.mimeData().text())
         if urls:
             self.add_urls(urls)
