@@ -44,15 +44,30 @@ def available() -> bool:
     return find_whisper() is not None
 
 
+def _short_title(rest: str):
+    """A short capitalised phrase right after the heading ('The Storm') is kept as the chapter title."""
+    rest = rest.lstrip(" .,:;-\u2013\u2014")
+    sentence = re.split(r"[.!?]", rest)[0].strip(" ,:;\"'")
+    words = sentence.split()
+    if not 1 <= len(words) <= 5:
+        return ""
+    if any(len(w) > 2 and not w[0].isupper() for w in words):
+        return ""        # looks like a normal sentence, not a title
+    return sentence
+
+
 def heading_in(text: str):
-    """Return a heading like 'Chapter 12' if the text starts with one, else None."""
+    """Return a heading like 'Chapter 12 - The Storm' if the text starts with one, else None."""
     t = re.sub(r"\s+", " ", (text or "").strip())
     m = HEADING_RE.search(t[:90])
     if not m:
         return None
     if m.group(1):
-        return f"{m.group(1).capitalize()} {m.group(2).title() if not m.group(2).isdigit() else m.group(2)}"
-    return m.group(3).capitalize()
+        head = f"{m.group(1).capitalize()} {m.group(2).title() if not m.group(2).isdigit() else m.group(2)}"
+    else:
+        head = m.group(3).capitalize()
+    title = _short_title(t[m.end():])
+    return f"{head} - {title}" if title else head
 
 
 def listen(path, at, job: Job, seconds=14, threads=2) -> str:

@@ -147,13 +147,13 @@ def test_speech_titles_used_when_available(book, monkeypatch):
     def fake_listen(path, at, job, seconds=14, threads=2):
         calls.append(at)
         n = round((at - 21.5) / 23) + 2
-        return f"Chapter {n}. Some title" if abs((at + 0.3) - (21.5 + 23 * (n - 2))) < 2 else "and then he said"
+        return f"Chapter {n}. Some Title" if abs((at + 0.3) - (21.5 + 23 * (n - 2))) < 2 else "and then he said"
 
     monkeypatch.setattr(speech, "available", lambda: True)
     monkeypatch.setattr(speech, "listen", fake_listen)
     info, cands, ms, note = chp.find_chapters(book, Job(), "auto", use_speech=True, min_chapter_len=10)
     inc = [c for c in cands if c.include]
-    assert [c.title for c in inc] == ["Chapter 2", "Chapter 3", "Chapter 4", "Chapter 5"]
+    assert [c.title for c in inc] == ["Chapter 2 - Some Title", "Chapter 3 - Some Title", "Chapter 4 - Some Title", "Chapter 5 - Some Title"]
     assert all(c.source == "speech" for c in inc)
     assert "Confirmed" in note
 
@@ -164,3 +164,16 @@ def test_cancel(book, tmp_path):
     with pytest.raises(media.Cancelled):
         media.convert(book, tmp_path, "FLAC", "High", "Original", j)
     assert list(tmp_path.iterdir()) == []
+
+
+@pytest.mark.parametrize("text,want", [
+    ("chapter 5. The Storm.", "Chapter 5 - The Storm"),
+    ("Chapter twelve. He ran across the field and did not look back.", "Chapter Twelve"),
+    ("Chapter 3. He ran.", "Chapter 3"),
+    ("Prologue. It was a dark night", "Prologue"),
+    ("Part two: The Road Home. Then", "Part Two - The Road Home"),
+    ("in this chapter we will see", None),
+    ("", None),
+])
+def test_heading_titles(text, want):
+    assert speech.heading_in(text) == want
