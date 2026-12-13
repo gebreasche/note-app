@@ -45,15 +45,26 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           New-Item -ItemType Directory -Force bin/whisper, bin/models | Out-Null
-          $names = gh release view --repo ggml-org/whisper.cpp --json assets -q ".assets[].name"
-          $asset = $names | Where-Object { $_ -eq "whisper-bin-x64.zip" } | Select-Object -First 1
-          if (-not $asset) { $asset = $names | Where-Object { $_ -match "bin.*x64.*\.zip$" -and $_ -notmatch "blas|cublas|cuda|vulkan" } | Select-Object -First 1 }
-          Write-Host "Using asset: $asset"
-          gh release download --repo ggml-org/whisper.cpp --pattern $asset --dir whisper_dl
-          Expand-Archive "whisper_dl/$asset" -DestinationPath whisper_tmp
+          $releases = gh api "repos/ggml-org/whisper.cpp/releases?per_page=15" | ConvertFrom-Json
+          $pick = $null
+          foreach ($r in $releases) {
+            $names = @($r.assets | ForEach-Object { $_.name })
+            Write-Host "$($r.tag_name): $($names -join ', ')"
+            $good = $names | Where-Object { $_ -match '(?i)^whisper-bin-x64\.zip$' } | Select-Object -First 1
+            if (-not $good) { $good = $names | Where-Object { $_ -match '(?i)x64.*\.zip$' -and $_ -notmatch '(?i)blas|cublas|cuda|vulkan|openvino|debug' } | Select-Object -First 1 }
+            if ($good) { $pick = @{ tag = $r.tag_name; name = $good }; break }
+          }
+          if (-not $pick) { throw "No Windows x64 whisper.cpp release asset found" }
+          Write-Host "Using $($pick.name) from $($pick.tag)"
+          gh release download $pick.tag --repo ggml-org/whisper.cpp --pattern $pick.name --dir whisper_dl
+          Expand-Archive "whisper_dl/$($pick.name)" -DestinationPath whisper_tmp
           $exe = Get-ChildItem whisper_tmp -Recurse -Filter whisper-cli.exe | Select-Object -First 1
+          if (-not $exe) { $exe = Get-ChildItem whisper_tmp -Recurse -Filter main.exe | Select-Object -First 1 }
+          if (-not $exe) { throw "whisper-cli.exe not found in the archive" }
           Copy-Item "$($exe.DirectoryName)/*" bin/whisper -Recurse
+          if (-not (Test-Path bin/whisper/whisper-cli.exe)) { Copy-Item bin/whisper/main.exe bin/whisper/whisper-cli.exe }
           Invoke-WebRequest "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base-q5_1.bin" -OutFile bin/models/ggml-base-q5_1.bin
+          Get-ChildItem bin/whisper, bin/models | Select-Object Name, Length
           ./bin/whisper/whisper-cli.exe --help 2>&1 | Select-Object -First 3
 
       - name: Run tests (Windows)
