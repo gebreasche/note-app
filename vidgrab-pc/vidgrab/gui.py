@@ -1031,6 +1031,7 @@ class MainWindow(QMainWindow):
                 e.ignore()
                 return
         self.reader.flush()
+        self.reader.shutdown()
         self._apply_settings()
         self.manager.shutdown()
         e.accept()

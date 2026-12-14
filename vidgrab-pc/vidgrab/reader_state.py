@@ -68,6 +68,10 @@ class ReaderState:
         if self.books.pop(fp, None) is not None:
             self.save()
 
+    def set_pref(self, key, value):
+        self.prefs[key] = value
+        return self.save()
+
     def set_prefs(self, prefs):
         self.prefs = dict(prefs)
         return self.save()

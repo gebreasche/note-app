@@ -251,14 +251,27 @@ class BookTab(QWidget):
         self.toc.setVisible(bool(outline))
 
     # --- search
-    def run_search(self):
+    def run_search(self, start_page=None):
         text = self.find_edit.text().strip()
         if not (self.doc and text):
             return
         self.clear_search(keep_text=True)
-        self._start_page = self.view.current_page()
+        self._start_page = self.view.current_page() if start_page is None else start_page
         self.find_status.setText("Searching…")
         self.search.start(self.doc, text)
+
+    def search_and_go(self, term, page, pages):
+        """Opened from a library search result: search the book for `term` and land on the match nearest that page
+        (e-books are laid out differently from when they were indexed, so the place is found by proportion)."""
+        if not (self.doc and term):
+            return
+        hint = page if not self.doc.reflowable or not pages else int(round(page / pages * self.doc.page_count))
+        hint = max(0, min(self.doc.page_count - 1, hint))
+        self.view.goto_page(hint)
+        self.panel_btn.setChecked(True)
+        self.show_panel(1)
+        self.find_edit.setText(term)
+        self.run_search(start_page=hint)
 
     def clear_search(self, keep_text=False):
         self.search.cancel()
@@ -576,6 +589,10 @@ class ReaderPage(QWidget):
         self.recent_btn.setFixedWidth(44)
         self.recent_btn.setToolTip("Recent books")
         self.recent_btn.clicked.connect(self._show_recent_menu)
+        self.lib_btn = QPushButton("🔎 Library")
+        self.lib_btn.setToolTip("Search for a word in all your books (Ctrl+Shift+F)")
+        self.lib_btn.clicked.connect(self.show_library_search)
+        self._lib = None
         self.private_btn = QPushButton("🕶 Private: OFF")
         self.private_btn.setCheckable(True)
         self.private_btn.setToolTip("Reader Incognito. ON: nothing about your reading is saved (position, recent books, "
@@ -588,6 +605,7 @@ class ReaderPage(QWidget):
         self.style_btn.setEnabled(False)
         bar.addWidget(self.open_btn)
         bar.addWidget(self.recent_btn)
+        bar.addWidget(self.lib_btn)
         bar.addStretch(1)
         bar.addWidget(self.private_btn)
         bar.addWidget(self.style_btn)
@@ -626,7 +644,7 @@ class ReaderPage(QWidget):
 
         for keys, fn in (("Ctrl+W", lambda: self.close_tab(self.tabs.currentIndex())),
                          ("Ctrl+Tab", lambda: self._step_tab(+1)), ("Ctrl+Shift+Tab", lambda: self._step_tab(-1)),
-                         ("Ctrl+O", self.open_dialog)):
+                         ("Ctrl+O", self.open_dialog), ("Ctrl+Shift+F", self.show_library_search)):
             sc = QShortcut(QKeySequence(keys), self)
             sc.setContext(Qt.WidgetWithChildrenShortcut)
             sc.activated.connect(fn)
@@ -749,6 +767,24 @@ class ReaderPage(QWidget):
         for t in self.book_tabs():
             t.flush()
 
+    # --- searching the whole library
+    def show_library_search(self):
+        if self._lib is None:
+            from .library_gui import LibrarySearch
+            self._lib = LibrarySearch(self)
+            self._lib.open_result.connect(self.open_result)
+        self._lib.show()
+        self._lib.raise_()
+        self._lib.activateWindow()
+
+    def open_result(self, path, page, pages, term):
+        if self.open_path(path):
+            self.current().search_and_go(term, page, pages)
+
+    def shutdown(self):
+        if self._lib is not None:
+            self._lib.shutdown()
+
     # --- appearance (one look for every tab)
     def _show_appearance(self):
         t = self.current()
@@ -762,7 +798,7 @@ class ReaderPage(QWidget):
         pop.show()
 
     def _style_changed(self, text_changed):
-        self.state.set_prefs(self.style.to_dict())
+        self.state.set_prefs({**self.state.prefs, **self.style.to_dict()})
         cur = self.current()
         for t in self.book_tabs():
             t.apply_style(text_changed)
