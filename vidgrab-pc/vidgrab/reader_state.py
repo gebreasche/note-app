@@ -61,12 +61,17 @@ class ReaderState:
         self.books[fp] = {"path": str(path), "title": title, "page": int(page), "frac": round(float(frac), 4),
                           "progress": round(float(progress), 4), "bm": bm or 0, "layout": layout, "font": font,
                           "gfrac": round(float(gfrac), 5), "tokens": list(tokens or []),
-                          "opened": time.time()}
+                          "opened": self._now()}
         return self.save()
 
     def forget(self, fp):
         if self.books.pop(fp, None) is not None:
             self.save()
+
+    def _now(self):
+        """Time of opening, always later than any earlier one (a coarse Windows clock can repeat itself)."""
+        last = max((v.get("opened", 0) for v in self.books.values()), default=0)
+        return max(time.time(), last + 0.001)
 
     def set_pref(self, key, value):
         self.prefs[key] = value
