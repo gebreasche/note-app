@@ -149,6 +149,18 @@ class PageView(QAbstractScrollArea):
         self.verticalScrollBar().setValue(max(0, self.offsets[index] - MARGIN))
         self._after_scroll()
 
+    def current_anchor(self):
+        """(page, fraction down that page) at the reading line — what to save as 'where I stopped'."""
+        return self._anchor()
+
+    def goto_anchor(self, page, frac):
+        if not self.offsets:
+            return
+        page = max(0, min(len(self.offsets) - 1, page))
+        self._restore((page, max(0.0, min(1.0, frac))))
+        self._after_scroll()
+        self.viewport().update()
+
     def current_page(self):
         return max(0, self._cur)
 

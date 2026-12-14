@@ -34,6 +34,25 @@ class Annotation:
         return self.text.split()
 
 
+@dataclass
+class Bookmark:
+    id: str
+    page: int
+    label: str
+    created: str = ""
+    layout: str = ""
+    bm: int = 0               # bookmark of the page start (reflowable books)
+
+
+def bookmark_page(doc, b):
+    """The page a bookmark points to in the current layout."""
+    if doc.reflowable and b.bm and b.layout != doc.layout_signature():
+        p = doc.page_of_bookmark(b.bm)
+        if p is not None:
+            return max(0, min(doc.page_count - 1, p))
+    return max(0, min(doc.page_count - 1, b.page))
+
+
 # ------------------------------------------------------------------ selecting words on a page
 def nearest_word(words, x, y):
     """Index of the word closest to a point (points are in page coordinates). None if the page has no words."""
@@ -160,6 +179,7 @@ class NoteStore:
         self.persist = persist
         self.path = self.folder / f"{_safe(title)} [{self.fp[:8]}].json"
         self.items = []
+        self.bookmarks = []
         self.volatile = set()        # made while Incognito was on: never written to disk
         self.warning = ""
         self._load()
@@ -170,8 +190,9 @@ class NoteStore:
         try:
             data = json.loads(self.path.read_text(encoding="utf-8"))
             self.items = [Annotation(**a) for a in data.get("annotations", [])]
+            self.bookmarks = [Bookmark(**b) for b in data.get("bookmarks", [])]
         except Exception:  # noqa: BLE001
-            self.items = []
+            self.items, self.bookmarks = [], []
             self.warning = "The saved notes for this book were damaged; a copy was kept next to them."
             try:
                 self.path.replace(self.path.with_suffix(".damaged.json"))
@@ -184,7 +205,8 @@ class NoteStore:
         try:
             self.folder.mkdir(parents=True, exist_ok=True)
             data = {"book": Path(self.book_path).name, "title": self.title, "fingerprint": self.fp,
-                    "annotations": [asdict(a) for a in self.items if a.id not in self.volatile]}
+                    "annotations": [asdict(a) for a in self.items if a.id not in self.volatile],
+                    "bookmarks": [asdict(b) for b in self.bookmarks if b.id not in self.volatile]}
             tmp = self.path.with_suffix(".tmp")
             tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
             tmp.replace(self.path)
@@ -223,9 +245,35 @@ class NoteStore:
         self.items = [a for a in self.items if a.id != ann_id]
         self.save()
 
+    # --- bookmarks
+    def bookmark_on(self, page, doc):
+        """The bookmark on this page (in the current layout), if any."""
+        return next((b for b in self.bookmarks if bookmark_page(doc, b) == page), None)
+
+    def add_bookmark(self, page, label, doc):
+        b = Bookmark(uuid.uuid4().hex[:12], page, label, time.strftime("%Y-%m-%d %H:%M"), doc.layout_signature(),
+                     doc.bookmark_of_page(page) or 0)
+        if not self.persist:
+            self.volatile.add(b.id)
+        self.bookmarks.append(b)
+        self.save()
+        return b
+
+    def rename_bookmark(self, bid, label):
+        for b in self.bookmarks:
+            if b.id == bid:
+                b.label = label
+        self.save()
+
+    def delete_bookmark(self, bid):
+        self.bookmarks = [b for b in self.bookmarks if b.id != bid]
+        self.save()
+
     # --- export
     def export_markdown(self):
         out = [f"# Highlights and notes — {self.title}", ""]
+        if self.bookmarks:
+            out += ["## Bookmarks", ""] + [f"- page {b.page + 1}: {b.label}" for b in self.bookmarks] + [""]
         for a in self.items:
             out.append(f"> {a.text}")
             out.append(f"> — page {a.page + 1}" + (f" · {a.color.lower()}" if a.color else ""))

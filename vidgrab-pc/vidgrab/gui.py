@@ -1031,6 +1031,7 @@ class MainWindow(QMainWindow):
             if r != QMessageBox.Yes:
                 e.ignore()
                 return
+        self.reader.flush()
         self._apply_settings()
         self.manager.shutdown()
         e.accept()

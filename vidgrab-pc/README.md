@@ -30,7 +30,8 @@ YouTube, Facebook, Instagram, TikTok, X/Twitter, Vimeo, Dailymotion, SoundCloud,
   Select text with the mouse (double-click for a word, Ctrl+C to copy), highlight it in five colours, add notes, see all
   highlights in a list and export them as Markdown or text. Highlights are saved as readable files in
   Documents\VidGrab Notes (nothing is saved while Incognito is on) and stay on their words when you change the text size
-  of an e-book. OCR and editing come in the next steps.
+  of an e-book. The reader remembers where you stopped in every book (and the text size), keeps a recent-books list,
+  and has bookmarks (Ctrl+D). None of that is saved while Incognito is on. OCR and editing come in the next steps.
 - **Books tool:** convert books between EPUB, MOBI, AZW3, PDF, DOCX, FB2, TXT, RTF, HTML and CBZ, or **make them smaller**
   (PDF, EPUB and comics get lighter pictures; text stays sharp). PDF/TXT/HTML/CBZ work instantly; the other formats use the
   free Calibre engine, downloaded once (~190 MB) when first needed. DRM-protected books are not supported.

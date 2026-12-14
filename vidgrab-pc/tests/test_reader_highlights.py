@@ -131,7 +131,7 @@ def test_highlight_is_created_saved_painted_and_comes_back(app, pdf, notes_folde
     items = rp.notes.store.items
     assert len(items) == 1 and items[0].color == "Green" and items[0].text == "Knowledge is power and"
     assert rp.view.sel is None and not rp.notes.bar.isVisible()
-    assert rp.notes.list.count() == 1 and "Highlights (1)" in rp.tab_notes.text()
+    assert rp.notes.list.count() == 1 and "Notes (1)" in rp.tab_notes.text()
     files = list(notes_folder.glob("*.json"))
     assert len(files) == 1
     # painted: a green-ish pixel over the highlighted word

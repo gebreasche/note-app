@@ -1,15 +1,17 @@
 """Reader tab: open a book and read it (stage 1.1: open, scroll, zoom, jump to page, text size)."""
 from pathlib import Path
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QKeySequence, QShortcut
-from PySide6.QtWidgets import (QComboBox, QFileDialog, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem,
+from PySide6.QtWidgets import (QMenu, QComboBox, QFileDialog, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem,
                                QPushButton, QSpinBox, QStackedWidget, QTreeWidget, QTreeWidgetItem, QVBoxLayout,
                                QWidget)
 
 from .media import MediaError
 from .reader_doc import READER_FILTER, BookDoc
-from .reader_notes_gui import NotesController
+from . import reader_notes as rn
+from .reader_notes_gui import BookmarksPanel, NotesController
+from .reader_state import ReaderState
 from .reader_search import SearchJob
 from .reader_view import PageView
 from .widgets import ElidedLabel
@@ -40,6 +42,15 @@ class ReaderPage(QWidget):
         self.panel_btn.setCheckable(True)
         self.panel_btn.setFixedWidth(44)
         self.panel_btn.setToolTip("Contents and search (Ctrl+F)")
+        self.recent_btn = QPushButton("🕘")
+        self.recent_btn.setFixedWidth(44)
+        self.recent_btn.setToolTip("Recent books")
+        self.recent_btn.clicked.connect(self._show_recent_menu)
+        self.mark_btn = QPushButton("🔖")
+        self.mark_btn.setCheckable(True)
+        self.mark_btn.setFixedWidth(44)
+        self.mark_btn.setToolTip("Bookmark this page (Ctrl+D)")
+        self.mark_btn.clicked.connect(self.toggle_bookmark)
         self.title = ElidedLabel("")
         self.title.setObjectName("title")
         self.page_spin = QSpinBox()
@@ -60,8 +71,10 @@ class ReaderPage(QWidget):
             b.setToolTip("Text size (for e-books that reflow)")
         bar.addWidget(self.open_btn)
         bar.addWidget(self.panel_btn)
+        bar.addWidget(self.recent_btn)
         bar.addSpacing(10)
         bar.addWidget(self.title, 1)
+        bar.addWidget(self.mark_btn)
         bar.addWidget(_label("Page"))
         bar.addWidget(self.page_spin)
         bar.addWidget(self.page_total)
@@ -76,7 +89,20 @@ class ReaderPage(QWidget):
                             "You can also drag a book onto this window.", "empty")
         self.empty.setAlignment(Qt.AlignCenter)
         self.view = PageView()
-        self.stack.addWidget(self.empty)
+        home = QWidget()
+        hl = QVBoxLayout(home)
+        hl.addStretch(1)
+        hl.addWidget(self.empty)
+        self.recent_title = _label("Continue reading", "title")
+        self.recent_title.setAlignment(Qt.AlignCenter)
+        self.recent_list = QListWidget()
+        self.recent_list.setMaximumWidth(620)
+        self.recent_list.setMaximumHeight(260)
+        self.recent_list.itemClicked.connect(lambda it: self.open_recent(it.data(Qt.UserRole)))
+        hl.addWidget(self.recent_title)
+        hl.addWidget(self.recent_list, 0, Qt.AlignHCenter)
+        hl.addStretch(2)
+        self.stack.addWidget(home)
         self.stack.addWidget(self.view)
         body = QHBoxLayout()
         body.setSpacing(8)
@@ -99,6 +125,20 @@ class ReaderPage(QWidget):
         self.notes = NotesController(self.view, self)
         self.panel_stack.addWidget(self.notes.widget)
         self.tab_notes.clicked.connect(lambda: self.show_panel(2))
+        self.marks = BookmarksPanel(self.view, self)
+        self.panel_stack.addWidget(self.marks.widget)
+        self.tab_marks.clicked.connect(lambda: self.show_panel(3))
+        self.marks.changed.connect(self._marks_changed)
+        self.state = ReaderState()
+        self._pos_timer = QTimer(self)
+        self._pos_timer.setSingleShot(True)
+        self._pos_timer.setInterval(800)
+        self._pos_timer.timeout.connect(self._save_position)
+        self.view.verticalScrollBar().valueChanged.connect(lambda _v: self._pos_timer.start())
+        mk = QShortcut(QKeySequence("Ctrl+D"), self)
+        mk.setContext(Qt.WidgetWithChildrenShortcut)
+        mk.activated.connect(self.toggle_bookmark)
+        self._refresh_recent()
         self.notes.changed.connect(self._notes_changed)
         self.search = SearchJob(self)
         self.search.hits_found.connect(self._hits_found)
@@ -113,15 +153,17 @@ class ReaderPage(QWidget):
     # --- side panel
     def _build_panel(self):
         panel = QWidget()
-        panel.setFixedWidth(310)
+        panel.setFixedWidth(340)
         lay = QVBoxLayout(panel)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(6)
         seg = QHBoxLayout()
         self.tab_toc = QPushButton("Contents")
         self.tab_find = QPushButton("Search")
-        self.tab_notes = QPushButton("Highlights")
-        for b in (self.tab_toc, self.tab_find, self.tab_notes):
+        self.tab_notes = QPushButton("Notes")
+        self.tab_marks = QPushButton("Marks")
+        for b in (self.tab_toc, self.tab_find, self.tab_notes, self.tab_marks):
+            b.setStyleSheet("padding: 7px 4px; font-size: 12px;")
             b.setObjectName("seg")
             b.setCheckable(True)
             seg.addWidget(b)
@@ -194,6 +236,7 @@ class ReaderPage(QWidget):
         self.tab_toc.setChecked(i == 0)
         self.tab_find.setChecked(i == 1)
         self.tab_notes.setChecked(i == 2)
+        self.tab_marks.setChecked(i == 3)
 
     def focus_search(self):
         if not self.doc:
@@ -315,6 +358,7 @@ class ReaderPage(QWidget):
         except Exception as e:  # noqa: BLE001
             self.msg.setText(f"⚠ Could not open this file ({type(e).__name__}).")
             return False
+        self.flush()
         old, self.doc = self.doc, doc
         self.msg.setText("")
         self.clear_search()
@@ -322,6 +366,7 @@ class ReaderPage(QWidget):
         self.view.set_doc(doc)
         self.fill_toc()
         self.notes.open_book(doc, path, persist=not self._incognito())
+        self.marks.open_book(doc, self.notes.store, persist=not self._incognito())
         if old:
             old.close()
         self.title.setText(doc.title if doc.title != Path(path).stem else Path(path).name)
@@ -332,21 +377,118 @@ class ReaderPage(QWidget):
         self.page_total.setText(f"/ {doc.page_count}")
         self.stack.setCurrentWidget(self.view)
         self._set_controls(True)
+        self._restore_position(doc, path)
         self.view.setFocus()
+        self._refresh_recent()
         return True
+
+    # --- bookmarks, position, recent books
+    def toggle_bookmark(self):
+        if not self.doc:
+            self.mark_btn.setChecked(False)
+            return
+        self.marks.toggle(self.view.current_page())
+        self._sync_mark_button()
+
+    def _sync_mark_button(self):
+        self.mark_btn.blockSignals(True)
+        self.mark_btn.setChecked(bool(self.doc) and self.marks.is_marked(self.view.current_page()))
+        self.mark_btn.blockSignals(False)
+
+    def _marks_changed(self):
+        n = len(self.marks.store.bookmarks) if self.marks.store else 0
+        self.tab_marks.setText(f"Marks ({n})" if n else "Marks")
+        self._sync_mark_button()
+
+    def _book_key(self):
+        return self.notes.store.fp if (self.notes.store and self.doc) else None
+
+    def _save_position(self):
+        fp = self._book_key()
+        if not fp:
+            return
+        page, frac = self.view.current_anchor()
+        self.state.remember(fp, self.doc.path, self.doc.title, page, frac, self.view.progress(),
+                            self.doc.bookmark_of_page(page), self.doc.layout_signature(),
+                            font=self.doc.font_size if self.doc.reflowable else 0.0,
+                            persist=not self._incognito())
+
+    def flush(self):
+        """Save where you are right now (called when switching books and when the app closes)."""
+        self._pos_timer.stop()
+        if self.doc:
+            self._save_position()
+
+    def _restore_position(self, doc, path):
+        fp = self._book_key()
+        st = self.state.get(fp) if fp else None
+        if not st:
+            return
+        if doc.reflowable and st.get("font") and abs(st["font"] - doc.font_size) > 0.01:
+            doc.set_font_size(float(st["font"]))
+            self.view.relayout_keep_position(0.0)
+            self.page_spin.blockSignals(True)
+            self.page_spin.setMaximum(doc.page_count)
+            self.page_spin.blockSignals(False)
+            self.page_total.setText(f"/ {doc.page_count}")
+            self.fill_toc()
+            self.notes.refresh()
+            self.marks.refresh()
+        page = int(st.get("page", 0))
+        if doc.reflowable and st.get("layout") != doc.layout_signature() and st.get("bm"):
+            p = doc.page_of_bookmark(st["bm"])
+            page = p if p is not None else page
+        self.view.goto_anchor(page, float(st.get("frac", 0.0)))
+        self._page_changed(self.view.current_page())
+
+    def _recent_rows(self):
+        rows = []
+        for r in self.state.recent():
+            if Path(r.get("path", "")).is_file():
+                rows.append(r)
+        return rows
+
+    def _refresh_recent(self):
+        rows = self._recent_rows()[:8]
+        self.recent_list.clear()
+        for r in rows:
+            pct = int(round(100 * r.get("progress", 0)))
+            it = QListWidgetItem(f"{r.get('title') or Path(r['path']).stem}\n{pct}% read · {Path(r['path']).name}")
+            it.setData(Qt.UserRole, r["path"])
+            self.recent_list.addItem(it)
+        self.recent_list.setVisible(bool(rows))
+        self.recent_title.setVisible(bool(rows))
+
+    def _show_recent_menu(self):
+        rows = self._recent_rows()
+        menu = QMenu(self)
+        if not rows:
+            menu.addAction("No recent books").setEnabled(False)
+        for r in rows[:12]:
+            act = menu.addAction(f"{r.get('title') or Path(r['path']).stem}  ·  {int(round(100 * r.get('progress', 0)))}%")
+            act.triggered.connect(lambda _=False, p=r["path"]: self.open_recent(p))
+        menu.exec(self.recent_btn.mapToGlobal(self.recent_btn.rect().bottomLeft()))
+
+    def open_recent(self, path):
+        if not Path(path).is_file():
+            self.msg.setText("⚠ That book is no longer in its folder.")
+            self._refresh_recent()
+            return
+        self.open_path(path)
 
     def _incognito(self):
         return bool(self.win and getattr(getattr(self.win, "settings", None), "incognito", False))
 
     def set_incognito(self, on):
         self.notes.set_incognito(on)
+        self.marks.set_incognito(on)
 
     def _notes_changed(self):
         n = len(self.notes.store.items) if self.notes.store else 0
-        self.tab_notes.setText(f"Highlights ({n})" if n else "Highlights")
+        self.tab_notes.setText(f"Notes ({n})" if n else "Notes")
 
     def _set_controls(self, on):
-        for w in (self.page_spin, self.zoom_box):
+        for w in (self.page_spin, self.zoom_box, self.mark_btn):
             w.setEnabled(on)
         reflow = bool(on and self.doc and self.doc.reflowable)
         self.smaller_text.setVisible(reflow)
@@ -354,6 +496,7 @@ class ReaderPage(QWidget):
 
     # --- reacting to the view
     def _page_changed(self, p):
+        self._sync_mark_button()
         self.page_spin.blockSignals(True)
         self.page_spin.setValue(p + 1)
         self.page_spin.blockSignals(False)
@@ -386,6 +529,7 @@ class ReaderPage(QWidget):
         self.fill_toc()
         self.view.relayout_keep_position(progress)
         self.notes.refresh()
+        self.marks.refresh()
         self.page_spin.blockSignals(True)
         self.page_spin.setMaximum(self.doc.page_count)
         self.page_spin.blockSignals(False)

@@ -322,3 +322,109 @@ class NotesController(QObject):
 def _icon(color_hex):
     from PySide6.QtGui import QIcon
     return QIcon(_chip(color_hex))
+
+
+class BookmarksPanel(QObject):
+    """The Bookmarks tab: one bookmark per page, saved with the book's notes."""
+    changed = Signal()
+
+    def __init__(self, view, parent_widget):
+        super().__init__(parent_widget)
+        self.view, self.doc, self.store, self.persist = view, None, None, True
+        self.widget = QWidget()
+        lay = QVBoxLayout(self.widget)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(6)
+        self.status = QLabel("Press Ctrl+D (or the 🔖 button) to bookmark the page you are on.")
+        self.status.setObjectName("sub")
+        self.status.setWordWrap(True)
+        lay.addWidget(self.status)
+        self.list = QListWidget()
+        self.list.setWordWrap(True)
+        self.list.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.list.setStyleSheet("QListWidget::item{padding:6px 4px;} "
+                                "QListWidget::item:selected{background:rgba(34,209,124,0.28);color:#ffffff;}")
+        self.list.itemClicked.connect(lambda it: self.view.goto_page(it.data(Qt.UserRole + 1)))
+        self.list.itemDoubleClicked.connect(lambda it: self.rename(it.data(Qt.UserRole)))
+        lay.addWidget(self.list, 1)
+        row = QHBoxLayout()
+        self.rename_btn = QPushButton("Rename")
+        self.rename_btn.clicked.connect(self._rename_selected)
+        self.remove_btn = QPushButton("Remove")
+        self.remove_btn.clicked.connect(self._remove_selected)
+        row.addWidget(self.rename_btn)
+        row.addWidget(self.remove_btn)
+        lay.addLayout(row)
+
+    def open_book(self, doc, store, persist):
+        self.doc, self.store, self.persist = doc, store, persist
+        self.refresh()
+
+    def close_book(self):
+        self.doc = self.store = None
+        self.refresh()
+
+    def set_incognito(self, on):
+        self.persist = not on
+        self._status()
+
+    def refresh(self):
+        self.list.clear()
+        if self.doc and self.store:
+            rows = sorted(((rn.bookmark_page(self.doc, b), b) for b in self.store.bookmarks), key=lambda t: t[0])
+            for page, b in rows:
+                item = QListWidgetItem(f"p. {page + 1} · {b.label}")
+                item.setData(Qt.UserRole, b.id)
+                item.setData(Qt.UserRole + 1, page)
+                self.list.addItem(item)
+        self._status()
+        self.changed.emit()
+
+    def _status(self):
+        if not self.store:
+            self.status.setText("Open a book to bookmark pages.")
+            return
+        n = len(self.store.bookmarks)
+        base = f"{n} bookmark{'s' if n != 1 else ''}" if n else "No bookmarks yet. Press Ctrl+D (or the 🔖 button)."
+        if not self.persist:
+            base += "\nIncognito is ON — bookmarks are not saved."
+        self.status.setText(base)
+
+    def is_marked(self, page):
+        return bool(self.store and self.doc and self.store.bookmark_on(page, self.doc))
+
+    def toggle(self, page):
+        """Bookmark this page, or remove the bookmark it already has. Returns True if one now exists."""
+        if not (self.store and self.doc):
+            return False
+        have = self.store.bookmark_on(page, self.doc)
+        if have:
+            self.store.delete_bookmark(have.id)
+            self.refresh()
+            return False
+        words = " ".join(w[4] for w in self.doc.page_words(page)[:7])
+        label = f"Page {page + 1}" + (f" — {words}" if words else "")
+        self.store.add_bookmark(page, label, self.doc)
+        self.refresh()
+        return True
+
+    def rename(self, bid):
+        b = next((x for x in (self.store.bookmarks if self.store else []) if x.id == bid), None)
+        if not b:
+            return
+        dlg = NoteDialog(self.view.window(), "Bookmark name", b.label)
+        dlg.setWindowTitle("Rename bookmark")
+        if dlg.exec() == QDialog.Accepted and dlg.text():
+            self.store.rename_bookmark(bid, dlg.text().replace("\n", " "))
+            self.refresh()
+
+    def _rename_selected(self):
+        it = self.list.currentItem()
+        if it:
+            self.rename(it.data(Qt.UserRole))
+
+    def _remove_selected(self):
+        it = self.list.currentItem()
+        if it and self.store:
+            self.store.delete_bookmark(it.data(Qt.UserRole))
+            self.refresh()
