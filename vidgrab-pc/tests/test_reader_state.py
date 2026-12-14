@@ -258,6 +258,7 @@ def test_recent_list_menu_and_missing_file(app, pdf, tmp_path):
     assert rp.recent_list.count() == 2
     assert rp.recent_list.item(0).text().startswith("long")        # most recent first
     assert "%" in rp.recent_list.item(0).text()
+    rp.close_tab(0)                                              # Windows will not delete a file that is open
     other.unlink()
     rp._refresh_recent()
     assert rp.recent_list.count() == 1                           # the missing book is not offered
