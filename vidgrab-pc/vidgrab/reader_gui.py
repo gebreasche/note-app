@@ -16,6 +16,7 @@ from .reader_appearance import AppearancePopup
 from .reader_state import ReaderState
 from .reader_style import ReaderStyle
 from .reader_search import SearchJob
+from .reader_thumbs import ThumbsPanel
 from .reader_view import PageView
 from .widgets import ElidedLabel
 
@@ -105,6 +106,9 @@ class BookTab(QWidget):
         self.marks = BookmarksPanel(self.view, self)
         self.panel_stack.addWidget(self.marks.widget)
         self.tab_marks.clicked.connect(lambda: self.show_panel(3))
+        self.thumbs = ThumbsPanel(self.view)
+        self.panel_stack.addWidget(self.thumbs.widget)          # index 4
+        self.tab_pages.clicked.connect(lambda: self.show_panel(4))
         self.marks.changed.connect(self._marks_changed)
         self.state, self.style = host.state, host.style
         self.view.set_theme(self.style.colors())
@@ -132,16 +136,17 @@ class BookTab(QWidget):
     # --- side panel
     def _build_panel(self):
         panel = QWidget()
-        panel.setFixedWidth(340)
+        panel.setFixedWidth(380)
         lay = QVBoxLayout(panel)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(6)
         seg = QHBoxLayout()
         self.tab_toc = QPushButton("Contents")
+        self.tab_pages = QPushButton("Pages")
         self.tab_find = QPushButton("Search")
         self.tab_notes = QPushButton("Notes")
         self.tab_marks = QPushButton("Marks")
-        for b in (self.tab_toc, self.tab_find, self.tab_notes, self.tab_marks):
+        for b in (self.tab_toc, self.tab_pages, self.tab_find, self.tab_notes, self.tab_marks):
             b.setStyleSheet("padding: 7px 4px; font-size: 12px;")
             b.setObjectName("seg")
             b.setCheckable(True)
@@ -216,6 +221,10 @@ class BookTab(QWidget):
         self.tab_find.setChecked(i == 1)
         self.tab_notes.setChecked(i == 2)
         self.tab_marks.setChecked(i == 3)
+        self.tab_pages.setChecked(i == 4)
+        if i == 4:
+            self.thumbs.showEvent()
+            self.thumbs.show_page(self.view.current_page())
 
     def focus_search(self):
         if not self.doc:
@@ -340,6 +349,7 @@ class BookTab(QWidget):
         self.find_edit.clear()
         self.view.set_doc(doc)
         self.fill_toc()
+        self.thumbs.rebind(doc)
         self.notes.open_book(doc, path, persist=not self._incognito())
         self.marks.open_book(doc, self.notes.store, persist=not self._incognito())
         if old:
@@ -352,6 +362,7 @@ class BookTab(QWidget):
         self.page_total.setText(f"/ {doc.page_count}")
         self._set_controls(True)
         self._restore_position(doc, path)
+        self._marks_changed()
         self.view.setFocus()
         self.titled.emit(self)
         self.host.refresh_recent()
@@ -359,7 +370,10 @@ class BookTab(QWidget):
 
     # --- appearance (the choice itself is made in the Reader's popup and shared by every tab)
     def apply_style(self, text_changed):
+        before = self.view.theme
         self.view.set_theme(self.style.colors())
+        if self.view.theme != before:
+            self.thumbs.reset_pictures()
         if text_changed:
             self.reload_style()
 
@@ -383,10 +397,12 @@ class BookTab(QWidget):
         self.notes.rebind(new)
         self.marks.rebind(new)
         self.fill_toc()
+        self.thumbs.rebind(new)
         self.page_spin.blockSignals(True)
         self.page_spin.setMaximum(new.page_count)
         self.page_spin.blockSignals(False)
         self.page_total.setText(f"/ {new.page_count}")
+        self._marks_changed()
         self.view.goto_anchor(rn.locate_page(new, tokens, gfrac), frac)
         self._page_changed(self.view.current_page())
         old.close()
@@ -408,6 +424,10 @@ class BookTab(QWidget):
         n = len(self.marks.store.bookmarks) if self.marks.store else 0
         self.tab_marks.setText(f"Marks ({n})" if n else "Marks")
         self._sync_mark_button()
+        if self.marks.store and self.doc:
+            self.thumbs.set_marked({rn.bookmark_page(self.doc, b) for b in self.marks.store.bookmarks})
+        else:
+            self.thumbs.set_marked(())
 
     def _book_key(self):
         return self.notes.store.fp if (self.notes.store and self.doc) else None
@@ -471,6 +491,7 @@ class BookTab(QWidget):
     # --- reacting to the view
     def _page_changed(self, p):
         self._sync_mark_button()
+        self.thumbs.show_page(p)
         self.page_spin.blockSignals(True)
         self.page_spin.setValue(p + 1)
         self.page_spin.blockSignals(False)
@@ -501,9 +522,11 @@ class BookTab(QWidget):
         self.clear_search()
         self.doc.set_font_size(size)
         self.fill_toc()
+        self.thumbs.rebind(self.doc)
         self.view.relayout_keep_position(progress)
         self.notes.refresh()
         self.marks.refresh()
+        self._marks_changed()
         self.page_spin.blockSignals(True)
         self.page_spin.setMaximum(self.doc.page_count)
         self.page_spin.blockSignals(False)
