@@ -47,6 +47,7 @@ def reader(app, incognito=False):
     rp.resize(1200, 800)
     rp.show()
     spin(app, 50)
+    rp.set_incognito(incognito)
     return rp
 
 

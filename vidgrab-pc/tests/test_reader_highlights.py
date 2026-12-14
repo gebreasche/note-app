@@ -208,15 +208,16 @@ def test_list_click_jumps_to_highlight(app, pdf):
 
 
 def test_incognito_does_not_save(app, pdf, notes_folder):
-    win = SimpleNamespace(settings=SimpleNamespace(incognito=True))
+    win = SimpleNamespace(settings=SimpleNamespace(incognito=False))
     rp = reader(app, win)
+    rp.set_incognito(True)
     rp.open_path(str(pdf))
     spin(app, 200)
     drag(app, rp, 0, 3, 5)
     rp.notes.bar.swatches["Yellow"].click()
     assert len(rp.notes.store.items) == 1 and not notes_folder.exists()
     assert "Incognito" in rp.notes.status.text()
-    win.settings.incognito = False                          # turning it off does not save what was made in secret
+    # turning it off does not save what was made in secret
     rp.set_incognito(False)
     drag(app, rp, 0, 8, 10)
     rp.notes.bar.swatches["Pink"].click()
@@ -246,3 +247,22 @@ def test_highlight_stays_on_its_words_when_text_size_changes(app, tmp_path):
     got = " ".join(w[4] for w in ws if abs(w[1] - r0[1]) < 2 and w[0] >= r0[0] - 1 and w[2] <= r0[2] + 1)
     assert got and got.split()[0] == expect.split()[0]
     assert rp.view.ann_marks.get(p)
+
+
+def test_reader_incognito_is_separate_from_the_app_one(app, pdf, notes_folder):
+    win = SimpleNamespace(settings=SimpleNamespace(incognito=True))      # app-wide Incognito ON ...
+    rp = reader(app, win)
+    assert not rp.private and not rp.private_btn.isChecked()             # ... Reader still OFF by default
+    rp.open_path(str(pdf))
+    spin(app, 200)
+    drag(app, rp, 0, 3, 5)
+    rp.notes.bar.swatches["Yellow"].click()
+    assert notes_folder.exists()                                         # saved: the app-wide switch is ignored
+    rp.private_btn.click()                                               # the Reader's own button
+    assert rp.private and rp.private_btn.text().endswith("ON")
+    drag(app, rp, 0, 8, 10)
+    rp.notes.bar.swatches["Pink"].click()
+    saved = rn.NoteStore(pdf, rp.doc.title)
+    assert [a.color for a in saved.items] == ["Yellow"]                  # the Pink one stayed private
+    win.settings.incognito = False                                       # app switch off does not end Reader privacy
+    assert rp.private

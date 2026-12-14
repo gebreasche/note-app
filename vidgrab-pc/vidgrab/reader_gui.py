@@ -32,6 +32,7 @@ class ReaderPage(QWidget):
     def __init__(self, win):
         super().__init__()
         self.win, self.doc = win, None
+        self.private = False         # the Reader's own Incognito: off at every start, independent of the app-wide one
         v = QVBoxLayout(self)
         v.setContentsMargins(0, 0, 0, 0)
         v.setSpacing(8)
@@ -48,6 +49,11 @@ class ReaderPage(QWidget):
         self.recent_btn.setFixedWidth(44)
         self.recent_btn.setToolTip("Recent books")
         self.recent_btn.clicked.connect(self._show_recent_menu)
+        self.private_btn = QPushButton("🕶 Private: OFF")
+        self.private_btn.setCheckable(True)
+        self.private_btn.setToolTip("Reader Incognito. ON: nothing about your reading is saved (position, recent books, "
+                                    "highlights, notes, bookmarks).\nIt is separate from the app-wide Incognito.")
+        self.private_btn.toggled.connect(self.set_incognito)
         self.style_btn = QPushButton("Aa")
         self.style_btn.setFixedWidth(52)
         self.style_btn.setToolTip("Page colours and e-book text style")
@@ -80,6 +86,7 @@ class ReaderPage(QWidget):
         bar.addWidget(self.recent_btn)
         bar.addSpacing(10)
         bar.addWidget(self.title, 1)
+        bar.addWidget(self.private_btn)
         bar.addWidget(self.mark_btn)
         bar.addWidget(self.style_btn)
         bar.addWidget(_label("Page"))
@@ -531,9 +538,16 @@ class ReaderPage(QWidget):
         self.open_path(path)
 
     def _incognito(self):
-        return bool(self.win and getattr(getattr(self.win, "settings", None), "incognito", False))
+        return self.private
 
     def set_incognito(self, on):
+        on = bool(on)
+        self.private = on
+        self.private_btn.blockSignals(True)
+        self.private_btn.setChecked(on)
+        self.private_btn.blockSignals(False)
+        self.private_btn.setText("🕶 Private: ON" if on else "🕶 Private: OFF")
+        self.private_btn.setStyleSheet("QPushButton{background:#1f6f4a;color:white;font-weight:bold}" if on else "")
         self.notes.set_incognito(on)
         self.marks.set_incognito(on)
 
