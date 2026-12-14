@@ -27,7 +27,10 @@ YouTube, Facebook, Instagram, TikTok, X/Twitter, Vimeo, Dailymotion, SoundCloud,
 - **Convert several files at once:** choose how many run in parallel.
 - **Reader (stage 1, in progress):** read PDF, EPUB, MOBI, FB2, CBZ, TXT and HTML files with smooth scrolling, zoom, page
   jump and adjustable text size, a contents list, and whole-book search with every match highlighted (Ctrl+F).
-  Highlights, notes, OCR and editing come in the next steps.
+  Select text with the mouse (double-click for a word, Ctrl+C to copy), highlight it in five colours, add notes, see all
+  highlights in a list and export them as Markdown or text. Highlights are saved as readable files in
+  Documents\VidGrab Notes (nothing is saved while Incognito is on) and stay on their words when you change the text size
+  of an e-book. OCR and editing come in the next steps.
 - **Books tool:** convert books between EPUB, MOBI, AZW3, PDF, DOCX, FB2, TXT, RTF, HTML and CBZ, or **make them smaller**
   (PDF, EPUB and comics get lighter pictures; text stays sharp). PDF/TXT/HTML/CBZ work instantly; the other formats use the
   free Calibre engine, downloaded once (~190 MB) when first needed. DRM-protected books are not supported.

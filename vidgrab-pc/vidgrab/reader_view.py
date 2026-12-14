@@ -2,8 +2,10 @@
 from bisect import bisect_right
 from collections import OrderedDict
 
-from PySide6.QtCore import QRectF, Qt, QTimer, Signal
-from PySide6.QtGui import QColor, QImage, QPainter, QPen, QPixmap
+from PySide6.QtCore import QRect, QRectF, Qt, QTimer, Signal
+from PySide6.QtGui import QColor, QGuiApplication, QImage, QKeySequence, QPainter, QPen, QPixmap
+
+from . import reader_notes as rn
 from PySide6.QtWidgets import QAbstractScrollArea
 
 GAP = 14          # between pages (px)
@@ -16,6 +18,9 @@ CACHE_PAGES = 32
 class PageView(QAbstractScrollArea):
     page_changed = Signal(int)       # 0-based page nearest the top of the window
     zoom_changed = Signal(float, bool)   # zoom factor, is "fit width"
+    selection_made = Signal(int, int, int, QRect)     # page, first word, last word, where to show the colour bar
+    selection_cleared = Signal()
+    annotation_clicked = Signal(str, QRect)           # highlight id, its place on screen
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -30,6 +35,10 @@ class PageView(QAbstractScrollArea):
         self._cur = -1
         self.marks = {}          # page -> [(x0, y0, x1, y1)] search matches, in points
         self.active = None       # (page, index into marks[page]) of the current match
+        self.ann_marks = {}      # page -> [(x0, y0, x1, y1, "#rrggbb", annotation id)] the user's highlights
+        self.sel = None          # (page, first word, last word) being selected
+        self._press = None       # (page, anchor word, mouse position) while the button is down
+        self.viewport().setMouseTracking(True)
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
         self._timer.setInterval(0)
@@ -44,6 +53,7 @@ class PageView(QAbstractScrollArea):
         self.doc = doc
         self.cache.clear()
         self.marks, self.active = {}, None
+        self.ann_marks, self.sel, self._press = {}, None, None
         self._cur = -1
         self.sizes = doc.page_sizes() if doc else []
         self.max_w = max((w for w, _ in self.sizes), default=1.0)
@@ -196,6 +206,7 @@ class PageView(QAbstractScrollArea):
             else:
                 self.cache.move_to_end(self._key(i))
                 p.drawPixmap(r, pm, QRectF(pm.rect()))
+            self._paint_user_marks(p, i, r)
             self._paint_marks(p, i, r)
             p.setPen(QPen(QColor(0, 0, 0, 90), 1))
             p.drawRect(r.adjusted(-0.5, -0.5, 0.5, 0.5))
@@ -219,6 +230,27 @@ class PageView(QAbstractScrollArea):
             x0, y0, x1, y1 = rects[self.active[1]]
             p.setPen(QPen(QColor(230, 90, 0), 2))
             p.drawRect(QRectF(page_rect.x() + x0 * z, page_rect.y() + y0 * z, (x1 - x0) * z, (y1 - y0) * z))
+
+    def _paint_user_marks(self, p, i, page_rect):
+        z = self.zoom
+        rects = self.ann_marks.get(i, [])
+        sel = bool(self.sel) and self.sel[0] == i
+        if not rects and not sel:
+            return
+        p.save()
+        p.setCompositionMode(QPainter.CompositionMode_Multiply)
+        for x0, y0, x1, y1, color, _id in rects:
+            p.fillRect(QRectF(page_rect.x() + x0 * z, page_rect.y() + y0 * z, (x1 - x0) * z, (y1 - y0) * z),
+                       QColor(color))
+        p.restore()
+        if sel:
+            for x0, y0, x1, y1 in self.selection_rects():
+                p.fillRect(QRectF(page_rect.x() + x0 * z, page_rect.y() + y0 * z, (x1 - x0) * z, (y1 - y0) * z),
+                           QColor(40, 110, 255, 85))
+
+    def set_annotations(self, ann_marks):
+        self.ann_marks = ann_marks
+        self.viewport().update()
 
     def set_marks(self, marks, active=None):
         self.marks, self.active = marks, active
@@ -280,6 +312,121 @@ class PageView(QAbstractScrollArea):
         pm.setDevicePixelRatio(1.0)
         return pm
 
+    # ------------------------------------------------------------ selecting text
+    def _page_at(self, y_view):
+        y = self.verticalScrollBar().value() + y_view
+        return max(0, min(len(self.offsets) - 1, bisect_right(self.offsets, y) - 1))
+
+    def _to_page(self, page, pos):
+        r = self.page_rect(page)
+        return (pos.x() - r.x()) / self.zoom, (pos.y() - r.y()) / self.zoom
+
+    def from_page(self, page, rect):
+        """A rectangle in page points -> the same place in viewport pixels."""
+        r, z = self.page_rect(page), self.zoom
+        return QRect(int(r.x() + rect[0] * z), int(r.y() + rect[1] * z), int((rect[2] - rect[0]) * z),
+                     int((rect[3] - rect[1]) * z))
+
+    def selection_rects(self):
+        if not self.sel:
+            return []
+        page, i, j = self.sel
+        return rn.line_rects(self.doc.page_words(page), i, j)
+
+    def selected_text(self):
+        if not self.sel:
+            return ""
+        page, i, j = self.sel
+        return " ".join(w[4] for w in self.doc.page_words(page)[i:j + 1])
+
+    def clear_selection(self):
+        if self.sel or self._press:
+            self.sel, self._press = None, None
+            self.viewport().update()
+            self.selection_cleared.emit()
+
+    def _hit_annotation(self, page, x, y):
+        for x0, y0, x1, y1, _c, aid in self.ann_marks.get(page, []):
+            if x0 <= x <= x1 and y0 <= y <= y1:
+                return aid, (x0, y0, x1, y1)
+        return None
+
+    def _anchor_rect(self, page):
+        """Where the colour bar goes: under the last line of the selection (viewport pixels)."""
+        rects = self.selection_rects()
+        return self.from_page(page, rects[-1]) if rects else QRect()
+
+    def mousePressEvent(self, e):  # noqa: N802
+        if e.button() != Qt.LeftButton or not self.doc or not self.offsets:
+            return super().mousePressEvent(e)
+        self.setFocus()
+        pos = e.position().toPoint()
+        page = self._page_at(pos.y())
+        x, y = self._to_page(page, pos)
+        hit = self._hit_annotation(page, x, y)
+        if hit:
+            self.clear_selection()
+            self.annotation_clicked.emit(hit[0], self.from_page(page, hit[1]))
+            return
+        words = self.doc.page_words(page)
+        had = self.sel is not None
+        self.sel = None
+        self._press = None
+        if words:
+            idx = rn.word_at(words, x, y)
+            if idx is None:
+                idx = rn.nearest_word(words, x, y)
+            self._press = (page, idx, pos)
+        if had:
+            self.selection_cleared.emit()
+        self.viewport().update()
+
+    def mouseMoveEvent(self, e):  # noqa: N802
+        pos = e.position().toPoint()
+        if self._press and e.buttons() & Qt.LeftButton:
+            page, anchor, start = self._press
+            if (pos - start).manhattanLength() >= 4 or self.sel:
+                x, y = self._to_page(page, pos)
+                cur = rn.nearest_word(self.doc.page_words(page), x, y)
+                if cur is not None:
+                    self.sel = (page, min(anchor, cur), max(anchor, cur))
+                    self.viewport().update()
+            return
+        if self.doc and self.offsets:
+            page = self._page_at(pos.y())
+            x, y = self._to_page(page, pos)
+            if self._hit_annotation(page, x, y):
+                self.viewport().setCursor(Qt.PointingHandCursor)
+            elif rn.word_at(self.doc.page_words(page), x, y) is not None:
+                self.viewport().setCursor(Qt.IBeamCursor)
+            else:
+                self.viewport().unsetCursor()
+        super().mouseMoveEvent(e)
+
+    def mouseReleaseEvent(self, e):  # noqa: N802
+        if self._press and e.button() == Qt.LeftButton:
+            page = self._press[0]
+            self._press = None
+            if self.sel:
+                self.selection_made.emit(self.sel[0], self.sel[1], self.sel[2], self._anchor_rect(page))
+            self.viewport().update()
+            return
+        super().mouseReleaseEvent(e)
+
+    def mouseDoubleClickEvent(self, e):  # noqa: N802
+        if e.button() != Qt.LeftButton or not self.doc or not self.offsets:
+            return super().mouseDoubleClickEvent(e)
+        pos = e.position().toPoint()
+        page = self._page_at(pos.y())
+        x, y = self._to_page(page, pos)
+        idx = rn.word_at(self.doc.page_words(page), x, y)
+        if idx is None or self._hit_annotation(page, x, y):
+            return
+        self._press = None
+        self.sel = (page, idx, idx)
+        self.viewport().update()
+        self.selection_made.emit(page, idx, idx, self._anchor_rect(page))
+
     # ------------------------------------------------------------ input
     def wheelEvent(self, e):  # noqa: N802
         if e.modifiers() & Qt.ControlModifier:
@@ -293,6 +440,12 @@ class PageView(QAbstractScrollArea):
     def keyPressEvent(self, e):  # noqa: N802
         vb, hb = self.verticalScrollBar(), self.horizontalScrollBar()
         k, ctrl = e.key(), bool(e.modifiers() & Qt.ControlModifier)
+        if e.matches(QKeySequence.Copy) and self.sel:
+            QGuiApplication.clipboard().setText(self.selected_text())
+            return
+        if k == Qt.Key_Escape and self.sel:
+            self.clear_selection()
+            return
         if ctrl and k in (Qt.Key_Plus, Qt.Key_Equal):
             self.zoom_by(1.15)
         elif ctrl and k == Qt.Key_Minus:

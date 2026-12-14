@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (QComboBox, QFileDialog, QHBoxLayout, QLabel, QLin
 
 from .media import MediaError
 from .reader_doc import READER_FILTER, BookDoc
+from .reader_notes_gui import NotesController
 from .reader_search import SearchJob
 from .reader_view import PageView
 from .widgets import ElidedLabel
@@ -95,6 +96,10 @@ class ReaderPage(QWidget):
         self.smaller_text.clicked.connect(lambda: self._text_size(-0.5))
         self.bigger_text.clicked.connect(lambda: self._text_size(+0.5))
         self.panel_btn.toggled.connect(self.panel.setVisible)
+        self.notes = NotesController(self.view, self)
+        self.panel_stack.addWidget(self.notes.widget)
+        self.tab_notes.clicked.connect(lambda: self.show_panel(2))
+        self.notes.changed.connect(self._notes_changed)
         self.search = SearchJob(self)
         self.search.hits_found.connect(self._hits_found)
         self.search.progress.connect(self._search_progress)
@@ -115,7 +120,8 @@ class ReaderPage(QWidget):
         seg = QHBoxLayout()
         self.tab_toc = QPushButton("Contents")
         self.tab_find = QPushButton("Search")
-        for b in (self.tab_toc, self.tab_find):
+        self.tab_notes = QPushButton("Highlights")
+        for b in (self.tab_toc, self.tab_find, self.tab_notes):
             b.setObjectName("seg")
             b.setCheckable(True)
             seg.addWidget(b)
@@ -187,6 +193,7 @@ class ReaderPage(QWidget):
         self.panel_stack.setCurrentIndex(i)
         self.tab_toc.setChecked(i == 0)
         self.tab_find.setChecked(i == 1)
+        self.tab_notes.setChecked(i == 2)
 
     def focus_search(self):
         if not self.doc:
@@ -314,6 +321,7 @@ class ReaderPage(QWidget):
         self.find_edit.clear()
         self.view.set_doc(doc)
         self.fill_toc()
+        self.notes.open_book(doc, path, persist=not self._incognito())
         if old:
             old.close()
         self.title.setText(doc.title if doc.title != Path(path).stem else Path(path).name)
@@ -326,6 +334,16 @@ class ReaderPage(QWidget):
         self._set_controls(True)
         self.view.setFocus()
         return True
+
+    def _incognito(self):
+        return bool(self.win and getattr(getattr(self.win, "settings", None), "incognito", False))
+
+    def set_incognito(self, on):
+        self.notes.set_incognito(on)
+
+    def _notes_changed(self):
+        n = len(self.notes.store.items) if self.notes.store else 0
+        self.tab_notes.setText(f"Highlights ({n})" if n else "Highlights")
 
     def _set_controls(self, on):
         for w in (self.page_spin, self.zoom_box):
@@ -367,6 +385,7 @@ class ReaderPage(QWidget):
         self.doc.set_font_size(size)
         self.fill_toc()
         self.view.relayout_keep_position(progress)
+        self.notes.refresh()
         self.page_spin.blockSignals(True)
         self.page_spin.setMaximum(self.doc.page_count)
         self.page_spin.blockSignals(False)

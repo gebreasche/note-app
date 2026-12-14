@@ -770,6 +770,7 @@ class MainWindow(QMainWindow):
 
     def _set_incognito(self, on):
         self.manager.set_incognito(on)
+        self.reader.set_incognito(on)
         self.settings.incognito = on
         self.settings.save(data_dir() / "settings.json")
         self.f_incog.blockSignals(True)

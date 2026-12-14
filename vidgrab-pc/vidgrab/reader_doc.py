@@ -59,6 +59,7 @@ class BookDoc:
         if self.reflowable:
             self.font_size = size
             self._layout()
+            self.__dict__.pop("_words", None)
 
     @property
     def page_count(self):
@@ -88,6 +89,32 @@ class BookDoc:
     # --- text
     def page_text(self, index):
         return self.doc.load_page(index).get_text("text")
+
+    def page_words(self, index):
+        """[(x0, y0, x1, y1, text, line_id)] in reading order (cached). line_id groups words of one text line."""
+        cache = self.__dict__.setdefault("_words", {})
+        if index not in cache:
+            ws = self.doc.load_page(index).get_text("words")
+            cache[index] = [(w[0], w[1], w[2], w[3], w[4], (w[5], w[6])) for w in ws]
+        return cache[index]
+
+    def layout_signature(self):
+        return f"{self.font_size:g}" if self.reflowable else ""
+
+    def bookmark_of_page(self, index):
+        """Position marker that survives a change of text size (reflowable books only; else None)."""
+        if not self.reflowable:
+            return None
+        try:
+            return int(self.doc.make_bookmark(self.doc.location_from_page_number(index)))
+        except Exception:  # noqa: BLE001
+            return None
+
+    def page_of_bookmark(self, bm):
+        try:
+            return int(self.doc.page_number_from_location(self.doc.find_bookmark(bm)))
+        except Exception:  # noqa: BLE001
+            return None
 
     def search_page(self, index, needle):
         """-> [(x0, y0, x1, y1)] of every match of `needle` on the page, in points, reading order."""
