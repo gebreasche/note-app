@@ -64,6 +64,13 @@ def stylesheet(theme: str) -> str:
     QPushButton#chip:hover {{ background: {c['accent']}; color: {c['on_accent']}; }}
     QPushButton#seg {{ border-radius: 12px; padding: 9px 18px; font-weight: 600; background: transparent; }}
     QPushButton#seg:checked {{ background: {c['accent']}; color: {c['on_accent']}; border: none; }}
+    QTabWidget::pane {{ border: none; }}
+    QTabBar {{ qproperty-drawBase: 0; }}
+    QTabBar::tab {{ background: {c['card']}; color: {c['sub']}; padding: 7px 12px; margin-right: 3px;
+        border-top-left-radius: 8px; border-top-right-radius: 8px; max-width: 220px; }}
+    QTabBar::tab:selected {{ background: {c['card2']}; color: {c['accent2']}; }}
+    QTabBar::tab:hover {{ color: {c['text']}; }}
+    QTabBar::close-button {{ subcontrol-position: right; }}
     QPushButton#danger:hover {{ border-color: {c['danger']}; color: {c['danger']}; }}
 
     QCheckBox::indicator {{ width: 18px; height: 18px; border-radius: 5px; border: 1px solid {c['border']};

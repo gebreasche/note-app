@@ -1,10 +1,11 @@
-"""Reader tab: open a book and read it (stage 1.1: open, scroll, zoom, jump to page, text size)."""
+"""Reader tab: several books open side by side in tabs. `BookTab` is one open book; `ReaderPage` holds the tabs,
+the look settings, the recent-books list and the Reader's own Private (Incognito) switch."""
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import QEvent, QObject, Qt, QTimer, Signal
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (QMenu, QComboBox, QFileDialog, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem,
-                               QPushButton, QSpinBox, QStackedWidget, QTreeWidget, QTreeWidgetItem, QVBoxLayout,
+                               QPushButton, QSpinBox, QStackedWidget, QTabWidget, QTreeWidget, QTreeWidgetItem, QVBoxLayout,
                                QWidget)
 
 from .media import MediaError
@@ -28,36 +29,24 @@ def _label(text, name="sub"):
     return l
 
 
-class ReaderPage(QWidget):
-    def __init__(self, win):
+class BookTab(QWidget):
+    """One open book: its own view, contents, search, notes and bookmarks."""
+    message = Signal(str)            # text for the Reader's message line
+    titled = Signal(object)          # the tab's label may need updating
+
+    def __init__(self, host):
         super().__init__()
-        self.win, self.doc = win, None
-        self.private = False         # the Reader's own Incognito: off at every start, independent of the app-wide one
+        self.host, self.doc = host, None
+        self.path = ""
         v = QVBoxLayout(self)
         v.setContentsMargins(0, 0, 0, 0)
         v.setSpacing(8)
 
         bar = QHBoxLayout()
-        self.open_btn = QPushButton("📖  Open book…")
-        self.open_btn.setObjectName("primary")
-        self.open_btn.clicked.connect(self.open_dialog)
         self.panel_btn = QPushButton("☰")
         self.panel_btn.setCheckable(True)
         self.panel_btn.setFixedWidth(44)
         self.panel_btn.setToolTip("Contents and search (Ctrl+F)")
-        self.recent_btn = QPushButton("🕘")
-        self.recent_btn.setFixedWidth(44)
-        self.recent_btn.setToolTip("Recent books")
-        self.recent_btn.clicked.connect(self._show_recent_menu)
-        self.private_btn = QPushButton("🕶 Private: OFF")
-        self.private_btn.setCheckable(True)
-        self.private_btn.setToolTip("Reader Incognito. ON: nothing about your reading is saved (position, recent books, "
-                                    "highlights, notes, bookmarks).\nIt is separate from the app-wide Incognito.")
-        self.private_btn.toggled.connect(self.set_incognito)
-        self.style_btn = QPushButton("Aa")
-        self.style_btn.setFixedWidth(52)
-        self.style_btn.setToolTip("Page colours and e-book text style")
-        self.style_btn.clicked.connect(self._show_appearance)
         self.mark_btn = QPushButton("🔖")
         self.mark_btn.setCheckable(True)
         self.mark_btn.setFixedWidth(44)
@@ -81,14 +70,10 @@ class ReaderPage(QWidget):
         for b in (self.smaller_text, self.bigger_text):
             b.setFixedWidth(44)
             b.setToolTip("Text size (for e-books that reflow)")
-        bar.addWidget(self.open_btn)
         bar.addWidget(self.panel_btn)
-        bar.addWidget(self.recent_btn)
         bar.addSpacing(10)
         bar.addWidget(self.title, 1)
-        bar.addWidget(self.private_btn)
         bar.addWidget(self.mark_btn)
-        bar.addWidget(self.style_btn)
         bar.addWidget(_label("Page"))
         bar.addWidget(self.page_spin)
         bar.addWidget(self.page_total)
@@ -98,36 +83,14 @@ class ReaderPage(QWidget):
         bar.addWidget(self.bigger_text)
         v.addLayout(bar)
 
-        self.stack = QStackedWidget()
-        self.empty = _label("📖\n\nOpen a book to start reading.\nPDF · EPUB · MOBI · FB2 · CBZ · TXT · HTML\n\n"
-                            "You can also drag a book onto this window.", "empty")
-        self.empty.setAlignment(Qt.AlignCenter)
         self.view = PageView()
-        home = QWidget()
-        hl = QVBoxLayout(home)
-        hl.addStretch(1)
-        hl.addWidget(self.empty)
-        self.recent_title = _label("Continue reading", "title")
-        self.recent_title.setAlignment(Qt.AlignCenter)
-        self.recent_list = QListWidget()
-        self.recent_list.setMaximumWidth(620)
-        self.recent_list.setMaximumHeight(260)
-        self.recent_list.itemClicked.connect(lambda it: self.open_recent(it.data(Qt.UserRole)))
-        hl.addWidget(self.recent_title)
-        hl.addWidget(self.recent_list, 0, Qt.AlignHCenter)
-        hl.addStretch(2)
-        self.stack.addWidget(home)
-        self.stack.addWidget(self.view)
         body = QHBoxLayout()
         body.setSpacing(8)
         self.panel = self._build_panel()
         self.panel.setVisible(False)
         body.addWidget(self.panel)
-        body.addWidget(self.stack, 1)
+        body.addWidget(self.view, 1)
         v.addLayout(body, 1)
-        self.msg = _label("")
-        self.msg.setWordWrap(True)
-        v.addWidget(self.msg)
 
         self.view.page_changed.connect(self._page_changed)
         self.view.zoom_changed.connect(self._zoom_changed)
@@ -143,8 +106,7 @@ class ReaderPage(QWidget):
         self.panel_stack.addWidget(self.marks.widget)
         self.tab_marks.clicked.connect(lambda: self.show_panel(3))
         self.marks.changed.connect(self._marks_changed)
-        self.state = ReaderState()
-        self.style = ReaderStyle.from_dict(self.state.prefs)
+        self.state, self.style = host.state, host.style
         self.view.set_theme(self.style.colors())
         self._pos_timer = QTimer(self)
         self._pos_timer.setSingleShot(True)
@@ -154,13 +116,14 @@ class ReaderPage(QWidget):
         mk = QShortcut(QKeySequence("Ctrl+D"), self)
         mk.setContext(Qt.WidgetWithChildrenShortcut)
         mk.activated.connect(self.toggle_bookmark)
-        self._refresh_recent()
         self.notes.changed.connect(self._notes_changed)
         self.search = SearchJob(self)
         self.search.hits_found.connect(self._hits_found)
         self.search.progress.connect(self._search_progress)
         self.search.finished.connect(self._search_finished)
         self.hits, self.cur_hit, self._marks, self._start_page = [], -1, {}, 0
+        self.notes.set_incognito(host.private)
+        self.marks.set_incognito(host.private)
         sc = QShortcut(QKeySequence.Find, self)
         sc.setContext(Qt.WidgetWithChildrenShortcut)
         sc.activated.connect(self.focus_search)
@@ -358,25 +321,21 @@ class ReaderPage(QWidget):
             self.select_hit(max(self.cur_hit, 0) + d if self.cur_hit >= 0 else 0)
 
     # --- opening
-    def open_dialog(self):
-        path, _ = QFileDialog.getOpenFileName(self, "Open a book", "", READER_FILTER)
-        if path:
-            self.open_path(path)
-
     def open_path(self, path):
         try:
             doc = BookDoc(path, css=self.style.css())
             if doc.page_count == 0:
                 raise MediaError("This file has no pages.")
         except MediaError as e:
-            self.msg.setText("⚠ " + str(e))
+            self.message.emit("⚠ " + str(e))
             return False
         except Exception as e:  # noqa: BLE001
-            self.msg.setText(f"⚠ Could not open this file ({type(e).__name__}).")
+            self.message.emit(f"⚠ Could not open this file ({type(e).__name__}).")
             return False
         self.flush()
         old, self.doc = self.doc, doc
-        self.msg.setText("")
+        self.path = str(path)
+        self.message.emit("")
         self.clear_search()
         self.find_edit.clear()
         self.view.set_doc(doc)
@@ -391,26 +350,15 @@ class ReaderPage(QWidget):
         self.page_spin.setValue(1)
         self.page_spin.blockSignals(False)
         self.page_total.setText(f"/ {doc.page_count}")
-        self.stack.setCurrentWidget(self.view)
         self._set_controls(True)
         self._restore_position(doc, path)
         self.view.setFocus()
-        self._refresh_recent()
+        self.titled.emit(self)
+        self.host.refresh_recent()
         return True
 
-    # --- appearance
-    def _show_appearance(self):
-        pop = AppearancePopup(self, self.style)
-        pop.sync(reflowable=bool(self.doc and self.doc.reflowable))
-        pop.changed.connect(self._style_changed)
-        self._popup = pop
-        pos = self.style_btn.mapToGlobal(self.style_btn.rect().bottomRight())
-        pop.adjustSize()
-        pop.move(pos.x() - pop.width(), pos.y() + 6)
-        pop.show()
-
-    def _style_changed(self, text_changed):
-        self.state.set_prefs(self.style.to_dict())
+    # --- appearance (the choice itself is made in the Reader's popup and shared by every tab)
+    def apply_style(self, text_changed):
         self.view.set_theme(self.style.colors())
         if text_changed:
             self.reload_style()
@@ -427,7 +375,7 @@ class ReaderPage(QWidget):
         try:
             new = BookDoc(old.path, font_size=old.font_size, css=self.style.css())
         except MediaError as e:
-            self.msg.setText("⚠ " + str(e))
+            self.message.emit("⚠ " + str(e))
             return
         self.clear_search()
         self.doc = new
@@ -502,52 +450,10 @@ class ReaderPage(QWidget):
         self.view.goto_anchor(page, float(st.get("frac", 0.0)))
         self._page_changed(self.view.current_page())
 
-    def _recent_rows(self):
-        rows = []
-        for r in self.state.recent():
-            if Path(r.get("path", "")).is_file():
-                rows.append(r)
-        return rows
-
-    def _refresh_recent(self):
-        rows = self._recent_rows()[:8]
-        self.recent_list.clear()
-        for r in rows:
-            pct = int(round(100 * r.get("progress", 0)))
-            it = QListWidgetItem(f"{r.get('title') or Path(r['path']).stem}\n{pct}% read · {Path(r['path']).name}")
-            it.setData(Qt.UserRole, r["path"])
-            self.recent_list.addItem(it)
-        self.recent_list.setVisible(bool(rows))
-        self.recent_title.setVisible(bool(rows))
-
-    def _show_recent_menu(self):
-        rows = self._recent_rows()
-        menu = QMenu(self)
-        if not rows:
-            menu.addAction("No recent books").setEnabled(False)
-        for r in rows[:12]:
-            act = menu.addAction(f"{r.get('title') or Path(r['path']).stem}  ·  {int(round(100 * r.get('progress', 0)))}%")
-            act.triggered.connect(lambda _=False, p=r["path"]: self.open_recent(p))
-        menu.exec(self.recent_btn.mapToGlobal(self.recent_btn.rect().bottomLeft()))
-
-    def open_recent(self, path):
-        if not Path(path).is_file():
-            self.msg.setText("⚠ That book is no longer in its folder.")
-            self._refresh_recent()
-            return
-        self.open_path(path)
-
     def _incognito(self):
-        return self.private
+        return self.host.private
 
     def set_incognito(self, on):
-        on = bool(on)
-        self.private = on
-        self.private_btn.blockSignals(True)
-        self.private_btn.setChecked(on)
-        self.private_btn.blockSignals(False)
-        self.private_btn.setText("🕶 Private: ON" if on else "🕶 Private: OFF")
-        self.private_btn.setStyleSheet("QPushButton{background:#1f6f4a;color:white;font-weight:bold}" if on else "")
         self.notes.set_incognito(on)
         self.marks.set_incognito(on)
 
@@ -556,7 +462,7 @@ class ReaderPage(QWidget):
         self.tab_notes.setText(f"Notes ({n})" if n else "Notes")
 
     def _set_controls(self, on):
-        for w in (self.page_spin, self.zoom_box, self.mark_btn, self.style_btn):
+        for w in (self.page_spin, self.zoom_box, self.mark_btn):
             w.setEnabled(on)
         reflow = bool(on and self.doc and self.doc.reflowable)
         self.smaller_text.setVisible(reflow)
@@ -606,3 +512,282 @@ class ReaderPage(QWidget):
         if again:
             self.find_edit.setText(again)
             self.run_search()
+
+
+class _MiddleClose(QObject):
+    """Middle-click on a tab closes it."""
+
+    def __init__(self, bar, on_close):
+        super().__init__(bar)
+        self.bar, self.on_close = bar, on_close
+        bar.installEventFilter(self)
+
+    def eventFilter(self, obj, ev):  # noqa: N802
+        if ev.type() == QEvent.MouseButtonRelease and ev.button() == Qt.MiddleButton:
+            i = self.bar.tabAt(ev.position().toPoint())
+            if i >= 0:
+                self.on_close(i)
+                return True
+        return False
+
+
+class ReaderPage(QWidget):
+    """The Reader tab: several books in tabs, one shared look, one Private (Incognito) switch of its own."""
+
+    def __init__(self, win):
+        super().__init__()
+        self.win = win
+        self.private = False         # the Reader's own Incognito: off at every start, independent of the app-wide one
+        self._last_msg = ""
+        self.state = ReaderState()
+        self.style = ReaderStyle.from_dict(self.state.prefs)
+        v = QVBoxLayout(self)
+        v.setContentsMargins(0, 0, 0, 0)
+        v.setSpacing(8)
+
+        bar = QHBoxLayout()
+        self.open_btn = QPushButton("📖  Open book…")
+        self.open_btn.setObjectName("primary")
+        self.open_btn.clicked.connect(self.open_dialog)
+        self.recent_btn = QPushButton("🕘")
+        self.recent_btn.setFixedWidth(44)
+        self.recent_btn.setToolTip("Recent books")
+        self.recent_btn.clicked.connect(self._show_recent_menu)
+        self.private_btn = QPushButton("🕶 Private: OFF")
+        self.private_btn.setCheckable(True)
+        self.private_btn.setToolTip("Reader Incognito. ON: nothing about your reading is saved (position, recent books, "
+                                    "highlights, notes, bookmarks).\nIt is separate from the app-wide Incognito.")
+        self.private_btn.toggled.connect(self.set_incognito)
+        self.style_btn = QPushButton("Aa")
+        self.style_btn.setFixedWidth(52)
+        self.style_btn.setToolTip("Page colours and e-book text style (applies to every open book)")
+        self.style_btn.clicked.connect(self._show_appearance)
+        self.style_btn.setEnabled(False)
+        bar.addWidget(self.open_btn)
+        bar.addWidget(self.recent_btn)
+        bar.addStretch(1)
+        bar.addWidget(self.private_btn)
+        bar.addWidget(self.style_btn)
+        v.addLayout(bar)
+
+        self.stack = QStackedWidget()
+        self.empty = _label("📖\n\nOpen a book to start reading.\nPDF · EPUB · MOBI · FB2 · CBZ · TXT · HTML\n\n"
+                            "You can also drag a book onto this window.\nEach book opens in its own tab.", "empty")
+        self.empty.setAlignment(Qt.AlignCenter)
+        home = QWidget()
+        hl = QVBoxLayout(home)
+        hl.addStretch(1)
+        hl.addWidget(self.empty)
+        self.recent_title = _label("Continue reading", "title")
+        self.recent_title.setAlignment(Qt.AlignCenter)
+        self.recent_list = QListWidget()
+        self.recent_list.setMaximumWidth(620)
+        self.recent_list.setMaximumHeight(260)
+        self.recent_list.itemClicked.connect(lambda it: self.open_recent(it.data(Qt.UserRole)))
+        hl.addWidget(self.recent_title)
+        hl.addWidget(self.recent_list, 0, Qt.AlignHCenter)
+        hl.addStretch(2)
+        self.tabs = QTabWidget()
+        self.tabs.setDocumentMode(True)
+        self.tabs.setTabsClosable(True)
+        self.tabs.setMovable(True)
+        self.tabs.tabCloseRequested.connect(self.close_tab)
+        self.tabs.currentChanged.connect(self._tab_changed)
+        _MiddleClose(self.tabs.tabBar(), self.close_tab)
+        self.stack.addWidget(home)
+        self.stack.addWidget(self.tabs)
+        v.addWidget(self.stack, 1)
+        self.msg = _label("")
+        self.msg.setWordWrap(True)
+        v.addWidget(self.msg)
+
+        for keys, fn in (("Ctrl+W", lambda: self.close_tab(self.tabs.currentIndex())),
+                         ("Ctrl+Tab", lambda: self._step_tab(+1)), ("Ctrl+Shift+Tab", lambda: self._step_tab(-1)),
+                         ("Ctrl+O", self.open_dialog)):
+            sc = QShortcut(QKeySequence(keys), self)
+            sc.setContext(Qt.WidgetWithChildrenShortcut)
+            sc.activated.connect(fn)
+        self.refresh_recent()
+
+    # --- the tab you are looking at; unknown attributes (view, doc, notes, …) are answered by it
+    def current(self):
+        return self.tabs.currentWidget()
+
+    def book_tabs(self):
+        return [self.tabs.widget(i) for i in range(self.tabs.count())]
+
+    def __getattr__(self, name):
+        if name.startswith("__") or "tabs" not in self.__dict__:
+            raise AttributeError(name)
+        tab = self.tabs.currentWidget()
+        if tab is None:
+            raise AttributeError(f"no book is open ({name})")
+        return getattr(tab, name)
+
+    # --- opening and closing
+    def open_dialog(self):
+        path, _ = QFileDialog.getOpenFileName(self, "Open a book", "", READER_FILTER)
+        if path:
+            self.open_path(path)
+
+    def _find_open(self, path):
+        try:
+            want = str(Path(path).resolve())
+        except OSError:
+            want = str(path)
+        for t in self.book_tabs():
+            try:
+                have = str(Path(t.path).resolve())
+            except OSError:
+                have = t.path
+            if t.doc and have == want:
+                return t
+        return None
+
+    def open_path(self, path):
+        """Open a book in its own tab (or jump to its tab when it is already open)."""
+        self.msg.setText("")
+        existing = self._find_open(path)
+        if existing:
+            self.tabs.setCurrentWidget(existing)
+            existing.view.setFocus()
+            return True
+        cur = self.current()
+        tab = cur if (cur and not cur.doc) else self._new_tab()
+        is_new = tab is not cur
+        self.tabs.setCurrentWidget(tab)               # show it first, so the page view has its real size
+        self.stack.setCurrentWidget(self.tabs)
+        self._last_msg = ""
+        if not tab.open_path(path):
+            if is_new:
+                self._drop_tab(tab)
+            if self.tabs.count() == 0:
+                self.stack.setCurrentIndex(0)
+            self.msg.setText(self._last_msg)           # removing the tab cleared the line; put the reason back
+            return False
+        self.style_btn.setEnabled(True)
+        return True
+
+    def _new_tab(self):
+        tab = BookTab(self)
+        tab.message.connect(self._tab_message)
+        tab.titled.connect(self._retitle)
+        self.tabs.addTab(tab, "…")
+        return tab
+
+    def _tab_message(self, text):
+        self._last_msg = text
+        self.msg.setText(text)
+
+    def _drop_tab(self, tab):
+        i = self.tabs.indexOf(tab)
+        if i >= 0:
+            self.tabs.removeTab(i)
+        tab.deleteLater()
+
+    def _retitle(self, tab):
+        i = self.tabs.indexOf(tab)
+        if i < 0:
+            return
+        name = tab.doc.title if tab.doc else "…"
+        if tab.doc and tab.doc.title == Path(tab.path).stem:
+            name = Path(tab.path).name
+        self.tabs.setTabText(i, name if len(name) <= 24 else name[:23] + "…")
+        self.tabs.setTabToolTip(i, tab.path)
+
+    def close_tab(self, index):
+        tab = self.tabs.widget(index)
+        if tab is None:
+            return
+        tab.flush()
+        tab.search.cancel()
+        doc = tab.doc
+        self._drop_tab(tab)
+        if doc:
+            doc.close()
+        if self.tabs.count() == 0:
+            self.stack.setCurrentIndex(0)
+            self.style_btn.setEnabled(False)
+        self.refresh_recent()
+
+    def _step_tab(self, d):
+        n = self.tabs.count()
+        if n > 1:
+            self.tabs.setCurrentIndex((self.tabs.currentIndex() + d) % n)
+
+    def _tab_changed(self, _i):
+        self.msg.setText("")
+        t = self.current()
+        if t:
+            t.view.setFocus()
+
+    def flush(self):
+        """Save where you are in every open book (called when the app closes)."""
+        for t in self.book_tabs():
+            t.flush()
+
+    # --- appearance (one look for every tab)
+    def _show_appearance(self):
+        t = self.current()
+        pop = AppearancePopup(self, self.style)
+        pop.sync(reflowable=bool(t and t.doc and t.doc.reflowable))
+        pop.changed.connect(self._style_changed)
+        self._popup = pop
+        pos = self.style_btn.mapToGlobal(self.style_btn.rect().bottomRight())
+        pop.adjustSize()
+        pop.move(pos.x() - pop.width(), pos.y() + 6)
+        pop.show()
+
+    def _style_changed(self, text_changed):
+        self.state.set_prefs(self.style.to_dict())
+        cur = self.current()
+        for t in self.book_tabs():
+            t.apply_style(text_changed)
+        if cur:
+            self.tabs.setCurrentWidget(cur)
+
+    # --- Private (Incognito) for the Reader
+    def set_incognito(self, on):
+        on = bool(on)
+        self.private = on
+        self.private_btn.blockSignals(True)
+        self.private_btn.setChecked(on)
+        self.private_btn.blockSignals(False)
+        self.private_btn.setText("🕶 Private: ON" if on else "🕶 Private: OFF")
+        self.private_btn.setStyleSheet("QPushButton{background:#1f6f4a;color:white;font-weight:bold}" if on else "")
+        for t in self.book_tabs():
+            t.set_incognito(on)
+
+    # --- recent books
+    def _recent_rows(self):
+        return [r for r in self.state.recent() if Path(r.get("path", "")).is_file()]
+
+    def refresh_recent(self):
+        rows = self._recent_rows()[:8]
+        self.recent_list.clear()
+        for r in rows:
+            pct = int(round(100 * r.get("progress", 0)))
+            it = QListWidgetItem(f"{r.get('title') or Path(r['path']).stem}\n{pct}% read · {Path(r['path']).name}")
+            it.setData(Qt.UserRole, r["path"])
+            self.recent_list.addItem(it)
+        self.recent_list.setVisible(bool(rows))
+        self.recent_title.setVisible(bool(rows))
+
+    _refresh_recent = refresh_recent
+
+    def _show_recent_menu(self):
+        rows = self._recent_rows()
+        menu = QMenu(self)
+        if not rows:
+            menu.addAction("No recent books").setEnabled(False)
+        for r in rows[:12]:
+            act = menu.addAction(f"{r.get('title') or Path(r['path']).stem}  ·  {int(round(100 * r.get('progress', 0)))}%")
+            act.triggered.connect(lambda _=False, p=r["path"]: self.open_recent(p))
+        menu.exec(self.recent_btn.mapToGlobal(self.recent_btn.rect().bottomLeft()))
+
+    def open_recent(self, path):
+        if not Path(path).is_file():
+            self.msg.setText("⚠ That book is no longer in its folder.")
+            self.refresh_recent()
+            return
+        self.open_path(path)

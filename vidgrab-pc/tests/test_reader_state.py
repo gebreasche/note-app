@@ -131,7 +131,10 @@ def test_switching_books_saves_the_old_position(app, pdf, tmp_path):
     rp.view.goto_page(9)
     spin(app, 50)
     fp = rp.notes.store.fp
-    rp.open_path(str(other))
+    rp.open_path(str(other))                       # opens in a second tab; the first keeps its place
+    spin(app, 1200)
+    assert ReaderState().get(fp)["page"] == 9
+    rp.close_tab(0)
     assert ReaderState().get(fp)["page"] == 9
 
 

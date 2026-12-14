@@ -150,6 +150,7 @@ def test_theme_is_saved_and_applied_next_time(app, tmp_path):
     rp.style.theme = "Sepia"
     rp._style_changed(False)
     rp2 = reader(app)
+    rp2.open_path(str(make_pdf(tmp_path / "a.pdf", 2)))
     assert rp2.style.theme == "Sepia" and rp2.view.theme == ("#F4ECD8", "#433422")
     assert ReaderState().prefs["theme"] == "Sepia"
 

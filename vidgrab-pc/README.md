@@ -32,7 +32,7 @@ YouTube, Facebook, Instagram, TikTok, X/Twitter, Vimeo, Dailymotion, SoundCloud,
   Documents\VidGrab Notes (nothing is saved while Incognito is on) and stay on their words when you change the text size
   of an e-book. The reader remembers where you stopped in every book (and the text size), keeps a recent-books list,
   and has bookmarks (Ctrl+D). None of that is saved while the Reader's own **🕶 Private** switch (in its toolbar, off at every start, separate from the app-wide Incognito) is on.
-  The **Aa** button changes the page colours (Paper, Sepia, Night, True black, Forest, or your own) and, for e-books, the
+  Each book opens in its own **tab** (Ctrl+W closes, Ctrl+Tab switches, middle-click closes, drag to reorder); opening a book that is already open jumps to its tab. Each tab has its own search, notes and bookmarks. The **Aa** button changes the page colours (Paper, Sepia, Night, True black, Forest, or your own) and, for e-books, the
   font, line spacing, side margins and justification. Amharic text shows in e-books without extra fonts. Your look is
   remembered even in Incognito (it is a setting, not reading history). Highlights, notes and bookmarks are re-found by
   their words after a change, so they stay in place. OCR and editing come in the next steps.
