@@ -266,3 +266,161 @@ def test_reader_incognito_is_separate_from_the_app_one(app, pdf, notes_folder):
     assert [a.color for a in saved.items] == ["Yellow"]                  # the Pink one stayed private
     win.settings.incognito = False                                       # app switch off does not end Reader privacy
     assert rp.private
+
+
+# ------------------------------------------------------------------ underline, strike through, sticky notes
+def ink_rows(rp, page, k):
+    """Pixel colours down the middle of word k (from just above its box to just below it)."""
+    w = rp.doc.page_words(page)[k]
+    r = rp.view.page_rect(page)
+    z = rp.view.zoom
+    img = rp.view.viewport().grab().toImage()
+    x = int(r.x() + (w[0] + w[2]) / 2 * z)
+    return [img.pixelColor(x, int(r.y() + y * z)) for y in range(int(w[1]) - 2, int(w[3]) + 3)], w, z
+
+
+def test_underline_and_strike_are_drawn_as_lines_not_fills(app, pdf):
+    rp = reader(app)
+    rp.open_path(str(pdf))
+    spin(app, 200)
+    rp.notes.bar.kind_picked.emit("underline")
+    drag(app, rp, 0, 2, 3)
+    rp.notes.bar.swatches["Blue"].click()
+    a = rp.notes.store.items[0]
+    assert a.kind == "underline" and a.text == "Knowledge is"
+    spin(app, 300)
+    assert rp.view.ann_marks[0][0][6] == "underline"
+    px, w, z = ink_rows(rp, 0, 2)
+    assert px[0].lightness() > 235                               # not filled: still white above the text
+    bottom = [c for c in px[-6:]]
+    assert any(c.blue() > c.red() + 40 for c in bottom)          # a blue line near the bottom of the word
+
+    rp.notes.bar.kind_picked.emit("strike")
+    drag(app, rp, 0, 4, 5)
+    rp.notes.bar.swatches["Pink"].click()
+    assert rp.notes.store.items[1].kind == "strike"
+    spin(app, 300)
+    px, w, z = ink_rows(rp, 0, 4)
+    assert any(c.red() > c.green() + 40 for c in px[3:-3])       # a pink line through the middle
+
+
+def test_changing_kind_of_an_existing_mark(app, pdf):
+    rp = reader(app)
+    rp.open_path(str(pdf))
+    spin(app, 200)
+    drag(app, rp, 0, 2, 5)
+    rp.notes.bar.swatches["Yellow"].click()
+    spin(app, 200)
+    QTest.mouseClick(rp.view.viewport(), Qt.LeftButton, Qt.NoModifier, word_center(rp, 0, 4))
+    assert rp.notes.bar.kind_btns["highlight"].isChecked()
+    rp.notes.bar.kind_btns["strike"].click()
+    assert rp.notes.store.items[0].kind == "strike"
+    assert "S̶" in rp.notes.list.item(0).text()
+
+
+def test_kind_survives_saving_and_old_files_still_load(app, pdf, notes_folder):
+    s = rn.NoteStore(pdf, "t")
+    s.add(0, "x", [[0, 0, 1, 1]], [], [], "Green", rn.BookDoc(pdf) if hasattr(rn, "BookDoc") else __import__("vidgrab.reader_doc", fromlist=["BookDoc"]).BookDoc(pdf), kind="underline")
+    s2 = rn.NoteStore(pdf, "t")
+    assert [a.kind for a in s2.items] == ["underline"]
+    f = next(notes_folder.glob("*.json"))
+    import json
+    data = json.loads(f.read_text(encoding="utf-8"))
+    for a in data["annotations"] if "annotations" in data else data.get("items", []):
+        a.pop("kind", None)
+    f.write_text(json.dumps(data), encoding="utf-8")
+    assert [a.kind for a in rn.NoteStore(pdf, "t").items] == ["highlight"]
+    assert rn.NoteStore(pdf, "t").add(0, "y", [[0, 0, 1, 1]], [], [], "Green",
+                                      __import__("vidgrab.reader_doc", fromlist=["BookDoc"]).BookDoc(pdf), kind="bogus").kind == "highlight"
+
+
+def test_sticky_note_next_to_a_word(app, pdf, monkeypatch):
+    rp = reader(app)
+    rp.open_path(str(pdf))
+    spin(app, 200)
+    monkeypatch.setattr(rng.NoteDialog, "exec", lambda self: QDialog.Accepted)
+    monkeypatch.setattr(rng.NoteDialog, "text", lambda self: "check this later")
+    w = rp.doc.page_words(0)[3]
+    a = rp.notes.add_sticky(0, (w[0] + w[2]) / 2, (w[1] + w[3]) / 2)
+    assert a.kind == "sticky" and a.text == w[4] and a.note == "check this later"
+    spin(app, 300)
+    m = rp.view.ann_marks[0][0]
+    assert m[6] == "sticky" and m[0] >= w[2] and (m[2] - m[0]) < 20       # a small pin beside the word, not its box
+    assert "📌" in rp.notes.list.item(0).text() and "check this later" in rp.notes.list.item(0).text()
+    # clicking the pin (not the word) opens the reduced bar
+    r = rp.view.page_rect(0)
+    z = rp.view.zoom
+    QTest.mouseClick(rp.view.viewport(), Qt.LeftButton, Qt.NoModifier,
+                     QPoint(int(r.x() + (m[0] + m[2]) / 2 * z), int(r.y() + (m[1] + m[3]) / 2 * z)))
+    spin(app, 50)
+    assert rp.notes.bar.isVisible() and not rp.notes.bar.kind_box.isVisible() and rp.notes.bar.del_btn.isVisible()
+    rp.notes.bar.del_btn.click()
+    assert rp.notes.store.items == []
+
+
+def test_empty_sticky_is_not_kept_and_cancel_too(app, pdf, monkeypatch):
+    rp = reader(app)
+    rp.open_path(str(pdf))
+    spin(app, 200)
+    monkeypatch.setattr(rng.NoteDialog, "exec", lambda self: QDialog.Accepted)
+    monkeypatch.setattr(rng.NoteDialog, "text", lambda self: "")
+    rp.notes.add_sticky(0, 100, 100)
+    assert rp.notes.store.items == []
+    monkeypatch.setattr(rng.NoteDialog, "exec", lambda self: QDialog.Rejected)
+    rp.notes.add_sticky(0, 100, 100)
+    assert rp.notes.store.items == []
+
+
+def test_sticky_on_a_page_without_text_sits_on_the_spot(app, tmp_path, monkeypatch):
+    p = tmp_path / "scan.pdf"
+    d = pymupdf.open()
+    d.new_page()
+    d.save(p)
+    rp = reader(app)
+    rp.open_path(str(p))
+    spin(app, 200)
+    monkeypatch.setattr(rng.NoteDialog, "exec", lambda self: QDialog.Accepted)
+    monkeypatch.setattr(rng.NoteDialog, "text", lambda self: "blank page note")
+    a = rp.notes.add_sticky(0, 200, 300)
+    assert a.text == "" and a.rects[0][:2] == [200, 300]
+    spin(app, 200)
+    assert rp.view.ann_marks[0][0][:2] == (200, 300)
+
+
+def test_sticky_follows_its_word_when_an_ebook_is_relaid_out(app, tmp_path, monkeypatch):
+    rp = reader(app)
+    rp.open_path(str(make_epub(tmp_path / "b.epub", 400)))
+    spin(app, 200)
+    rp.view.goto_page(5)
+    spin(app, 100)
+    monkeypatch.setattr(rng.NoteDialog, "exec", lambda self: QDialog.Accepted)
+    monkeypatch.setattr(rng.NoteDialog, "text", lambda self: "pin")
+    words = rp.doc.page_words(5)
+    w = words[20]
+    rp.notes.add_sticky(5, (w[0] + w[2]) / 2, (w[1] + w[3]) / 2)
+    rp.style.spacing = "Very loose (2.0)"
+    rp._style_changed(True)
+    spin(app, 300)
+    res = rp.notes._resolved[rp.notes.store.items[0].id]
+    assert res
+    page = min(res)
+    assert w[4] in [x[4] for x in rp.doc.page_words(page)]
+    assert any(m[6] == "sticky" for m in rp.view.ann_marks[page])
+
+
+def test_exports_mention_kind(pdf, tmp_path):
+    from vidgrab.reader_doc import BookDoc
+    s = rn.NoteStore(pdf, "T", folder=tmp_path / "N", persist=False)
+    doc = BookDoc(pdf)
+    s.add(0, "under me", [[0, 0, 1, 1]], [], [], "Blue", doc, kind="underline")
+    s.add(0, "cross me", [[0, 5, 1, 6]], [], [], "Pink", doc, kind="strike")
+    st = s.add(0, "", [[0, 9, 13, 22]], [], [], "Yellow", doc, kind="sticky")
+    s.update(st.id, note="remember")
+    md, txt = s.export_markdown(), s.export_text()
+    assert "underlined" in md and "struck through" in md and "(sticky note)" in md
+    assert "(underlined) under me" in txt and "(struck through) cross me" in txt
+    out = tmp_path / "k.docx"
+    s.export_docx(out)
+    import zipfile
+    xml = zipfile.ZipFile(out).read("word/document.xml").decode()
+    assert "<w:strike/>" in xml and '<w:u w:val="single"' in xml and "Sticky note" in xml

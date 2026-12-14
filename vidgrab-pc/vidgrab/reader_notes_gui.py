@@ -3,7 +3,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QObject, Qt, Signal
 from PySide6.QtGui import QColor, QGuiApplication, QPixmap
-from PySide6.QtWidgets import (QDialog, QFileDialog, QFrame, QHBoxLayout, QLabel, QListWidget, QListWidgetItem,
+from PySide6.QtWidgets import (QButtonGroup, QDialog, QFileDialog, QMenu, QFrame, QHBoxLayout, QLabel, QListWidget, QListWidgetItem,
                                QMessageBox, QPlainTextEdit, QPushButton, QVBoxLayout, QWidget)
 
 from . import reader_notes as rn
@@ -15,6 +15,7 @@ class SelectionBar(QFrame):
     note_clicked = Signal()
     copy_clicked = Signal()
     delete_clicked = Signal()
+    kind_picked = Signal(str)
 
     def __init__(self, parent):
         super().__init__(parent)
@@ -25,6 +26,26 @@ class SelectionBar(QFrame):
         lay = QHBoxLayout(self)
         lay.setContentsMargins(8, 6, 8, 6)
         lay.setSpacing(4)
+        self.kind_btns = {}
+        self.kind_group = QButtonGroup(self)
+        self.kind_box = QWidget()
+        kl = QHBoxLayout(self.kind_box)
+        kl.setContentsMargins(0, 0, 6, 0)
+        kl.setSpacing(2)
+        for kind, label, tip in ("highlight", "🖍", "Highlight"), ("underline", "U", "Underline"), ("strike", "S", "Strike through"):
+            b = QPushButton(label)
+            b.setCheckable(True)
+            b.setToolTip(tip)
+            b.setFixedSize(28, 26)
+            b.setStyleSheet("QPushButton{padding:0;} QPushButton:checked{background:#1f6f4a;border-radius:6px;}"
+                            + ("QPushButton{text-decoration:underline;font-weight:bold;}" if kind == "underline" else
+                               "QPushButton{text-decoration:line-through;font-weight:bold;}" if kind == "strike" else ""))
+            self.kind_group.addButton(b)
+            b.clicked.connect(lambda _=False, k=kind: self.kind_picked.emit(k))
+            kl.addWidget(b)
+            self.kind_btns[kind] = b
+        self.kind_btns["highlight"].setChecked(True)
+        lay.addWidget(self.kind_box)
         self.swatches = {}
         for name, hex_ in rn.COLORS.items():
             b = QPushButton()
@@ -47,8 +68,15 @@ class SelectionBar(QFrame):
             lay.addWidget(b)
         self.hide()
 
-    def show_at(self, anchor, edit):
+    def set_kind(self, kind):
+        b = self.kind_btns.get(kind)
+        if b:
+            b.setChecked(True)
+
+    def show_at(self, anchor, edit, sticky=False):
         self.del_btn.setVisible(edit)
+        self.kind_box.setVisible(not sticky)
+        self.copy_btn.setVisible(not sticky)
         self.adjustSize()
         vp = self.parentWidget().rect()
         x = anchor.center().x() - self.width() // 2
@@ -109,7 +137,9 @@ class NotesController(QObject):
         self._resolved = {}
         self._edit_id = None
         self._pending = None
+        self.kind = "highlight"          # what a colour pick makes next: highlight, underline or strike through
         self.bar = SelectionBar(view.viewport())
+        self.bar.kind_picked.connect(self._kind)
         self.bar.color_picked.connect(self._color)
         self.bar.note_clicked.connect(self._note)
         self.bar.copy_clicked.connect(self._copy)
@@ -117,6 +147,7 @@ class NotesController(QObject):
         view.selection_made.connect(self._selection)
         view.selection_cleared.connect(self._cleared)
         view.annotation_clicked.connect(self._clicked)
+        view.context_requested.connect(self._context_menu)
         view.verticalScrollBar().valueChanged.connect(lambda _v: self._hide_bar())
 
         # the Highlights tab
@@ -188,11 +219,14 @@ class NotesController(QObject):
             self._resolved[a.id] = res
             color = rn.COLORS.get(a.color, rn.COLORS[rn.DEFAULT_COLOR])
             for page, rects in res.items():
-                for r in rects:
-                    marks.setdefault(page, []).append((r[0], r[1], r[2], r[3], color, a.id))
+                for r in (self._sticky_icon(page, r, a) for r in rects[:1]) if a.kind == "sticky" else rects:
+                    marks.setdefault(page, []).append((r[0], r[1], r[2], r[3], color, a.id, a.kind))
             page = min(res) if res else a.page
             text = a.text if len(a.text) <= 150 else a.text[:147] + "…"
-            line = f"p. {page + 1} · {text}" + (f"\n📝 {a.note}" if a.note else "")
+            tag = {"underline": "U̲ ", "strike": "S̶ ", "sticky": "📌 "}.get(a.kind, "")
+            if a.kind == "sticky":
+                text = f"next to “{text}”" if text else "sticky note"
+            line = f"p. {page + 1} · {tag}{text}" + (f"\n📝 {a.note}" if a.note else "")
             if not res:
                 line += "\n(can't find this at the current text size)"
             item = QListWidgetItem(QGuiApplication.instance() and _icon(color), line)
@@ -234,12 +268,18 @@ class NotesController(QObject):
 
     def _clicked(self, ann_id, anchor):
         self._pending, self._edit_id = None, ann_id
+        a = self.store.get(ann_id) if self.store else None
+        if a and a.kind == "sticky":
+            self.bar.show_at(anchor, edit=True, sticky=True)
+            return
+        if a:
+            self.bar.set_kind(a.kind)
         self.bar.show_at(anchor, edit=True)
 
     def _create(self, color):
         page, i, j = self._pending
         text, rects, before, after = rn.make_selection(self.doc.page_words(page), i, j)
-        ann = self.store.add(page, text, rects, before, after, color, self.doc)
+        ann = self.store.add(page, text, rects, before, after, color, self.doc, kind=self.kind)
         self._pending = None
         self.view.clear_selection()
         self._hide_bar()
@@ -254,6 +294,46 @@ class NotesController(QObject):
             self._hide_bar()
             self.refresh()
 
+    def _kind(self, kind):
+        """The U / S / highlighter buttons: what the next colour makes, or a change to the one being edited."""
+        if self._edit_id and self.store and self.store.get(self._edit_id):
+            self.store.update(self._edit_id, kind=kind)
+            self._hide_bar()
+            self.refresh()
+        else:
+            self.kind = kind
+
+    def _sticky_icon(self, page, rect, a):
+        """Where the pin is drawn: beside the word it belongs to (or on its own point), in points."""
+        size = 13.0
+        if not a.text:
+            return [rect[0], rect[1], rect[0] + size, rect[1] + size]
+        pw = self.doc.page_sizes()[page][0] if self.doc else 600
+        x = min(rect[2] + 1.0, pw - size - 1.0)
+        return [x, max(0.0, rect[1] - size * 0.6), x + size, max(0.0, rect[1] - size * 0.6) + size]
+
+    def _context_menu(self, page, x, y, gpos):
+        if not self.store:
+            return
+        menu = QMenu(self.view)
+        act = menu.addAction("📌  Add a sticky note here")
+        if menu.exec(gpos) is act:
+            self.add_sticky(page, x, y)
+
+    def add_sticky(self, page, x, y):
+        """A note pinned beside the nearest word (so it follows the text when an e-book is re-laid out), or on the
+        spot itself when the page has no text."""
+        words = self.doc.page_words(page)
+        i = rn.nearest_word(words, x, y) if words else None
+        if i is not None:
+            text, rects, before, after = rn.make_selection(words, i, i)
+        else:
+            text, rects, before, after = "", [[x, y, x + 13.0, y + 13.0]], [], []
+        ann = self.store.add(page, text, rects, before, after, rn.DEFAULT_COLOR, self.doc, kind="sticky")
+        self.refresh()
+        self._note_for(ann.id, new_sticky=True)
+        return ann
+
     def _note(self):
         if self._pending and self.store:
             ann = self._create(rn.DEFAULT_COLOR)
@@ -261,15 +341,17 @@ class NotesController(QObject):
         elif self._edit_id:
             self._note_for(self._edit_id)
 
-    def _note_for(self, ann_id):
+    def _note_for(self, ann_id, new_sticky=False):
         a = self.store.get(ann_id) if self.store else None
         if not a:
             return
         self._hide_bar()
-        dlg = NoteDialog(self.view.window(), a.text, a.note)
-        if dlg.exec() == QDialog.Accepted:
+        dlg = NoteDialog(self.view.window(), a.text or "Sticky note", a.note)
+        if dlg.exec() == QDialog.Accepted and (dlg.text() or not new_sticky):
             self.store.update(ann_id, note=dlg.text())
-            self.refresh()
+        elif new_sticky and not a.note:
+            self.store.delete(ann_id)             # an empty sticky note is not kept
+        self.refresh()
 
     def _copy(self):
         text = ""

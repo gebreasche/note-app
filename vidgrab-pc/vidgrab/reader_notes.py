@@ -9,6 +9,8 @@ import uuid
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
+KINDS = ("highlight", "underline", "strike", "sticky")
+KIND_WORDS = {"highlight": "", "underline": "underlined", "strike": "struck through", "sticky": "sticky note"}
 COLORS = {"Yellow": "#FFEB3B", "Green": "#9CCC65", "Blue": "#4FC3F7", "Pink": "#F48FB1", "Orange": "#FFB74D"}
 DEFAULT_COLOR = "Yellow"
 CONTEXT = 4       # words kept before/after a highlight to tell repeated phrases apart
@@ -29,6 +31,7 @@ class Annotation:
     bm_start: int = 0         # (old versions) bookmark of the page start; no longer written
     bm_end: int = 0
     gfrac: float = -1.0       # where in the book (0..1), to know where to look after the text re-flows
+    kind: str = "highlight"   # highlight | underline | strike | sticky (a pinned note; text is the word it sits next to)
 
     @property
     def tokens(self):
@@ -293,10 +296,11 @@ class NoteStore:
             return False
 
     # --- editing
-    def add(self, page, text, rects, before, after, color, doc):
+    def add(self, page, text, rects, before, after, color, doc, kind="highlight"):
         a = Annotation(uuid.uuid4().hex[:12], page, text, rects, color, "", time.strftime("%Y-%m-%d %H:%M"),
                        before, after, doc.layout_signature(), 0, 0,
                        book_position(doc, page, rects[0][1] / doc.page_sizes()[page][1] if rects else 0.0))
+        a.kind = kind if kind in KINDS else "highlight"
         if not self.persist:
             self.volatile.add(a.id)
         self.items.append(a)
@@ -356,14 +360,16 @@ class NoteStore:
         from xml.sax.saxutils import escape
         W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
 
-        def run(text, bold=False, italic=False, color=None, size=None, fill=None):
-            pr = ("<w:b/>" if bold else "") + ("<w:i/>" if italic else "")
+        def run(text, bold=False, italic=False, color=None, size=None, fill=None, under=None, strike=False):
+            pr = ("<w:b/>" if bold else "") + ("<w:i/>" if italic else "") + ("<w:strike/>" if strike else "")
             if color:
                 pr += f'<w:color w:val="{color}"/>'
             if size:
                 pr += f'<w:sz w:val="{size}"/><w:szCs w:val="{size}"/>'
             if fill:
                 pr += f'<w:shd w:val="clear" w:color="auto" w:fill="{fill}"/>'
+            if under:
+                pr += f'<w:u w:val="single" w:color="{under}"/>'
             return f'<w:r><w:rPr>{pr}</w:rPr><w:t xml:space="preserve">{escape(text)}</w:t></w:r>'
 
         def para(runs, after=120, indent=0, border=None, keep=False):
@@ -384,7 +390,15 @@ class NoteStore:
             body.append(para([run("Highlights", bold=True, size=28)], keep=True))
         for a in self.ordered():
             hex_ = COLORS.get(a.color, COLORS[DEFAULT_COLOR]).lstrip("#")
-            body.append(para([run(a.text, fill=hex_)], after=40, indent=360, border=hex_, keep=bool(a.note)))
+            if a.kind == "underline":
+                quote = run(a.text, under=hex_)
+            elif a.kind == "strike":
+                quote = run(a.text, strike=True, color="606060")
+            elif a.kind == "sticky":
+                quote = run(a.text and f"Sticky note next to “{a.text}”" or "Sticky note", italic=True, color="606060")
+            else:
+                quote = run(a.text, fill=hex_)
+            body.append(para([quote], after=40, indent=360, border=hex_, keep=bool(a.note)))
             meta = f"page {a.page + 1}" + (f" · {a.color.lower()}" if a.color else "")
             body.append(para([run(meta, color="808080", size=18)], after=60 if a.note else 200, indent=360))
             if a.note:
@@ -410,8 +424,9 @@ class NoteStore:
         if self.bookmarks:
             out += ["## Bookmarks", ""] + [f"- page {b.page + 1}: {b.label}" for b in self.bookmarks] + [""]
         for a in self.ordered():
-            out.append(f"> {a.text}")
-            out.append(f"> — page {a.page + 1}" + (f" · {a.color.lower()}" if a.color else ""))
+            out.append(f"> {a.text or '(sticky note)'}")
+            out.append(f"> — page {a.page + 1}" + (f" · {a.color.lower()}" if a.color else "")
+                       + (f" · {KIND_WORDS[a.kind]}" if KIND_WORDS.get(a.kind) else ""))
             if a.note:
                 out += ["", a.note]
             out.append("")
@@ -420,7 +435,7 @@ class NoteStore:
     def export_text(self):
         out = [f"Highlights and notes - {self.title}", ""]
         for a in self.ordered():
-            out.append(f"[page {a.page + 1}] {a.text}")
+            out.append(f"[page {a.page + 1}] " + (f"({KIND_WORDS[a.kind]}) " if KIND_WORDS.get(a.kind) else "") + (a.text or ""))
             if a.note:
                 out.append(f"    Note: {a.note}")
             out.append("")

@@ -2,7 +2,7 @@
 from bisect import bisect_right
 from collections import OrderedDict
 
-from PySide6.QtCore import QRect, QRectF, Qt, QTimer, Signal
+from PySide6.QtCore import QPointF, QRect, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QGuiApplication, QImage, QKeySequence, QPainter, QPen, QPixmap
 
 from . import reader_notes as rn
@@ -22,6 +22,7 @@ class PageView(QAbstractScrollArea):
     selection_made = Signal(int, int, int, QRect)     # page, first word, last word, where to show the colour bar
     selection_cleared = Signal()
     annotation_clicked = Signal(str, QRect)           # highlight id, its place on screen
+    context_requested = Signal(int, float, float, object)   # page, x, y (points), global position: right-click
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -270,16 +271,52 @@ class PageView(QAbstractScrollArea):
         p.save()
         if not self.dark:
             p.setCompositionMode(QPainter.CompositionMode_Multiply)
-        for x0, y0, x1, y1, color, _id in rects:
+        lines = []
+        for m in rects:
+            x0, y0, x1, y1, color, _id = m[:6]
+            kind = m[6] if len(m) > 6 else "highlight"
             c = QColor(color)
-            if self.dark:
-                c.setAlpha(110)
-            p.fillRect(QRectF(page_rect.x() + x0 * z, page_rect.y() + y0 * z, (x1 - x0) * z, (y1 - y0) * z), c)
+            box = QRectF(page_rect.x() + x0 * z, page_rect.y() + y0 * z, (x1 - x0) * z, (y1 - y0) * z)
+            if kind == "highlight":
+                if self.dark:
+                    c.setAlpha(110)
+                p.fillRect(box, c)
+            else:
+                lines.append((kind, c, box))
         p.restore()
+        for kind, c, box in lines:
+            if kind == "sticky":
+                self._paint_sticky(p, c, box)
+                continue
+            ink = c if self.dark else c.darker(135)
+            p.setPen(QPen(ink, max(1.6, 1.3 * z), Qt.SolidLine, Qt.FlatCap))
+            y = box.bottom() - 0.5 * z if kind == "underline" else box.top() + box.height() * 0.58
+            p.drawLine(QPointF(box.left(), y), QPointF(box.right(), y))
         if sel:
             for x0, y0, x1, y1 in self.selection_rects():
                 p.fillRect(QRectF(page_rect.x() + x0 * z, page_rect.y() + y0 * z, (x1 - x0) * z, (y1 - y0) * z),
                            QColor(40, 110, 255, 85))
+
+    def _paint_sticky(self, p, c, box):
+        p.save()
+        p.setRenderHint(QPainter.Antialiasing, True)
+        p.setPen(QPen(c.darker(160), 1.2))
+        p.setBrush(c)
+        p.drawRoundedRect(box, 2.5, 2.5)
+        p.setPen(QPen(c.darker(200), 1.1))
+        for k in (0.30, 0.50, 0.70):
+            y = box.top() + box.height() * k
+            p.drawLine(QPointF(box.left() + box.width() * 0.2, y), QPointF(box.right() - box.width() * 0.2, y))
+        p.restore()
+
+    def contextMenuEvent(self, e):  # noqa: N802
+        if not (self.doc and self.offsets):
+            return super().contextMenuEvent(e)
+        pos = e.pos()
+        page = self._page_at(pos.y())
+        x, y = self._to_page(page, pos)
+        self.context_requested.emit(page, x, y, e.globalPos())
+        e.accept()
 
     def set_annotations(self, ann_marks):
         self.ann_marks = ann_marks
@@ -379,7 +416,8 @@ class PageView(QAbstractScrollArea):
             self.selection_cleared.emit()
 
     def _hit_annotation(self, page, x, y):
-        for x0, y0, x1, y1, _c, aid in self.ann_marks.get(page, []):
+        for m in self.ann_marks.get(page, []):
+            x0, y0, x1, y1, aid = m[0], m[1], m[2], m[3], m[5]
             if x0 <= x <= x1 and y0 <= y <= y1:
                 return aid, (x0, y0, x1, y1)
         return None
