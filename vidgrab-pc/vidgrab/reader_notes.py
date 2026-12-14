@@ -344,11 +344,72 @@ class NoteStore:
         self.save()
 
     # --- export
+    def ordered(self):
+        """Highlights in reading order (by page, then top-to-bottom)."""
+        def key(a):
+            y = a.rects[0][1] if a.rects and len(a.rects[0]) > 1 else 0
+            return (a.page, y)
+        return sorted(self.items, key=key)
+
+    def export_docx(self, path):
+        """A Word file: title, bookmarks, then every highlight as a coloured quote with its page and note."""
+        from xml.sax.saxutils import escape
+        W = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
+
+        def run(text, bold=False, italic=False, color=None, size=None, fill=None):
+            pr = ("<w:b/>" if bold else "") + ("<w:i/>" if italic else "")
+            if color:
+                pr += f'<w:color w:val="{color}"/>'
+            if size:
+                pr += f'<w:sz w:val="{size}"/><w:szCs w:val="{size}"/>'
+            if fill:
+                pr += f'<w:shd w:val="clear" w:color="auto" w:fill="{fill}"/>'
+            return f'<w:r><w:rPr>{pr}</w:rPr><w:t xml:space="preserve">{escape(text)}</w:t></w:r>'
+
+        def para(runs, after=120, indent=0, border=None, keep=False):
+            ppr = f'<w:spacing w:after="{after}"/>' + (f'<w:ind w:left="{indent}"/>' if indent else "")
+            if border:
+                ppr = f'<w:pBdr><w:left w:val="single" w:sz="24" w:space="8" w:color="{border}"/></w:pBdr>' + ppr
+            if keep:
+                ppr = "<w:keepNext/>" + ppr
+            return f"<w:p><w:pPr>{ppr}</w:pPr>{''.join(runs)}</w:p>"
+
+        body = [para([run(f"Highlights and notes — {self.title}", bold=True, size=36)], after=240)]
+        if self.bookmarks:
+            body.append(para([run("Bookmarks", bold=True, size=28)], keep=True))
+            for b in sorted(self.bookmarks, key=lambda b: b.page):
+                body.append(para([run(f"Page {b.page + 1}: ", bold=True), run(b.label or "")], after=40, indent=360))
+            body.append(para([run("")]))
+        if self.items:
+            body.append(para([run("Highlights", bold=True, size=28)], keep=True))
+        for a in self.ordered():
+            hex_ = COLORS.get(a.color, COLORS[DEFAULT_COLOR]).lstrip("#")
+            body.append(para([run(a.text, fill=hex_)], after=40, indent=360, border=hex_, keep=bool(a.note)))
+            meta = f"page {a.page + 1}" + (f" · {a.color.lower()}" if a.color else "")
+            body.append(para([run(meta, color="808080", size=18)], after=60 if a.note else 200, indent=360))
+            if a.note:
+                body.append(para([run("Note: ", bold=True), run(a.note, italic=True)], after=200, indent=360))
+        sect = '<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1134" w:right="1134" w:bottom="1134" w:left="1134"/></w:sectPr>'
+        doc = f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document {W}><w:body>{"".join(body)}{sect}</w:body></w:document>'
+        import zipfile
+        with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
+            z.writestr("[Content_Types].xml",
+                       '<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/'
+                       'content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.'
+                       'relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName='
+                       '"/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.'
+                       'document.main+xml"/></Types>')
+            z.writestr("_rels/.rels",
+                       '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/'
+                       'package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/'
+                       'officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>')
+            z.writestr("word/document.xml", doc)
+
     def export_markdown(self):
         out = [f"# Highlights and notes — {self.title}", ""]
         if self.bookmarks:
             out += ["## Bookmarks", ""] + [f"- page {b.page + 1}: {b.label}" for b in self.bookmarks] + [""]
-        for a in self.items:
+        for a in self.ordered():
             out.append(f"> {a.text}")
             out.append(f"> — page {a.page + 1}" + (f" · {a.color.lower()}" if a.color else ""))
             if a.note:
@@ -358,7 +419,7 @@ class NoteStore:
 
     def export_text(self):
         out = [f"Highlights and notes - {self.title}", ""]
-        for a in self.items:
+        for a in self.ordered():
             out.append(f"[page {a.page + 1}] {a.text}")
             if a.note:
                 out.append(f"    Note: {a.note}")

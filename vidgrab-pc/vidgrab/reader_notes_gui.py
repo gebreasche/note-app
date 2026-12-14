@@ -138,7 +138,7 @@ class NotesController(QObject):
         lay.addWidget(self.list, 1)
         row = QHBoxLayout()
         self.export_btn = QPushButton("Export…")
-        self.export_btn.setToolTip("Save all highlights and notes as Markdown or text")
+        self.export_btn.setToolTip("Save all highlights and notes as a Word file, Markdown or text")
         self.export_btn.clicked.connect(self.export)
         self.remove_btn = QPushButton("Remove")
         self.remove_btn.clicked.connect(self._remove_selected)
@@ -317,10 +317,14 @@ class NotesController(QObject):
         if path is None:
             path, _ = QFileDialog.getSaveFileName(self.widget, "Export highlights and notes",
                                                   f"{self.doc.title} highlights.md",
-                                                  "Markdown (*.md);;Text (*.txt)")
+                                                  "Word document (*.docx);;Markdown (*.md);;Text (*.txt)")
         if not path:
             return None
-        text = self.store.export_markdown() if Path(path).suffix.lower() == ".md" else self.store.export_text()
+        ext = Path(path).suffix.lower()
+        if ext == ".docx":
+            self.store.export_docx(path)
+            return path
+        text = self.store.export_markdown() if ext == ".md" else self.store.export_text()
         Path(path).write_text(text, encoding="utf-8")
         return path
 

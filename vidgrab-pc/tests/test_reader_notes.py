@@ -163,3 +163,34 @@ def test_export(pdf, tmp_path):
     md, txt = s.export_markdown(), s.export_text()
     assert "# Highlights and notes — Guide" in md and "> Knowledge is power" in md and "Key idea" in md
     assert "[page 1] Knowledge is power" in txt and "Note: Key idea" in txt
+
+
+def test_export_docx(pdf, tmp_path):
+    import xml.etree.ElementTree as ET
+    import zipfile
+    s = rn.NoteStore(pdf, "Guide & <Co>", folder=tmp_path / "N", persist=False)
+    doc = BookDoc(pdf)
+    late = s.add(0, "later quote with <b>markup</b> & ሰላም", [[0, 50, 1, 60]], [], [], "Pink", doc)
+    a = s.add(0, "Knowledge is power", [[0, 0, 1, 1]], [], [], "Green", doc)
+    s.update(a.id, note="Key idea\nsecond line")
+    s.add_bookmark(0, "Chapter start", doc)
+    out = tmp_path / "n.docx"
+    s.export_docx(out)
+    with zipfile.ZipFile(out) as z:
+        assert z.testzip() is None
+        xml = z.read("word/document.xml").decode("utf-8")
+    ET.fromstring(xml)                                           # well-formed, everything escaped
+    assert xml.index("Knowledge is power") < xml.index("later quote")      # reading order, not creation order
+    assert "ሰላም" in xml and "Chapter start" in xml and "9CCC65" in xml and "F48FB1" in xml
+    docx = pytest.importorskip("docx")
+    d = docx.Document(str(out))
+    text = "\n".join(p.text for p in d.paragraphs)
+    assert "Guide & <Co>" in text and "Note: Key idea" in text and "page 1 · pink" in text
+
+
+def test_export_docx_through_the_notes_tab(pdf, tmp_path):
+    s = rn.NoteStore(pdf, "T", folder=tmp_path / "N", persist=False)
+    out = tmp_path / "e.docx"
+    s.export_docx(out)                                           # nothing to list: still a valid, empty-ish file
+    import zipfile
+    assert zipfile.ZipFile(out).testzip() is None
