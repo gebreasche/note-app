@@ -25,14 +25,16 @@ class Outline:
 class BookDoc:
     """One open book. All access happens on the GUI thread (PyMuPDF is not thread-safe)."""
 
-    def __init__(self, path, font_size=REFLOW_FONT):
+    def __init__(self, path, font_size=REFLOW_FONT, css=""):
         import pymupdf
         self._pm = pymupdf
         self.path = str(path)
         ext = Path(path).suffix.lower()
         if ext not in NATIVE_EXTS:
             raise MediaError(f"{ext.upper().lstrip('.') or 'This'} files can't be opened here yet.")
+        self.css = css or ""
         try:
+            pymupdf.mupdf.fz_set_user_css(self.css)      # e-book font, spacing and margins (applied while opening)
             self.doc = pymupdf.open(self.path)
         except Exception:
             raise MediaError("This file can't be opened. It may be damaged, or protected by DRM (copy protection), "
@@ -99,7 +101,10 @@ class BookDoc:
         return cache[index]
 
     def layout_signature(self):
-        return f"{self.font_size:g}" if self.reflowable else ""
+        if not self.reflowable:
+            return ""
+        import hashlib
+        return f"{self.font_size:g}|{hashlib.md5(self.css.encode()).hexdigest()[:6] if self.css else '-'}"
 
     def bookmark_of_page(self, index):
         """Position marker that survives a change of text size (reflowable books only; else None)."""

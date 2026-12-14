@@ -26,8 +26,9 @@ class Annotation:
     before: list = field(default_factory=list)
     after: list = field(default_factory=list)
     layout: str = ""          # text size it was made at (reflowable books); "" for fixed-layout
-    bm_start: int = 0         # bookmark of the page start / next page start (reflowable books)
+    bm_start: int = 0         # (old versions) bookmark of the page start; no longer written
     bm_end: int = 0
+    gfrac: float = -1.0       # where in the book (0..1), to know where to look after the text re-flows
 
     @property
     def tokens(self):
@@ -41,16 +42,22 @@ class Bookmark:
     label: str
     created: str = ""
     layout: str = ""
-    bm: int = 0               # bookmark of the page start (reflowable books)
+    bm: int = 0               # (old versions) no longer written
+    tokens: list = field(default_factory=list)    # first words of the page, to find it again after a re-flow
+    gfrac: float = -1.0
 
 
 def bookmark_page(doc, b):
     """The page a bookmark points to in the current layout."""
-    if doc.reflowable and b.bm and b.layout != doc.layout_signature():
-        p = doc.page_of_bookmark(b.bm)
-        if p is not None:
-            return max(0, min(doc.page_count - 1, p))
-    return max(0, min(doc.page_count - 1, b.page))
+    n = doc.page_count
+    if doc.reflowable and b.layout != doc.layout_signature():
+        if b.gfrac >= 0:
+            return locate_page(doc, b.tokens, b.gfrac)
+        if b.bm:
+            p = doc.page_of_bookmark(b.bm)
+            if p is not None:
+                return max(0, min(n - 1, p))
+    return max(0, min(n - 1, b.page))
 
 
 # ------------------------------------------------------------------ selecting words on a page
@@ -99,13 +106,64 @@ def make_selection(words, a, b):
 
 
 # ------------------------------------------------------------------ re-anchoring after the text re-flows
-def _find_matches(tokens, flat):
-    """All start positions in flat [(page, widx, text)] where the token sequence occurs."""
-    n = len(tokens)
-    if not n:
-        return []
-    texts = [f[2] for f in flat]
-    return [k for k in range(len(texts) - n + 1) if texts[k:k + n] == tokens]
+MAX_SCAN_PAGES = 160
+
+
+def book_position(doc, page, y_fraction=0.0):
+    """Where in the book a point is, 0..1 — stays about right when the page count changes."""
+    return (page + max(0.0, min(1.0, y_fraction))) / max(1, doc.page_count)
+
+
+def estimated_page(doc, gfrac):
+    return max(0, min(doc.page_count - 1, int(gfrac * doc.page_count)))
+
+
+def page_tokens(doc, page, k=8):
+    return [w[4] for w in doc.page_words(page)[:k]]
+
+
+def find_sequence(doc, tokens, gfrac, before=(), after=(), max_pages=MAX_SCAN_PAGES):
+    """Find a run of words, looking outward from where it should be (gfrac). `before`/`after` are neighbouring words
+    that tell repeated phrases apart. -> (page, first word index, last page, last word index) or None."""
+    n = doc.page_count
+    tokens = list(tokens)
+    if not tokens or n == 0:
+        return None
+    est = estimated_page(doc, gfrac)
+    order = sorted(range(n), key=lambda p: (abs(p - est), p))[:max_pages]
+    perfect = min(len(before), CONTEXT) + min(len(after), CONTEXT)
+    best, best_key = None, None
+    for dist_rank, p in enumerate(order):
+        flat = [(p, k, w[4]) for k, w in enumerate(doc.page_words(p))]
+        nxt = p + 1
+        if nxt < n:
+            flat += [(nxt, k, w[4]) for k, w in enumerate(doc.page_words(nxt))]
+        texts = [f[2] for f in flat]
+        own = sum(1 for f in flat if f[0] == p)
+        m = len(tokens)
+        for k in range(0, min(own, len(texts) - m + 1)):
+            if texts[k:k + m] != tokens:
+                continue
+            pre = texts[max(0, k - len(before)):k]
+            post = texts[k + m:k + m + len(after)]
+            score = sum(a == b for a, b in zip(reversed(pre), reversed(list(before)))) + sum(
+                a == b for a, b in zip(post, after))
+            key = (score, -abs(p - est))
+            if best_key is None or key > best_key:
+                end = flat[k + m - 1]
+                best, best_key = (p, k, end[0], end[1]), key
+            if score >= perfect:
+                return best
+    return best
+
+
+def locate_page(doc, tokens, gfrac):
+    """The page that starts with these words (or, failing that, the page at the same place in the book)."""
+    if tokens:
+        hit = find_sequence(doc, tokens, gfrac)
+        if hit:
+            return hit[0]
+    return estimated_page(doc, gfrac) if gfrac >= 0 else 0
 
 
 def resolve(doc, ann):
@@ -113,6 +171,24 @@ def resolve(doc, ann):
     -> {page: [rects]} (may be empty if the words can't be found any more)."""
     if not doc.reflowable or ann.layout == doc.layout_signature():
         return {ann.page: [list(r) for r in ann.rects]}
+    if ann.gfrac < 0:
+        return _resolve_legacy(doc, ann)
+    hit = find_sequence(doc, ann.tokens, ann.gfrac, ann.before, ann.after)
+    if not hit:
+        return {}
+    p0, k0, p1, k1 = hit
+    out = {}
+    for page in range(p0, p1 + 1):
+        words = doc.page_words(page)
+        i = k0 if page == p0 else 0
+        j = k1 if page == p1 else len(words) - 1
+        if i <= j and words:
+            out[page] = line_rects(words, i, j)
+    return out
+
+
+def _resolve_legacy(doc, ann):
+    """Highlights saved by the first version used page bookmarks (valid only while the same book object stays open)."""
     n = doc.page_count
     start = doc.page_of_bookmark(ann.bm_start) if ann.bm_start else None
     end = doc.page_of_bookmark(ann.bm_end) if ann.bm_end else None
@@ -128,19 +204,20 @@ def resolve(doc, ann):
     matches = _find_matches(tokens, flat)
     if not matches:
         return {}
-
-    def score(k):
-        pre = [f[2] for f in flat[max(0, k - len(ann.before)):k]]
-        post = [f[2] for f in flat[k + len(tokens):k + len(tokens) + len(ann.after)]]
-        return sum(a == b for a, b in zip(reversed(pre), reversed(ann.before))) + sum(
-            a == b for a, b in zip(post, ann.after))
-
-    k = max(matches, key=lambda m: (score(m), -m))
+    k = matches[0]
     out = {}
     for page in {f[0] for f in flat[k:k + len(tokens)]}:
         idx = [f[1] for f in flat[k:k + len(tokens)] if f[0] == page]
         out[page] = line_rects(doc.page_words(page), min(idx), max(idx))
     return out
+
+
+def _find_matches(tokens, flat):
+    n = len(tokens)
+    if not n:
+        return []
+    texts = [f[2] for f in flat]
+    return [k for k in range(len(texts) - n + 1) if texts[k:k + n] == tokens]
 
 
 # ------------------------------------------------------------------ files
@@ -218,11 +295,8 @@ class NoteStore:
     # --- editing
     def add(self, page, text, rects, before, after, color, doc):
         a = Annotation(uuid.uuid4().hex[:12], page, text, rects, color, "", time.strftime("%Y-%m-%d %H:%M"),
-                       before, after, doc.layout_signature(), 0, 0)
-        if doc.reflowable:
-            a.bm_start = doc.bookmark_of_page(page) or 0
-            a.bm_end = doc.bookmark_of_page(page + 1) if page + 1 < doc.page_count else 0
-            a.bm_end = a.bm_end or 0
+                       before, after, doc.layout_signature(), 0, 0,
+                       book_position(doc, page, rects[0][1] / doc.page_sizes()[page][1] if rects else 0.0))
         if not self.persist:
             self.volatile.add(a.id)
         self.items.append(a)
@@ -252,7 +326,7 @@ class NoteStore:
 
     def add_bookmark(self, page, label, doc):
         b = Bookmark(uuid.uuid4().hex[:12], page, label, time.strftime("%Y-%m-%d %H:%M"), doc.layout_signature(),
-                     doc.bookmark_of_page(page) or 0)
+                     0, page_tokens(doc, page), book_position(doc, page))
         if not self.persist:
             self.volatile.add(b.id)
         self.bookmarks.append(b)

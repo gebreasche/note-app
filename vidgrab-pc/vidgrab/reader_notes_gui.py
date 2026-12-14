@@ -156,6 +156,12 @@ class NotesController(QObject):
             self.store = None
         self.refresh()
 
+    def rebind(self, doc):
+        """The same book, re-laid out (new text style): re-find every highlight in it."""
+        self.doc = doc
+        self._hide_bar()
+        self.refresh()
+
     def close_book(self):
         self.doc, self.store = None, None
         self._hide_bar()
@@ -358,6 +364,10 @@ class BookmarksPanel(QObject):
 
     def open_book(self, doc, store, persist):
         self.doc, self.store, self.persist = doc, store, persist
+        self.refresh()
+
+    def rebind(self, doc):
+        self.doc = doc
         self.refresh()
 
     def close_book(self):

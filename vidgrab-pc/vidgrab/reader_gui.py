@@ -11,7 +11,9 @@ from .media import MediaError
 from .reader_doc import READER_FILTER, BookDoc
 from . import reader_notes as rn
 from .reader_notes_gui import BookmarksPanel, NotesController
+from .reader_appearance import AppearancePopup
 from .reader_state import ReaderState
+from .reader_style import ReaderStyle
 from .reader_search import SearchJob
 from .reader_view import PageView
 from .widgets import ElidedLabel
@@ -46,6 +48,10 @@ class ReaderPage(QWidget):
         self.recent_btn.setFixedWidth(44)
         self.recent_btn.setToolTip("Recent books")
         self.recent_btn.clicked.connect(self._show_recent_menu)
+        self.style_btn = QPushButton("Aa")
+        self.style_btn.setFixedWidth(52)
+        self.style_btn.setToolTip("Page colours and e-book text style")
+        self.style_btn.clicked.connect(self._show_appearance)
         self.mark_btn = QPushButton("🔖")
         self.mark_btn.setCheckable(True)
         self.mark_btn.setFixedWidth(44)
@@ -75,6 +81,7 @@ class ReaderPage(QWidget):
         bar.addSpacing(10)
         bar.addWidget(self.title, 1)
         bar.addWidget(self.mark_btn)
+        bar.addWidget(self.style_btn)
         bar.addWidget(_label("Page"))
         bar.addWidget(self.page_spin)
         bar.addWidget(self.page_total)
@@ -130,6 +137,8 @@ class ReaderPage(QWidget):
         self.tab_marks.clicked.connect(lambda: self.show_panel(3))
         self.marks.changed.connect(self._marks_changed)
         self.state = ReaderState()
+        self.style = ReaderStyle.from_dict(self.state.prefs)
+        self.view.set_theme(self.style.colors())
         self._pos_timer = QTimer(self)
         self._pos_timer.setSingleShot(True)
         self._pos_timer.setInterval(800)
@@ -349,7 +358,7 @@ class ReaderPage(QWidget):
 
     def open_path(self, path):
         try:
-            doc = BookDoc(path)
+            doc = BookDoc(path, css=self.style.css())
             if doc.page_count == 0:
                 raise MediaError("This file has no pages.")
         except MediaError as e:
@@ -382,6 +391,51 @@ class ReaderPage(QWidget):
         self._refresh_recent()
         return True
 
+    # --- appearance
+    def _show_appearance(self):
+        pop = AppearancePopup(self, self.style)
+        pop.sync(reflowable=bool(self.doc and self.doc.reflowable))
+        pop.changed.connect(self._style_changed)
+        self._popup = pop
+        pos = self.style_btn.mapToGlobal(self.style_btn.rect().bottomRight())
+        pop.adjustSize()
+        pop.move(pos.x() - pop.width(), pos.y() + 6)
+        pop.show()
+
+    def _style_changed(self, text_changed):
+        self.state.set_prefs(self.style.to_dict())
+        self.view.set_theme(self.style.colors())
+        if text_changed:
+            self.reload_style()
+
+    def reload_style(self):
+        """Re-open the current e-book with the new font / spacing / margins and keep the reader at the same words."""
+        if not (self.doc and self.doc.reflowable):
+            return
+        old = self.doc
+        if old.css == self.style.css():
+            return
+        page, frac = self.view.current_anchor()
+        gfrac, tokens = rn.book_position(old, page, frac), rn.page_tokens(old, page)
+        try:
+            new = BookDoc(old.path, font_size=old.font_size, css=self.style.css())
+        except MediaError as e:
+            self.msg.setText("⚠ " + str(e))
+            return
+        self.clear_search()
+        self.doc = new
+        self.view.set_doc(new)
+        self.notes.rebind(new)
+        self.marks.rebind(new)
+        self.fill_toc()
+        self.page_spin.blockSignals(True)
+        self.page_spin.setMaximum(new.page_count)
+        self.page_spin.blockSignals(False)
+        self.page_total.setText(f"/ {new.page_count}")
+        self.view.goto_anchor(rn.locate_page(new, tokens, gfrac), frac)
+        self._page_changed(self.view.current_page())
+        old.close()
+
     # --- bookmarks, position, recent books
     def toggle_bookmark(self):
         if not self.doc:
@@ -409,9 +463,10 @@ class ReaderPage(QWidget):
             return
         page, frac = self.view.current_anchor()
         self.state.remember(fp, self.doc.path, self.doc.title, page, frac, self.view.progress(),
-                            self.doc.bookmark_of_page(page), self.doc.layout_signature(),
+                            0, self.doc.layout_signature(),
                             font=self.doc.font_size if self.doc.reflowable else 0.0,
-                            persist=not self._incognito())
+                            persist=not self._incognito(), gfrac=rn.book_position(self.doc, page, frac),
+                            tokens=rn.page_tokens(self.doc, page))
 
     def flush(self):
         """Save where you are right now (called when switching books and when the app closes)."""
@@ -435,9 +490,8 @@ class ReaderPage(QWidget):
             self.notes.refresh()
             self.marks.refresh()
         page = int(st.get("page", 0))
-        if doc.reflowable and st.get("layout") != doc.layout_signature() and st.get("bm"):
-            p = doc.page_of_bookmark(st["bm"])
-            page = p if p is not None else page
+        if doc.reflowable and st.get("layout") != doc.layout_signature() and st.get("gfrac", -1) >= 0:
+            page = rn.locate_page(doc, st.get("tokens", []), st["gfrac"])
         self.view.goto_anchor(page, float(st.get("frac", 0.0)))
         self._page_changed(self.view.current_page())
 
@@ -488,7 +542,7 @@ class ReaderPage(QWidget):
         self.tab_notes.setText(f"Notes ({n})" if n else "Notes")
 
     def _set_controls(self, on):
-        for w in (self.page_spin, self.zoom_box, self.mark_btn):
+        for w in (self.page_spin, self.zoom_box, self.mark_btn, self.style_btn):
             w.setEnabled(on)
         reflow = bool(on and self.doc and self.doc.reflowable)
         self.smaller_text.setVisible(reflow)

@@ -6,6 +6,7 @@ from PySide6.QtCore import QRect, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QGuiApplication, QImage, QKeySequence, QPainter, QPen, QPixmap
 
 from . import reader_notes as rn
+from .reader_style import luminance
 from PySide6.QtWidgets import QAbstractScrollArea
 
 GAP = 14          # between pages (px)
@@ -31,7 +32,8 @@ class PageView(QAbstractScrollArea):
         self.cache = OrderedDict()
         self.bg = QColor("#0e1713")
         self.paper = QColor("#ffffff")
-        self.invert = False
+        self.theme = None        # None = pages as the book has them, else (background hex, text hex)
+        self.dark = False
         self._cur = -1
         self.marks = {}          # page -> [(x0, y0, x1, y1)] search matches, in points
         self.active = None       # (page, index into marks[page]) of the current match
@@ -190,9 +192,21 @@ class PageView(QAbstractScrollArea):
             last += 1
         return first, min(last, len(self.offsets) - 1)
 
+    # ------------------------------------------------------------ colours
+    def set_theme(self, colors):
+        """colors: None (the book's own colours) or (page background, text colour) as '#rrggbb'."""
+        colors = tuple(colors) if colors else None
+        if colors == self.theme:
+            return
+        self.theme = colors
+        self.dark = bool(colors) and luminance(colors[0]) < 0.45
+        self.bg = QColor(colors[0]).darker(140) if self.dark else QColor("#0e1713")
+        self.cache.clear()
+        self.viewport().update()
+
     # ------------------------------------------------------------ painting / rendering
     def _key(self, i):
-        return (i, round(self.zoom * self.devicePixelRatioF(), 3), self.invert)
+        return (i, round(self.zoom * self.devicePixelRatioF(), 3), self.theme)
 
     def page_rect(self, i):
         vw = self.viewport().width()
@@ -213,7 +227,7 @@ class PageView(QAbstractScrollArea):
             r = self.page_rect(i)
             pm = self.cache.get(self._key(i))
             if pm is None:
-                p.fillRect(r, QColor("#1b2a22") if self.invert else self.paper)
+                p.fillRect(r, QColor(self.theme[0]) if self.theme else self.paper)
                 missing = True
             else:
                 self.cache.move_to_end(self._key(i))
@@ -231,12 +245,16 @@ class PageView(QAbstractScrollArea):
         if not rects:
             return
         p.save()
-        p.setCompositionMode(QPainter.CompositionMode_Multiply)   # like a real highlighter: text stays readable
+        if not self.dark:
+            p.setCompositionMode(QPainter.CompositionMode_Multiply)   # like a real highlighter: text stays readable
         z = self.zoom
         for k, (x0, y0, x1, y1) in enumerate(rects):
             r = QRectF(page_rect.x() + x0 * z, page_rect.y() + y0 * z, (x1 - x0) * z, (y1 - y0) * z)
             now = self.active == (i, k)
-            p.fillRect(r, QColor(255, 140, 0) if now else QColor(255, 235, 59))
+            if self.dark:       # on a dark page a multiplied colour would vanish, so tint instead
+                p.fillRect(r, QColor(255, 140, 0, 150) if now else QColor(255, 235, 59, 105))
+            else:
+                p.fillRect(r, QColor(255, 140, 0) if now else QColor(255, 235, 59))
         p.restore()
         if self.active and self.active[0] == i:
             x0, y0, x1, y1 = rects[self.active[1]]
@@ -250,10 +268,13 @@ class PageView(QAbstractScrollArea):
         if not rects and not sel:
             return
         p.save()
-        p.setCompositionMode(QPainter.CompositionMode_Multiply)
+        if not self.dark:
+            p.setCompositionMode(QPainter.CompositionMode_Multiply)
         for x0, y0, x1, y1, color, _id in rects:
-            p.fillRect(QRectF(page_rect.x() + x0 * z, page_rect.y() + y0 * z, (x1 - x0) * z, (y1 - y0) * z),
-                       QColor(color))
+            c = QColor(color)
+            if self.dark:
+                c.setAlpha(110)
+            p.fillRect(QRectF(page_rect.x() + x0 * z, page_rect.y() + y0 * z, (x1 - x0) * z, (y1 - y0) * z), c)
         p.restore()
         if sel:
             for x0, y0, x1, y1 in self.selection_rects():
@@ -318,8 +339,8 @@ class PageView(QAbstractScrollArea):
         dpr = self.devicePixelRatioF()
         data, w, h, stride = self.doc.render(i, self.zoom * dpr)
         img = QImage(data, w, h, stride, QImage.Format_RGB888).copy()
-        if self.invert:
-            img.invertPixels()
+        if self.theme:
+            img = colorize(img, self.theme[0], self.theme[1])
         pm = QPixmap.fromImage(img)
         pm.setDevicePixelRatio(1.0)
         return pm
@@ -482,3 +503,17 @@ class PageView(QAbstractScrollArea):
             hb.setValue(hb.value() - hb.singleStep())
         else:
             super().keyPressEvent(e)
+
+
+def colorize(img, bg_hex, fg_hex):
+    """Recolour a page: white becomes the background colour, black becomes the text colour, greys in between."""
+    bg, fg = QColor(bg_hex), QColor(fg_hex)
+    table = []
+    for v in range(256):
+        t = v / 255.0
+        table.append(QColor(round(fg.red() + (bg.red() - fg.red()) * t), round(fg.green() + (bg.green() - fg.green()) * t),
+                            round(fg.blue() + (bg.blue() - fg.blue()) * t)).rgb())
+    g = img.convertToFormat(QImage.Format_Grayscale8)
+    out = QImage(bytes(g.constBits()), g.width(), g.height(), g.bytesPerLine(), QImage.Format_Indexed8)
+    out.setColorTable(table)
+    return out.copy()
