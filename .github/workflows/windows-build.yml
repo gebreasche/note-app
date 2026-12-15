@@ -129,9 +129,13 @@ jobs:
       - name: Build app
         run: pyinstaller --noconfirm --windowed --name VidGrab --icon assets/icon.ico main.py
 
-      - name: Add helper programs and assets
+      - name: Add helper programs and assets (DjVuLibre goes inside the app, so DjVu books just open)
         shell: pwsh
+        env:
+          VIDGRAB_HELPERS_DIR: ${{ github.workspace }}/vidgrab-pc/dist/VidGrab/helpers
         run: |
+          python -c "from vidgrab import helpers; from vidgrab.media import Job; print(helpers.install_djvulibre(Job()))"
+          if (-not (Test-Path dist/VidGrab/helpers/djvulibre/ddjvu.exe)) { throw "DjVuLibre was not put inside the app" }
           Copy-Item bin dist/VidGrab/bin -Recurse
           Copy-Item assets dist/VidGrab/assets -Recurse
           Compress-Archive -Path dist/VidGrab -DestinationPath VidGrab-windows.zip
