@@ -3,7 +3,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .media import MediaError
-from .reader_convert import CONVERT_EXTS, PREFER_CONVERT, convert_for_reading, soffice_exe
+from .reader_convert import CODE_EXTS, CONVERT_EXTS, PREFER_CONVERT, convert_for_reading, soffice_exe
 
 # formats PyMuPDF opens by itself
 NATIVE_EXTS = {".pdf", ".epub", ".mobi", ".fb2", ".fbz", ".cbz", ".xps", ".oxps", ".txt", ".htm", ".html", ".xhtml",
@@ -33,7 +33,7 @@ class BookDoc:
         ext = Path(path).suffix.lower()
         if ext not in NATIVE_EXTS and ext not in CONVERT_EXTS:
             raise MediaError(f"{ext.upper().lstrip('.') or 'This'} files can't be opened here yet.")
-        self.css = css or ""
+        self.css = "" if ext in CODE_EXTS else (css or "")      # code keeps its monospace look whatever the e-book font
         # ODT, RTF, DOC… are read from a PDF/e-book copy (made once); the book is still known by its own path
         source = self.path
         if ext in CONVERT_EXTS:

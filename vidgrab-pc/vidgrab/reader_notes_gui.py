@@ -259,6 +259,7 @@ class NotesController(QObject):
         if not self.store:
             return
         self._pending, self._edit_id = (page, i, j), None
+        self._spans = self.view.spans() or [(page, i, j)]        # a selection can run over several pages
         self.bar.show_at(anchor, edit=False)
 
     def _cleared(self):
@@ -277,9 +278,13 @@ class NotesController(QObject):
         self.bar.show_at(anchor, edit=True)
 
     def _create(self, color):
-        page, i, j = self._pending
-        text, rects, before, after = rn.make_selection(self.doc.page_words(page), i, j)
-        ann = self.store.add(page, text, rects, before, after, color, self.doc, kind=self.kind)
+        spans = getattr(self, "_spans", None) or [self._pending]
+        ann = None
+        for page, i, j in spans:                 # one highlight per page; the first one carries a note
+            text, rects, before, after = rn.make_selection(self.doc.page_words(page), i, j)
+            a = self.store.add(page, text, rects, before, after, color, self.doc, kind=self.kind)
+            ann = ann or a
+        self._spans = None
         self._pending = None
         self.view.clear_selection()
         self._hide_bar()

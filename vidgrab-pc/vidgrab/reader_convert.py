@@ -23,7 +23,12 @@ ARCHIVE_EXTS = {".cbr", ".cb7", ".cbt"}
 CALIBRE_ONLY = {".azw", ".azw3", ".azw4", ".lit", ".pdb", ".prc", ".lrf", ".htmlz", ".txtz", ".chm", ".snb", ".rb", ".tcr",
                 ".pml", ".pmlz", ".tpz", ".updb"}
 DJVU_EXTS = {".djvu", ".djv"}
-CONVERT_EXTS = OFFICE_EXTS | ARCHIVE_EXTS | CALIBRE_ONLY | DJVU_EXTS
+CODE_EXTS = {".py", ".pyw", ".js", ".mjs", ".ts", ".tsx", ".jsx", ".json", ".jsonc", ".xml", ".yaml", ".yml", ".toml", ".ini", ".cfg",
+             ".conf", ".c", ".h", ".cpp", ".cc", ".hpp", ".cs", ".java", ".kt", ".kts", ".go", ".rs", ".rb", ".php", ".sh",
+             ".bash", ".bat", ".cmd", ".ps1", ".sql", ".css", ".scss", ".lua", ".swift", ".r", ".pl", ".dart", ".gradle",
+             ".vue", ".log", ".csv", ".tsv", ".tex", ".diff", ".patch", ".cmake", ".makefile", ".dockerfile", ".srt", ".vtt"}
+CONVERT_EXTS = OFFICE_EXTS | ARCHIVE_EXTS | CALIBRE_ONLY | DJVU_EXTS | CODE_EXTS
+MAX_CODE_BYTES = 3_000_000
 PREFER_CONVERT = {".xlsx", ".pptx"}                # PyMuPDF opens these as plain text; LibreOffice keeps the layout
 CALIBRE_OK = {".odt", ".rtf"}                      # what Calibre can turn into an e-book
 TIMEOUT = 300
@@ -57,12 +62,14 @@ def convert_for_reading(path):
     path = Path(path)
     ext = path.suffix.lower()
     key = _key(path)
-    for suffix in (".pdf", ".epub", ".cbz"):
+    for suffix in (".pdf", ".epub", ".cbz", ".html"):
         hit = cache_dir() / (key + suffix)
         if hit.is_file() and hit.stat().st_size > 0:
             return str(hit)
     if ext in ARCHIVE_EXTS:
         return _archive_to_cbz(path, key)
+    if ext in CODE_EXTS:
+        return _code_to_html(path, key)
     if ext in DJVU_EXTS:
         from .helpers import find_djvulibre
         dj = find_djvulibre()
@@ -134,6 +141,71 @@ def _with_calibre(cal, path, key):
         if isinstance(out, bytes) and re.search(rb"DRM", out):
             raise MediaError("This book is copy-protected (DRM), so it can't be opened here. Copy protection is not removed.")
         raise MediaError("Calibre could not convert this file. It may be damaged or protected.")
+    return str(dest)
+
+
+def _code_to_html(path, key):
+    """Source code and plain data files, shown in a monospace font with line numbers and syntax colours."""
+    import html as _html
+    raw = path.read_bytes()[:MAX_CODE_BYTES]
+    cut = path.stat().st_size > MAX_CODE_BYTES
+    if b"\x00" in raw[:4096] and not raw.startswith((b"\xff\xfe", b"\xfe\xff")):
+        raise MediaError("This looks like a binary file, not text, so it can't be shown as code.")
+    for enc in ("utf-8-sig", "utf-16", "cp1252"):
+        try:
+            text = raw.decode(enc)
+            break
+        except UnicodeError:
+            continue
+    else:
+        text = raw.decode("utf-8", "replace")
+    text = text.replace("\r\n", "\n").replace("\r", "\n").expandtabs(4)
+    lines = text.split("\n")
+    if lines and lines[-1] == "":
+        lines.pop()
+    colored = None
+    if path.suffix.lower() not in {".log", ".csv", ".tsv", ".srt", ".vtt"}:
+        try:
+            from pygments import lex
+            from pygments.lexers import get_lexer_for_filename, guess_lexer
+            from pygments.token import Token
+            from pygments.styles import get_style_by_name
+            try:
+                lexer = get_lexer_for_filename(path.name, text)
+            except Exception:  # noqa: BLE001
+                lexer = guess_lexer(text)
+            style = get_style_by_name("default")
+            out, cur = [], []
+            for tok, val in lex(text, lexer):
+                st = style.style_for_token(tok)
+                css = (f"color:#{st['color']};" if st["color"] else "") + ("font-weight:bold;" if st["bold"] else "") \
+                    + ("font-style:italic;" if st["italic"] else "")
+                parts = val.split("\n")
+                for k, part in enumerate(parts):
+                    if k:
+                        out.append("".join(cur))
+                        cur = []
+                    if part:
+                        e = _html.escape(part)
+                        cur.append(f'<span style="{css}">{e}</span>' if css else e)
+            if cur:
+                out.append("".join(cur))
+            colored = out
+        except Exception:  # noqa: BLE001
+            colored = None
+    if colored is None or abs(len(colored) - len(lines)) > 1:
+        colored = [_html.escape(ln) for ln in lines]
+    width = len(str(len(colored)))
+    body = "\n".join('<p class="l"><span style="color:#8a8a8a;">%s  </span>%s</p>'
+                     % (" " * (width - len(str(i + 1))) + str(i + 1), ln or " ") for i, ln in enumerate(colored))
+    note = '<p style="color:#8a8a8a;">(Only the first 3 MB of this file is shown.)</p>' if cut else ""
+    doc = ("<html><head><meta charset='utf-8'><title>%s</title><style>body{font-family:monospace;font-size:85%%;} "
+           "p.l{margin:0 0 0 %(h).1fem;text-indent:-%(h).1fem;padding:0;line-height:1.25;white-space:pre-wrap;}"
+           "</style></head><body>%(note)s%(body)s</body></html>"
+           % {"h": (width + 2) * 0.6, "note": note, "body": body}).replace("<title>%s</title>", "")
+    doc = doc.replace("<head>", "<head><title>%s</title>" % _html.escape(path.name), 1)
+    dest = cache_dir() / (key + ".html")
+    dest.write_text(doc, encoding="utf-8")
     return str(dest)
 
 

@@ -233,3 +233,57 @@ def test_broken_djvu_gives_a_clear_message(tmp_path):
     f.write_bytes(b"not a djvu")
     with pytest.raises(MediaError):
         rc.convert_for_reading(f)
+
+
+# ------------------------------------------------------------------ code viewer
+def test_code_files_open_with_line_numbers(tmp_path):
+    f = tmp_path / "a.py"
+    f.write_text("import os\n\ndef hello(name):\n    print('hi ' + name)\n", encoding="utf-8")
+    d = BookDoc(str(f))
+    try:
+        t = d.page_text(0)
+        assert "def hello(name):" in t and "print('hi ' + name)" in t
+        assert t.split("\n")[0].strip() == "1  import os"
+        assert d.path == str(f) and ".py" in READER_FILTER
+    finally:
+        d.close()
+
+
+def test_code_file_encodings_and_binary(tmp_path):
+    f = tmp_path / "w.json"
+    f.write_bytes('{"a": "ጤና ይስጥልኝ"}'.encode("utf-16"))
+    d = BookDoc(str(f))
+    try:
+        assert "ጤና" in d.page_text(0)
+    finally:
+        d.close()
+    b = tmp_path / "bin.py"
+    b.write_bytes(b"\x00\x01\x02" * 100)
+    with pytest.raises(MediaError):
+        BookDoc(str(b))
+
+
+def test_plain_data_logs_work_without_colouring(tmp_path):
+    f = tmp_path / "x.log"
+    f.write_text("2026-01-01 start\n2026-01-02 end\n", encoding="utf-8")
+    d = BookDoc(str(f))
+    try:
+        assert "2026-01-02 end" in d.page_text(0)
+    finally:
+        d.close()
+
+
+def test_code_ignores_the_ebook_font_and_wraps_long_lines(tmp_path):
+    from vidgrab.reader_style import ReaderStyle
+    f = tmp_path / "long.js"
+    f.write_text("const x = '" + "word " * 60 + "';\nlet y = 2;\n", encoding="utf-8")
+    st = ReaderStyle()
+    st.font = [k for k in ("Serif", "Georgia") if k in __import__("vidgrab.reader_style", fromlist=["FONTS"]).FONTS][0]
+    d = BookDoc(str(f), css=st.css())
+    try:
+        assert d.css == ""
+        words = d.page_words(0)
+        assert max(w[2] for w in words) < 430            # nothing runs off the page
+        assert "let y = 2;" in d.page_text(0)
+    finally:
+        d.close()

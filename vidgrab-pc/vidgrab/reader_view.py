@@ -39,7 +39,12 @@ class PageView(QAbstractScrollArea):
         self.marks = {}          # page -> [(x0, y0, x1, y1)] search matches, in points
         self.active = None       # (page, index into marks[page]) of the current match
         self.ann_marks = {}      # page -> [(x0, y0, x1, y1, "#rrggbb", annotation id)] the user's highlights
-        self.sel = None          # (page, first word, last word) being selected
+        self.sel = None          # (page, first word, last word): the selection, or its first page when it spans pages
+        self._multi = None       # (first page, first word, last page, last word) when the selection spans pages
+        self._drag_pos = None    # last mouse position while dragging (for auto-scroll)
+        self._auto = QTimer(self)
+        self._auto.setInterval(30)
+        self._auto.timeout.connect(self._autoscroll)
         self._press = None       # (page, anchor word, mouse position) while the button is down
         self.viewport().setMouseTracking(True)
         self._timer = QTimer(self)
@@ -56,7 +61,7 @@ class PageView(QAbstractScrollArea):
         self.doc = doc
         self.cache.clear()
         self.marks, self.active = {}, None
-        self.ann_marks, self.sel, self._press = {}, None, None
+        self.ann_marks, self.sel, self._press, self._multi = {}, None, None, None
         self._cur = -1
         self.sizes = doc.page_sizes() if doc else []
         self.max_w = max((w for w, _ in self.sizes), default=1.0)
@@ -265,7 +270,7 @@ class PageView(QAbstractScrollArea):
     def _paint_user_marks(self, p, i, page_rect):
         z = self.zoom
         rects = self.ann_marks.get(i, [])
-        sel = bool(self.sel) and self.sel[0] == i
+        sel = any(sp[0] == i for sp in self.spans())
         if not rects and not sel:
             return
         p.save()
@@ -293,7 +298,7 @@ class PageView(QAbstractScrollArea):
             y = box.bottom() - 0.5 * z if kind == "underline" else box.top() + box.height() * 0.58
             p.drawLine(QPointF(box.left(), y), QPointF(box.right(), y))
         if sel:
-            for x0, y0, x1, y1 in self.selection_rects():
+            for x0, y0, x1, y1 in self.selection_rects(i):
                 p.fillRect(QRectF(page_rect.x() + x0 * z, page_rect.y() + y0 * z, (x1 - x0) * z, (y1 - y0) * z),
                            QColor(40, 110, 255, 85))
 
@@ -397,21 +402,84 @@ class PageView(QAbstractScrollArea):
         return QRect(int(r.x() + rect[0] * z), int(r.y() + rect[1] * z), int((rect[2] - rect[0]) * z),
                      int((rect[3] - rect[1]) * z))
 
-    def selection_rects(self):
+    def spans(self):
+        """The selection as [(page, first word, last word)], one entry per page it touches."""
         if not self.sel:
             return []
-        page, i, j = self.sel
-        return rn.line_rects(self.doc.page_words(page), i, j)
+        if not self._multi:
+            return [self.sel]
+        p0, i0, p1, j1 = self._multi
+        out = []
+        for pg in range(p0, p1 + 1):
+            n = len(self.doc.page_words(pg))
+            if not n:
+                continue
+            a = i0 if pg == p0 else 0
+            b = j1 if pg == p1 else n - 1
+            if a <= b:
+                out.append((pg, a, b))
+        return out
+
+    def selection_rects(self, page=None):
+        """Highlight rectangles of the selection on `page` (default: its last page), in page points."""
+        sp = self.spans()
+        if not sp:
+            return []
+        if page is None:
+            page = sp[-1][0]
+        for pg, i, j in sp:
+            if pg == page:
+                return rn.line_rects(self.doc.page_words(pg), i, j)
+        return []
 
     def selected_text(self):
-        if not self.sel:
-            return ""
-        page, i, j = self.sel
-        return " ".join(w[4] for w in self.doc.page_words(page)[i:j + 1])
+        return " ".join(" ".join(w[4] for w in self.doc.page_words(pg)[i:j + 1]) for pg, i, j in self.spans())
+
+    def _set_selection(self, page, anchor, pos):
+        """Selection from the pressed word to the word nearest the mouse, which may be on another page."""
+        pg = self._page_at(pos.y())
+        x, y = self._to_page(pg, pos)
+        words = self.doc.page_words(pg)
+        if pg == page:
+            cur = rn.nearest_word(words, x, y)
+            if cur is None:
+                return
+            self.sel, self._multi = (page, min(anchor, cur), max(anchor, cur)), None
+        else:
+            cur = rn.nearest_word(words, x, y) if words else None
+            if cur is None:
+                cur = 0 if pg > page else -1
+                if not words:
+                    return
+            if pg > page:
+                a, b = (page, anchor), (pg, cur)
+            else:
+                a, b = (pg, cur), (page, anchor)
+            self._multi = (a[0], a[1], b[0], b[1])
+            first = self.spans()
+            self.sel = first[0] if first else None
+            if not self.sel:
+                self._multi = None
+        self.viewport().update()
+
+    def _autoscroll(self):
+        if not (self._press and self._drag_pos is not None):
+            self._auto.stop()
+            return
+        h = self.viewport().height()
+        y = self._drag_pos.y()
+        dy = y if y < 0 else (y - h if y > h else 0)
+        if not dy:
+            return
+        vb = self.verticalScrollBar()
+        vb.setValue(vb.value() + int(max(-120, min(120, dy * 0.6 + (8 if dy > 0 else -8)))))
+        page, anchor, _start = self._press
+        self._set_selection(page, anchor, self._drag_pos)
 
     def clear_selection(self):
         if self.sel or self._press:
-            self.sel, self._press = None, None
+            self.sel, self._press, self._multi = None, None, None
+            self._auto.stop()
             self.viewport().update()
             self.selection_cleared.emit()
 
@@ -442,6 +510,7 @@ class PageView(QAbstractScrollArea):
         words = self.doc.page_words(page)
         had = self.sel is not None
         self.sel = None
+        self._multi = None
         self._press = None
         if words:
             idx = rn.word_at(words, x, y)
@@ -457,11 +526,10 @@ class PageView(QAbstractScrollArea):
         if self._press and e.buttons() & Qt.LeftButton:
             page, anchor, start = self._press
             if (pos - start).manhattanLength() >= 4 or self.sel:
-                x, y = self._to_page(page, pos)
-                cur = rn.nearest_word(self.doc.page_words(page), x, y)
-                if cur is not None:
-                    self.sel = (page, min(anchor, cur), max(anchor, cur))
-                    self.viewport().update()
+                self._drag_pos = pos
+                self._set_selection(page, anchor, pos)
+                if not self.viewport().rect().contains(pos) and not self._auto.isActive():
+                    self._auto.start()
             return
         if self.doc and self.offsets:
             page = self._page_at(pos.y())
@@ -476,10 +544,11 @@ class PageView(QAbstractScrollArea):
 
     def mouseReleaseEvent(self, e):  # noqa: N802
         if self._press and e.button() == Qt.LeftButton:
-            page = self._press[0]
             self._press = None
+            self._auto.stop()
             if self.sel:
-                self.selection_made.emit(self.sel[0], self.sel[1], self.sel[2], self._anchor_rect(page))
+                last = self.spans()[-1][0]
+                self.selection_made.emit(self.sel[0], self.sel[1], self.sel[2], self._anchor_rect(last))
             self.viewport().update()
             return
         super().mouseReleaseEvent(e)
@@ -494,6 +563,7 @@ class PageView(QAbstractScrollArea):
         if idx is None or self._hit_annotation(page, x, y):
             return
         self._press = None
+        self._multi = None
         self.sel = (page, idx, idx)
         self.viewport().update()
         self.selection_made.emit(page, idx, idx, self._anchor_rect(page))
