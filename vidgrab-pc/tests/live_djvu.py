@@ -23,11 +23,16 @@ for method in ("unzip", "setup"):
         exe = helpers.install_djvulibre(job, method)
         print(method, "->", exe)
         ok = True
+        if method == "unzip":
+            helpers.remove("djvulibre")
+            continue
         break
     except Exception as e:  # noqa: BLE001
         print(method, "FAILED:", e)
 if not ok:
     sys.exit("DjVuLibre could not be installed either way")
+if not helpers.find_djvulibre():
+    helpers.install_djvulibre(Job(), "unzip")
 print("status:", helpers.status("djvulibre")[0])
 dj = Path(helpers.find_djvulibre()).parent
 print("files:", sorted(p.name for p in dj.iterdir())[:20])
