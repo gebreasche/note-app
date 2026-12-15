@@ -55,8 +55,16 @@ def parse_rate(text):
     return float(m.group(1)) * {"": 1, "k": 1024, "m": 1024 ** 2, "g": 1024 ** 3}[m.group(2)]
 
 
+PLAIN_UA_HOSTS = ("sourceforge.net",)          # these refuse browser-looking requests but serve plain ones
+
+
+def _ua_for(url):
+    host = urllib.parse.urlparse(url).hostname or ""
+    return "curl/8.4.0" if host.endswith(PLAIN_UA_HOSTS) else UA
+
+
 def _open(url, start=0, timeout=30, method="GET"):
-    headers = {"User-Agent": UA, "Accept": "*/*"}
+    headers = {"User-Agent": _ua_for(url), "Accept": "*/*"}
     if start:
         headers["Range"] = f"bytes={start}-"
     return urllib.request.urlopen(urllib.request.Request(url, headers=headers, method=method), timeout=timeout)

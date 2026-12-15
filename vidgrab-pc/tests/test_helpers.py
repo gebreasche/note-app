@@ -223,3 +223,9 @@ def test_a_helper_shipped_inside_the_app_is_used_and_not_removable(tmp_path, mon
     from vidgrab.helpers_gui import HelpersCard
     info, btn = HelpersCard().rows["libreoffice"]
     assert "Included with this app" in info.text() and not btn.isEnabled()
+
+
+def test_sourceforge_gets_a_plain_user_agent():
+    from vidgrab import filedl
+    assert filedl._ua_for("https://downloads.sourceforge.net/x").startswith("curl")
+    assert filedl._ua_for("https://example.com/x").startswith("Mozilla")
