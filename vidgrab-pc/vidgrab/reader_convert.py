@@ -1,17 +1,27 @@
-"""Files the reader cannot open by itself (ODT, RTF, DOC, ODP, ODS, PPT, XLS) are converted once to a PDF (LibreOffice)
-or an e-book (Calibre) and read from that copy. Your original file is never touched; the copy is a cache."""
+"""Files the reader cannot open by itself are converted once and read from that copy (your original file is never
+touched; the copy is a cache):
+  - office files (ODT, RTF, DOC, ODP, ODS, PPT, XLS)  -> PDF by LibreOffice (or an e-book by Calibre for RTF/ODT)
+  - e-book formats MuPDF does not know (AZW3, LIT, PDB…) -> EPUB by Calibre
+  - comic archives (CBR, CB7, CBT)                      -> CBZ, unpacked with the tar that Windows 10/11 ships (or 7-Zip)"""
 import hashlib
 import os
+import re
 import shutil
 import subprocess
+import tarfile
 import tempfile
+import zipfile
 from pathlib import Path
 
 from .helpers import HelperNeeded
 from .media import MediaError
 from .paths import CREATE_NO_WINDOW, IS_WINDOWS, data_dir
 
-CONVERT_EXTS = {".odt", ".rtf", ".doc", ".odp", ".ods", ".ppt", ".xls"}
+OFFICE_EXTS = {".odt", ".rtf", ".doc", ".odp", ".ods", ".ppt", ".xls"}
+ARCHIVE_EXTS = {".cbr", ".cb7", ".cbt"}
+CALIBRE_ONLY = {".azw", ".azw3", ".azw4", ".lit", ".pdb", ".prc", ".lrf", ".htmlz", ".txtz", ".chm", ".snb", ".rb", ".tcr",
+                ".pml", ".pmlz", ".tpz", ".updb"}
+CONVERT_EXTS = OFFICE_EXTS | ARCHIVE_EXTS | CALIBRE_ONLY
 PREFER_CONVERT = {".xlsx", ".pptx"}                # PyMuPDF opens these as plain text; LibreOffice keeps the layout
 CALIBRE_OK = {".odt", ".rtf"}                      # what Calibre can turn into an e-book
 TIMEOUT = 300
@@ -45,10 +55,18 @@ def convert_for_reading(path):
     path = Path(path)
     ext = path.suffix.lower()
     key = _key(path)
-    for suffix in (".pdf", ".epub"):
+    for suffix in (".pdf", ".epub", ".cbz"):
         hit = cache_dir() / (key + suffix)
         if hit.is_file() and hit.stat().st_size > 0:
             return str(hit)
+    if ext in ARCHIVE_EXTS:
+        return _archive_to_cbz(path, key)
+    if ext in CALIBRE_ONLY:
+        cal = _calibre()
+        if not cal:
+            raise HelperNeeded("calibre", f"To open {ext.upper().lstrip('.')} books the app needs the free Calibre helper "
+                                          "(a one-time download).")
+        return _with_calibre(cal, path, key)
     errors = []
     so = soffice_exe()
     if so:
@@ -103,5 +121,74 @@ def _with_calibre(cal, path, key):
         raise MediaError(f"Calibre could not be started ({e}).")
     if r.returncode != 0 or not dest.is_file() or dest.stat().st_size == 0:
         dest.unlink(missing_ok=True)
+        out = (getattr(r, "stdout", b"") or b"") + (getattr(r, "stderr", b"") or b"")
+        if isinstance(out, bytes) and re.search(rb"DRM", out):
+            raise MediaError("This book is copy-protected (DRM), so it can't be opened here. Copy protection is not removed.")
         raise MediaError("Calibre could not convert this file. It may be damaged or protected.")
     return str(dest)
+
+
+# ------------------------------------------------------------------ comic archives
+IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp", ".tif", ".tiff"}
+
+
+def archive_tool():
+    """-> (kind, exe): the tar Windows 10/11 ships with (it reads RAR and 7z), bsdtar, or 7-Zip; None if none."""
+    if IS_WINDOWS:
+        root = os.environ.get("SystemRoot") or r"C:\Windows"
+        t = Path(root) / "System32" / "tar.exe"           # not Git's GNU tar, which cannot read RAR or 7z
+        if t.is_file():
+            return "tar", str(t)
+    for name, kind in (("bsdtar", "tar"), ("7z", "7z"), ("7za", "7z"), ("7zz", "7z")):
+        w = shutil.which(name)
+        if w:
+            return kind, w
+    return None
+
+
+def _natural(s):
+    return [int(t) if t.isdigit() else t.lower() for t in re.split(r"(\d+)", s)]
+
+
+def _archive_to_cbz(path, key):
+    work = Path(tempfile.mkdtemp(prefix="vg-arc-"))
+    try:
+        if path.suffix.lower() == ".cbt" and tarfile.is_tarfile(path):
+            with tarfile.open(path) as t:
+                t.extractall(work, filter="data") if hasattr(tarfile, "data_filter") else t.extractall(work)
+        else:
+            tool = archive_tool()
+            if not tool:
+                raise MediaError("This PC has no tool to unpack comic archives (CBR/CB7). Windows 10 (version 1803 or "
+                                 "newer) has one; otherwise install the free 7-Zip.")
+            kind, exe = tool
+            cmd = [exe, "-xf", str(path), "-C", str(work)] if kind == "tar" else [exe, "x", "-y", f"-o{work}", str(path)]
+            try:
+                r = subprocess.run(cmd, capture_output=True, timeout=TIMEOUT, creationflags=CREATE_NO_WINDOW)
+            except subprocess.TimeoutExpired:
+                raise MediaError("Unpacking this comic took too long.")
+            except OSError as e:
+                raise MediaError(f"Could not unpack this comic ({e}).")
+            if r.returncode != 0 and not any(work.rglob("*")):
+                raise MediaError("This comic archive could not be unpacked. It may be damaged or password-protected.")
+        root = work.resolve()
+        pages = []
+        for p in work.rglob("*"):
+            if p.is_file() and p.suffix.lower() in IMAGE_SUFFIXES:
+                try:
+                    p.resolve().relative_to(root)
+                except ValueError:
+                    continue                                   # never anything outside the work folder
+                pages.append(p)
+        if not pages:
+            raise MediaError("There are no pictures inside this comic archive.")
+        pages.sort(key=lambda p: _natural(str(p.relative_to(work))))
+        dest = cache_dir() / (key + ".cbz")
+        tmp = dest.with_suffix(".part")
+        with zipfile.ZipFile(tmp, "w", zipfile.ZIP_STORED) as z:
+            for i, p in enumerate(pages):
+                z.writestr(f"{i + 1:05d}{p.suffix.lower()}", p.read_bytes())    # (not z.write: odd file dates)
+        tmp.replace(dest)
+        return str(dest)
+    finally:
+        shutil.rmtree(work, ignore_errors=True)

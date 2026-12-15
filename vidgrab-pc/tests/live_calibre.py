@@ -36,6 +36,17 @@ def main():
     except Exception as e:  # noqa: BLE001
         print("FAIL chain", e)
         bad.append("chain")
+    # the reader opens the Kindle/other formats Calibre made (read back through Calibre -> EPUB)
+    try:
+        from vidgrab.reader_doc import BookDoc
+        for f in sorted((tmp / "out").glob("*.azw3")):
+            d = BookDoc(f)
+            ok = d.page_count > 10 and "Elizabeth" in " ".join(d.page_text(i) for i in range(min(d.page_count, 30)))
+            print("OK " if ok else "BAD", "reader opens", f.name, "pages:", d.page_count)
+            bad += [] if ok else ["reader-azw3"]
+    except Exception as e:  # noqa: BLE001
+        print("FAIL reader azw3", type(e).__name__, e)
+        bad.append("reader-azw3")
     print("PASSED" if not bad else f"PROBLEMS: {bad}")
     sys.exit(1 if bad else 0)
 
