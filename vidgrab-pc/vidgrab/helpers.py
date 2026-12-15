@@ -157,7 +157,7 @@ class Helper:
 HELPERS = {
     "libreoffice": Helper("libreoffice", "LibreOffice",
                           "Word (.doc), ODT, RTF, PowerPoint and Excel files, with their real layout",
-                          "about 350 MB", find_libreoffice, install_libreoffice, lambda: helpers_dir() / "libreoffice"),
+                          "360 MB download, about 1.5 GB on disk", find_libreoffice, install_libreoffice, lambda: helpers_dir() / "libreoffice"),
     "calibre": Helper("calibre", "Calibre", "Converting e-books and opening more e-book formats (AZW3, LIT, PDB…)",
                       "about 190 MB", find_calibre, install_calibre, _calibre_dir),
 }

@@ -82,7 +82,7 @@ def ask_and_install(parent, key, why=""):
     box.setWindowTitle("One-time download")
     box.setIcon(QMessageBox.Question)
     box.setText((why + "\n\n" if why else "") + f"The free {h.title} helper opens: {h.purpose}.\n\n"
-                f"Download it now? ({h.size_text}, only once. It stays inside this app and nothing else on your PC "
+                f"Download it now? ({h.size_text}; only once. It stays inside this app and nothing else on your PC "
                 "changes. It can be removed later in Settings.)")
     yes = box.addButton("Download", QMessageBox.AcceptRole)
     box.addButton("Not now", QMessageBox.RejectRole)
