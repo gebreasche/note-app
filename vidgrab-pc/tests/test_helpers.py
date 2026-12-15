@@ -209,3 +209,17 @@ def test_helpers_card_shows_state_and_removes(app, tmp_path, monkeypatch):
     monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: QMessageBox.Yes)
     btn.click()
     assert helpers.status("libreoffice")[0] == "missing" and btn.text() == "Download"
+
+
+def test_a_helper_shipped_inside_the_app_is_used_and_not_removable(tmp_path, monkeypatch):
+    b = tmp_path / "app" / "helpers" / "libreoffice" / "LibreOffice" / "program"
+    b.mkdir(parents=True)
+    exe = b / ("soffice.exe" if helpers.IS_WINDOWS else "soffice")
+    exe.write_bytes(b"x")
+    monkeypatch.setenv("VIDGRAB_BUNDLED_DIR", str(tmp_path / "app" / "helpers"))
+    assert rc.soffice_exe() == str(exe)
+    assert helpers.status("libreoffice")[0] == "bundled"
+    assert helpers.remove("libreoffice") is False and exe.exists()
+    from vidgrab.helpers_gui import HelpersCard
+    info, btn = HelpersCard().rows["libreoffice"]
+    assert "Included with this app" in info.text() and not btn.isEnabled()

@@ -12,7 +12,7 @@ from typing import Callable, Optional
 
 from . import filedl
 from .media import Cancelled, Job, MediaError
-from .paths import CREATE_NO_WINDOW, IS_WINDOWS, data_dir
+from .paths import CREATE_NO_WINDOW, IS_WINDOWS, app_dir, data_dir
 
 LIBREOFFICE_LISTING = "https://download.documentfoundation.org/libreoffice/stable/"
 LIBREOFFICE_MSI = LIBREOFFICE_LISTING + "{v}/win/x86_64/LibreOffice_{v}_Win_x86-64.msi"
@@ -50,17 +50,30 @@ def _libreoffice_system():
     return None
 
 
-def _libreoffice_own():
-    base = helpers_dir() / "libreoffice"
+def bundled_dir():
+    """Helpers that ship inside the app's own folder (the 'full' build)."""
+    d = Path(os.environ["VIDGRAB_BUNDLED_DIR"]) if os.environ.get("VIDGRAB_BUNDLED_DIR") else app_dir() / "helpers"
+    return d
+
+
+def _find_in(base, name):
     if base.is_dir():
-        for c in base.rglob("soffice.exe" if IS_WINDOWS else "soffice"):
+        for c in base.rglob(name):
             if c.is_file():
                 return str(c)
     return None
 
 
+def _libreoffice_bundled():
+    return _find_in(bundled_dir() / "libreoffice", "soffice.exe" if IS_WINDOWS else "soffice")
+
+
+def _libreoffice_own():
+    return _find_in(helpers_dir() / "libreoffice", "soffice.exe" if IS_WINDOWS else "soffice")
+
+
 def find_libreoffice():
-    return _libreoffice_own() or _libreoffice_system()
+    return _libreoffice_bundled() or _libreoffice_own() or _libreoffice_system()
 
 
 def _version_key(v):
@@ -179,12 +192,17 @@ def folder_size(path):
 
 
 def status(key):
-    """-> ("own", path, bytes) when the app downloaded it, ("system", path, 0) when it was already on the PC,
-    ("missing", None, 0)."""
+    """-> ("own", path, bytes) when the app downloaded it, ("bundled", path, 0) when it came inside the app,
+    ("system", path, 0) when it was already on the PC, ("missing", None, 0)."""
     h = HELPERS[key]
     exe = h.find()
     if not exe:
         return "missing", None, 0
+    try:
+        if Path(exe).resolve().is_relative_to(bundled_dir().resolve()):
+            return "bundled", exe, 0
+    except (OSError, ValueError):
+        pass
     own = h.own_dir()
     try:
         if own.is_dir() and Path(exe).resolve().is_relative_to(own.resolve()):

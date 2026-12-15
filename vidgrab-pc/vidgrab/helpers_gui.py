@@ -125,14 +125,15 @@ class HelpersCard(QWidget):
             if state == "own":
                 st = f"<span style='color:#22d37e'>Installed</span> · {fmt_size(size)}"
                 btn.setText("Remove")
-            elif state == "system":
-                st = "<span style='color:#22d37e'>Found on this PC</span> (used as it is)"
+            elif state in ("system", "bundled"):
+                st = ("<span style='color:#22d37e'>Included with this app</span>" if state == "bundled" else
+                      "<span style='color:#22d37e'>Found on this PC</span> (used as it is)")
                 btn.setText("Installed")
                 btn.setEnabled(False)
             else:
                 st = f"Not downloaded ({h.size_text})"
                 btn.setText("Download")
-            if state != "system":
+            if state not in ("system", "bundled"):
                 btn.setEnabled(True)
             info.setText(f"<b>{h.title}</b> — {h.purpose}<br>{st}")
 
