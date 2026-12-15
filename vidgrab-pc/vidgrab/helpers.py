@@ -18,6 +18,11 @@ LIBREOFFICE_LISTING = "https://download.documentfoundation.org/libreoffice/stabl
 LIBREOFFICE_MSI = LIBREOFFICE_LISTING + "{v}/win/x86_64/LibreOffice_{v}_Win_x86-64.msi"
 
 
+DJVULIBRE_URL = ("https://downloads.sourceforge.net/project/djvu/DjVuLibre_Windows/3.5.29%2B4.12/"
+                 "DjVuLibre-3.5.29_DjView-4.12_Setup.exe")
+DJVULIBRE_SHA256 = "92233FBF891C63F3FB7A0B5E1CE108BAA4C29A40C89A442D1313F883AAE84670"
+
+
 class HelperNeeded(MediaError):
     """Opening this file needs a helper that is not installed yet (the GUI offers to download it)."""
 
@@ -140,6 +145,80 @@ def _mb(n):
     return f"{n / 1_048_576:.0f} MB"
 
 
+# ------------------------------------------------------------------ DjVuLibre (reads .djvu scans)
+def _djvu_name():
+    return "ddjvu.exe" if IS_WINDOWS else "ddjvu"
+
+
+def find_djvulibre():
+    return (_find_in(bundled_dir() / "djvulibre", _djvu_name()) or _find_in(helpers_dir() / "djvulibre", _djvu_name())
+            or shutil.which("ddjvu"))
+
+
+def _seven_zip():
+    for n in ("7z", "7za", "7zz"):
+        w = shutil.which(n)
+        if w:
+            return w
+    for env in ("ProgramFiles", "ProgramFiles(x86)"):
+        root = os.environ.get(env)
+        if root and (Path(root) / "7-Zip" / "7z.exe").is_file():
+            return str(Path(root) / "7-Zip" / "7z.exe")
+    return None
+
+
+def install_djvulibre(job: Job, method=None):
+    """Download the DjVuLibre installer and unpack it into the app's own folder (method: 'unzip' uses 7-Zip when it
+    is on the PC; 'setup' runs the installer silently into our folder; None tries unzip, then setup)."""
+    if not IS_WINDOWS:
+        raise MediaError("Install DjVuLibre (djvulibre-bin) with your package manager, then try again.")
+    import hashlib
+    base = helpers_dir() / "djvulibre"
+    stage = Path(tempfile.mkdtemp(prefix="vg-dj-"))
+    try:
+        def prog(done, total, speed, eta):
+            job.report(0.02 + 0.8 * (done / total if total else 0.0), f"Downloading DjVuLibre… {_mb(done)} of {_mb(total)}")
+
+        job.report(0.01, "Downloading DjVuLibre…")
+        exe = filedl.download(DJVULIBRE_URL, stage, "djvulibre-setup.exe", 0.0, lambda: job.cancelled, prog)
+        if hashlib.sha256(Path(exe).read_bytes()).hexdigest().upper() != DJVULIBRE_SHA256:
+            raise MediaError("The DjVuLibre download did not match its expected checksum, so it was not used.")
+        job.report(0.85, "Unpacking DjVuLibre…")
+        tries = [method] if method else ["unzip", "setup"]
+        for how in tries:
+            if base.exists():
+                shutil.rmtree(base, ignore_errors=True)
+            base.mkdir(parents=True, exist_ok=True)
+            try:
+                if how == "unzip":
+                    z = _seven_zip()
+                    if not z:
+                        continue
+                    subprocess.run([z, "x", "-y", f"-o{base}", str(exe)], capture_output=True,
+                                   creationflags=CREATE_NO_WINDOW, timeout=600)
+                else:
+                    subprocess.run([str(exe), "/S", f"/D={base}"], capture_output=True,
+                                   creationflags=CREATE_NO_WINDOW, timeout=600)
+            except (OSError, subprocess.SubprocessError):
+                continue
+            if _find_in(base, "ddjvu.exe"):
+                break
+        else:
+            shutil.rmtree(base, ignore_errors=True)
+            raise MediaError("Could not unpack DjVuLibre on this PC.")
+        if not _find_in(base, "ddjvu.exe"):
+            shutil.rmtree(base, ignore_errors=True)
+            raise MediaError("Could not unpack DjVuLibre on this PC.")
+    except filedl.Stopped:
+        raise Cancelled()
+    except filedl.DownloadError as e:
+        raise MediaError(str(e))
+    finally:
+        shutil.rmtree(stage, ignore_errors=True)
+    job.report(1.0, "DjVuLibre is ready")
+    return _find_in(base, "ddjvu.exe")
+
+
 # ------------------------------------------------------------------ Calibre (installer lives in books.py)
 def find_calibre():
     from . import books
@@ -171,6 +250,8 @@ HELPERS = {
     "libreoffice": Helper("libreoffice", "LibreOffice",
                           "Word (.doc), ODT, RTF, PowerPoint and Excel files, with their real layout",
                           "360 MB download, about 1.5 GB on disk", find_libreoffice, install_libreoffice, lambda: helpers_dir() / "libreoffice"),
+    "djvulibre": Helper("djvulibre", "DjVuLibre", "Opening DjVu scanned books (.djvu)", "about 10 MB", find_djvulibre,
+                        install_djvulibre, lambda: helpers_dir() / "djvulibre"),
     "calibre": Helper("calibre", "Calibre", "Converting e-books and opening more e-book formats (AZW3, LIT, PDB…)",
                       "about 190 MB", find_calibre, install_calibre, _calibre_dir),
 }

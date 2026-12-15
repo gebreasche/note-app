@@ -101,6 +101,10 @@ jobs:
           pip install py7zr
           python tests/live_archives.py
 
+      - name: Live check of DjVu (downloads DjVuLibre, unpacks it, opens a book)
+        continue-on-error: true
+        run: python tests/live_djvu.py
+
       - name: Live check of transcription (downloads the large model, real speech)
         shell: pwsh
         continue-on-error: true

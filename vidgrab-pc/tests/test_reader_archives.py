@@ -184,3 +184,52 @@ def test_drm_book_is_refused_with_the_reason(tmp_path, monkeypatch):
     with pytest.raises(MediaError, match="copy-protected"):
         BookDoc(f)
     assert not list(rc.cache_dir().glob("*.epub"))
+
+
+# ------------------------------------------------------------------ DjVu
+import shutil as _sh
+
+needs_djvu = pytest.mark.skipif(_sh.which("ddjvu") is None or _sh.which("cjb2") is None, reason="no DjVuLibre here")
+
+
+def make_djvu(path, n=1):
+    """A real DjVu file: a black-and-white page made with DjVuLibre's own encoder."""
+    pbm = Path(path).with_suffix(".pbm")
+    w, h = 200, 120
+    rows = [bytes((0xFF if (x // 16 + y // 16) % 2 else 0) for x in range(w // 8)) for y in range(h)]
+    pbm.write_bytes(b"P4\n%d %d\n" % (w, h) + b"".join(rows))
+    subprocess.run(["cjb2", str(pbm), str(path)], check=True, capture_output=True)
+    pbm.unlink()
+
+
+def test_djvu_is_listed():
+    assert ".djvu" in rc.CONVERT_EXTS and "*.djvu" in READER_FILTER
+
+
+def test_djvu_without_helper_asks_for_it(tmp_path, monkeypatch):
+    f = tmp_path / "a.djvu"
+    f.write_bytes(b"AT&TFORM")
+    monkeypatch.setattr("vidgrab.helpers.find_djvulibre", lambda: None)
+    with pytest.raises(HelperNeeded) as e:
+        rc.convert_for_reading(f)
+    assert e.value.key == "djvulibre"
+
+
+@needs_djvu
+def test_djvu_opens_in_the_reader(tmp_path):
+    f = tmp_path / "scan.djvu"
+    make_djvu(f)
+    d = BookDoc(str(f))
+    try:
+        assert d.page_count == 1
+        assert d.path == str(f)
+    finally:
+        d.close()
+
+
+@needs_djvu
+def test_broken_djvu_gives_a_clear_message(tmp_path):
+    f = tmp_path / "bad.djvu"
+    f.write_bytes(b"not a djvu")
+    with pytest.raises(MediaError):
+        rc.convert_for_reading(f)

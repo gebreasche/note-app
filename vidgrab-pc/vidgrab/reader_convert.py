@@ -2,6 +2,7 @@
 touched; the copy is a cache):
   - office files (ODT, RTF, DOC, ODP, ODS, PPT, XLS)  -> PDF by LibreOffice (or an e-book by Calibre for RTF/ODT)
   - e-book formats MuPDF does not know (AZW3, LIT, PDB…) -> EPUB by Calibre
+  - DjVu scans (.djvu)                                    -> PDF (page pictures) by DjVuLibre's ddjvu
   - comic archives (CBR, CB7, CBT)                      -> CBZ, unpacked with the tar that Windows 10/11 ships (or 7-Zip)"""
 import hashlib
 import os
@@ -21,7 +22,8 @@ OFFICE_EXTS = {".odt", ".rtf", ".doc", ".odp", ".ods", ".ppt", ".xls"}
 ARCHIVE_EXTS = {".cbr", ".cb7", ".cbt"}
 CALIBRE_ONLY = {".azw", ".azw3", ".azw4", ".lit", ".pdb", ".prc", ".lrf", ".htmlz", ".txtz", ".chm", ".snb", ".rb", ".tcr",
                 ".pml", ".pmlz", ".tpz", ".updb"}
-CONVERT_EXTS = OFFICE_EXTS | ARCHIVE_EXTS | CALIBRE_ONLY
+DJVU_EXTS = {".djvu", ".djv"}
+CONVERT_EXTS = OFFICE_EXTS | ARCHIVE_EXTS | CALIBRE_ONLY | DJVU_EXTS
 PREFER_CONVERT = {".xlsx", ".pptx"}                # PyMuPDF opens these as plain text; LibreOffice keeps the layout
 CALIBRE_OK = {".odt", ".rtf"}                      # what Calibre can turn into an e-book
 TIMEOUT = 300
@@ -61,6 +63,13 @@ def convert_for_reading(path):
             return str(hit)
     if ext in ARCHIVE_EXTS:
         return _archive_to_cbz(path, key)
+    if ext in DJVU_EXTS:
+        from .helpers import find_djvulibre
+        dj = find_djvulibre()
+        if not dj:
+            raise HelperNeeded("djvulibre", "To open DjVu books the app needs the small free DjVuLibre helper "
+                                            "(a one-time download).")
+        return _with_djvu(dj, path, key)
     if ext in CALIBRE_ONLY:
         cal = _calibre()
         if not cal:
@@ -125,6 +134,24 @@ def _with_calibre(cal, path, key):
         if isinstance(out, bytes) and re.search(rb"DRM", out):
             raise MediaError("This book is copy-protected (DRM), so it can't be opened here. Copy protection is not removed.")
         raise MediaError("Calibre could not convert this file. It may be damaged or protected.")
+    return str(dest)
+
+
+def _with_djvu(dj, path, key):
+    dest = cache_dir() / (key + ".pdf")
+    tmp = dest.with_suffix(".part")
+    try:
+        r = subprocess.run([dj, "-format=pdf", str(path), str(tmp)], capture_output=True, timeout=TIMEOUT * 4,
+                           creationflags=CREATE_NO_WINDOW)
+    except subprocess.TimeoutExpired:
+        tmp.unlink(missing_ok=True)
+        raise MediaError("Converting this DjVu book took too long.")
+    except OSError as e:
+        raise MediaError(f"DjVuLibre could not be started ({e}).")
+    if not tmp.is_file() or tmp.stat().st_size == 0:
+        tmp.unlink(missing_ok=True)
+        raise MediaError("This DjVu file could not be read. It may be damaged.")
+    tmp.replace(dest)
     return str(dest)
 
 
