@@ -149,6 +149,7 @@ def test_calibre_is_the_fallback_for_rtf_and_odt(tmp_path, monkeypatch):
 
 def test_failed_conversion_reports_and_leaves_no_cache(tmp_path, monkeypatch):
     monkeypatch.setattr(rc, "soffice_exe", lambda: "/fake/soffice")
+    monkeypatch.setattr(rc, "_calibre", lambda: None)
     monkeypatch.setattr(rc.subprocess, "run", lambda *a, **k: SimpleNamespace(returncode=1))
     f = tmp_path / "a.odt"
     f.write_bytes(b"junk")
