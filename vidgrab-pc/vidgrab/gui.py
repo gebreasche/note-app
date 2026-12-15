@@ -701,6 +701,9 @@ class MainWindow(QMainWindow):
         ur.addWidget(self.ver, 1)
         ur.addWidget(up)
         form.addRow("Engine", ur)
+        from .helpers_gui import HelpersCard
+        self.helpers_card = HelpersCard()
+        form.addRow("Helpers", self.helpers_card)
         lay.addWidget(c)
         note = QLabel("Only download videos you have the right to save. Downloading from some sites "
                       "may be against their terms of service — use this for personal use.")

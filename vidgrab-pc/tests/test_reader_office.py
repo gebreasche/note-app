@@ -113,19 +113,16 @@ def test_odt_through_the_reader_page_keeps_notes_by_original_file(app, tmp_path)
     rp.flush()
 
 
-def test_missing_converters_give_a_clear_message(tmp_path, monkeypatch):
+def test_missing_converters_ask_for_the_helper(tmp_path, monkeypatch):
+    from vidgrab.helpers import HelperNeeded
     monkeypatch.setattr(rc, "soffice_exe", lambda: None)
     monkeypatch.setattr(rc, "_calibre", lambda: None)
-    f = tmp_path / "a.rtf"
-    f.write_text(r"{\rtf1 hi}")
-    with pytest.raises(MediaError) as e:
-        BookDoc(f)
-    assert "LibreOffice" in str(e.value) and "Calibre" in str(e.value)
-    g = tmp_path / "a.doc"
-    g.write_bytes(b"\xd0\xcf\x11\xe0 old word file")
-    with pytest.raises(MediaError) as e:
-        BookDoc(g)
-    assert "LibreOffice" in str(e.value) and "Calibre" not in str(e.value)       # Calibre cannot read .doc
+    for name, data in (("a.rtf", rb"{\rtf1 hi}"), ("a.doc", b"\xd0\xcf\x11\xe0 old word file")):
+        f = tmp_path / name
+        f.write_bytes(data)
+        with pytest.raises(HelperNeeded) as e:
+            BookDoc(f)
+        assert e.value.key == "libreoffice" and "LibreOffice" in str(e.value) and isinstance(e.value, MediaError)
 
 
 def test_calibre_is_the_fallback_for_rtf_and_odt(tmp_path, monkeypatch):

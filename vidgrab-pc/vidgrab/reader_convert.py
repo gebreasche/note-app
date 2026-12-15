@@ -7,6 +7,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+from .helpers import HelperNeeded
 from .media import MediaError
 from .paths import CREATE_NO_WINDOW, IS_WINDOWS, data_dir
 
@@ -24,21 +25,9 @@ def cache_dir():
 
 
 def soffice_exe():
-    """Path to LibreOffice's soffice, or None."""
-    names = ["soffice.exe", "soffice.com"] if IS_WINDOWS else ["soffice", "libreoffice"]
-    for n in names:
-        w = shutil.which(n)
-        if w:
-            return w
-    if IS_WINDOWS:
-        for env in ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"):
-            root = os.environ.get(env)
-            if root:
-                for sub in ("LibreOffice", "LibreOffice 7", "LibreOffice 24", "LibreOffice 25"):
-                    c = Path(root) / sub / "program" / "soffice.exe"
-                    if c.exists():
-                        return str(c)
-    return None
+    """Path to LibreOffice's soffice (one the app downloaded, or one already on the PC), or None."""
+    from .helpers import find_libreoffice
+    return find_libreoffice()
 
 
 def _calibre():
@@ -75,9 +64,8 @@ def convert_for_reading(path):
             errors.append(str(e))
     if errors:
         raise MediaError(errors[-1])
-    want = "LibreOffice (free, libreoffice.org)" + (" or Calibre (Books ▸ Convert has an install button)" if ext in CALIBRE_OK else "")
-    raise MediaError(f"To read {ext.upper().lstrip('.')} files, install {want}. Or open the file in Word and save it as "
-                     "DOCX or PDF.")
+    raise HelperNeeded("libreoffice", f"To open {ext.upper().lstrip('.')} files the app needs the free LibreOffice helper "
+                                      "(a one-time download).")
 
 
 def _with_soffice(so, path, key):

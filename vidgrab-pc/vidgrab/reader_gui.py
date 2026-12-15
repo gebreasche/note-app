@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (QApplication, QMenu, QComboBox, QFileDialog, QHBo
                                QWidget)
 
 from .media import MediaError
+from .helpers import HelperNeeded
 from .reader_convert import CONVERT_EXTS, PREFER_CONVERT
 from .reader_doc import READER_FILTER, BookDoc
 from . import reader_notes as rn
@@ -34,6 +35,7 @@ def _label(text, name="sub"):
 class BookTab(QWidget):
     """One open book: its own view, contents, search, notes and bookmarks."""
     message = Signal(str)            # text for the Reader's message line
+    helper_needed = Signal(str, str)  # helper key, file: this file can be opened once the helper is downloaded
     titled = Signal(object)          # the tab's label may need updating
 
     def __init__(self, host):
@@ -358,6 +360,10 @@ class BookTab(QWidget):
             finally:
                 if slow:
                     QApplication.restoreOverrideCursor()
+        except HelperNeeded as e:
+            self.message.emit("⚠ " + str(e))
+            self.helper_needed.emit(e.key, str(path))
+            return False
         except MediaError as e:
             self.message.emit("⚠ " + str(e))
             return False
@@ -368,6 +374,9 @@ class BookTab(QWidget):
         old, self.doc = self.doc, doc
         self.path = str(path)
         self.message.emit("")
+        if Path(path).suffix.lower() in PREFER_CONVERT and doc.reflowable:
+            self.message.emit("ℹ Showing the text only. For tables and slides as they really look, get the LibreOffice "
+                              "helper (Settings ▸ Helpers).")
         self.clear_search()
         self.find_edit.clear()
         self.view.set_doc(doc)
@@ -723,8 +732,19 @@ class ReaderPage(QWidget):
         tab = BookTab(self)
         tab.message.connect(self._tab_message)
         tab.titled.connect(self._retitle)
+        tab.helper_needed.connect(self._helper_needed)
         self.tabs.addTab(tab, "…")
         return tab
+
+    def _helper_needed(self, key, path):
+        # asked after the failed open has finished (the empty tab is removed first)
+        QTimer.singleShot(0, lambda: self._offer_helper(key, path))
+
+    def _offer_helper(self, key, path):
+        from .helpers_gui import ask_and_install
+        if ask_and_install(self, key, f"“{Path(path).name}” needs a helper to be opened."):
+            self.msg.setText("")
+            self.open_path(path)
 
     def _tab_message(self, text):
         self._last_msg = text

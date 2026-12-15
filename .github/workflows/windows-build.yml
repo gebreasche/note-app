@@ -89,6 +89,12 @@ jobs:
         continue-on-error: true
         run: python tests/live_calibre.py
 
+      - name: Live check of the LibreOffice helper (download, unpack, open real documents)
+        continue-on-error: true
+        run: |
+          pip install python-docx openpyxl python-pptx
+          python tests/live_libreoffice.py
+
       - name: Live check of transcription (downloads the large model, real speech)
         shell: pwsh
         continue-on-error: true
