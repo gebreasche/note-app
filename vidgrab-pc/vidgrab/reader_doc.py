@@ -147,6 +147,64 @@ class BookDoc:
         return [Outline(int(lv), (t or "").strip() or "(untitled)", max(0, min(n - 1, int(p) - 1)))
                 for lv, t, p in toc if p and int(p) > 0]
 
+    def guess_outline(self, max_pages=1500, should_stop=lambda: False):
+        """A contents list made from the look of the pages, for books that have none: lines set noticeably larger than
+        the body text (or 'Chapter 3', 'Part II'…), short, and not a running header. Returns [Outline]; may be empty."""
+        import re
+        from collections import Counter
+        n = min(self.page_count, max_pages)
+        lines = []                                    # (page, size, bold, text)
+        sizes = Counter()
+        for i in range(n):
+            if should_stop():
+                return []
+            try:
+                blocks = self.doc.load_page(i).get_text("dict")["blocks"]
+            except Exception:  # noqa: BLE001
+                continue
+            for b in blocks:
+                for ln in b.get("lines", []):
+                    spans = [sp for sp in ln.get("spans", []) if sp.get("text", "").strip()]
+                    if not spans:
+                        continue
+                    text = " ".join(sp["text"].strip() for sp in spans).strip()
+                    size = round(max(sp["size"] for sp in spans), 1)
+                    bold = all(bool(sp.get("flags", 0) & 16) or "bold" in sp.get("font", "").lower() for sp in spans)
+                    sizes[size] += len(text)
+                    lines.append((i, size, bold, text))
+        if not lines:
+            return []
+        body = sizes.most_common(1)[0][0]
+        word = re.compile(r"^(chapter|part|book|section|appendix|prologue|epilogue|preface|introduction|contents)\b|"
+                          r"^(chapter|part|book)\s+[ivxlcdm\d]+\b|^\d+(\.\d+)*\.?\s+\S", re.I)
+        cands = []
+        for pg, size, bold, text in lines:
+            if not (2 < len(text) <= 80) or re.fullmatch(r"[\d\W]+", text):
+                continue
+            big = size >= body * 1.25
+            named = bool(word.match(text)) and (size >= body * 1.05 or bold)
+            if big or named:
+                cands.append((pg, size, text))
+        repeat = Counter(t for _p, _s, t in cands)
+        cands = [c for c in cands if repeat[c[2]] <= max(3, n // 40)]          # running headers repeat on many pages
+        per_page = Counter()
+        kept = []
+        for pg, size, text in cands:
+            if per_page[pg] >= 2:
+                continue
+            per_page[pg] += 1
+            kept.append((pg, size, text))
+        if len(kept) > max(60, n // 2) or len(kept) < 2:
+            return []                                                          # not really headings
+        rank = sorted({s for _p, s, _t in kept}, reverse=True)[:3]
+        out = []
+        for pg, size, text in kept:
+            lvl = 1 + min(range(len(rank)), key=lambda k: abs(rank[k] - size))
+            out.append(Outline(lvl, text, pg))
+        if out:
+            out[0].level = min(out[0].level, 1)
+        return out
+
     def close(self):
         try:
             self.doc.close()

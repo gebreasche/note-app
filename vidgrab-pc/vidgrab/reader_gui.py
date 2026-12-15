@@ -165,11 +165,15 @@ class BookTab(QWidget):
         self.toc.itemClicked.connect(lambda it, _c: self.view.goto_page(it.data(0, Qt.UserRole)))
         self.toc_empty = _label("This book has no contents list.", "sub")
         self.toc_empty.setAlignment(Qt.AlignCenter)
+        self.toc_make = QPushButton("Make a contents list from the page layout")
+        self.toc_make.setToolTip("Looks for chapter titles by their size and wording. It is a guess, so check it.")
+        self.toc_make.clicked.connect(self.make_toc)
         toc_page = QWidget()
         tl = QVBoxLayout(toc_page)
         tl.setContentsMargins(0, 0, 0, 0)
         tl.addWidget(self.toc)
         tl.addWidget(self.toc_empty)
+        tl.addWidget(self.toc_make)
         # search
         find_page = QWidget()
         fl = QVBoxLayout(find_page)
@@ -237,9 +241,26 @@ class BookTab(QWidget):
         self.find_edit.setFocus()
         self.find_edit.selectAll()
 
+    def make_toc(self):
+        if not self.doc:
+            return
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            guess = self.doc.guess_outline()
+        finally:
+            QApplication.restoreOverrideCursor()
+        if not guess:
+            self.toc_empty.setText("No chapter titles could be found. This book may have no headings.")
+            return
+        self._guessed = guess
+        self.fill_toc()
+        self.message.emit(f"Made a contents list with {len(guess)} entries (a guess from the page layout).")
+
     def fill_toc(self):
         self.toc.clear()
         outline = self.doc.outline() if self.doc else []
+        if not outline and getattr(self, "_guessed", None):
+            outline = self._guessed
         stack = []     # (level, item)
         for o in outline:
             item = QTreeWidgetItem([o.title])
@@ -251,6 +272,7 @@ class BookTab(QWidget):
             stack.append((o.level, item))
         self.toc.expandToDepth(0)
         self.toc_empty.setVisible(not outline)
+        self.toc_make.setVisible(not outline and bool(self.doc))
         self.toc.setVisible(bool(outline))
 
     # --- search
@@ -380,6 +402,7 @@ class BookTab(QWidget):
         self.clear_search()
         self.find_edit.clear()
         self.view.set_doc(doc)
+        self._guessed = None
         self.fill_toc()
         self.thumbs.rebind(doc)
         self.notes.open_book(doc, path, persist=not self._incognito())
@@ -428,6 +451,7 @@ class BookTab(QWidget):
         self.view.set_doc(new)
         self.notes.rebind(new)
         self.marks.rebind(new)
+        self._guessed = None
         self.fill_toc()
         self.thumbs.rebind(new)
         self.page_spin.blockSignals(True)
@@ -553,6 +577,7 @@ class BookTab(QWidget):
         again = self.find_edit.text().strip() if self.hits else ""
         self.clear_search()
         self.doc.set_font_size(size)
+        self._guessed = None
         self.fill_toc()
         self.thumbs.rebind(self.doc)
         self.view.relayout_keep_position(progress)
