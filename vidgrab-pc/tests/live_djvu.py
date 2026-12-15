@@ -16,6 +16,23 @@ from vidgrab import helpers  # noqa: E402
 from vidgrab.media import Job  # noqa: E402
 from vidgrab.reader_doc import BookDoc  # noqa: E402
 
+import urllib.request  # noqa: E402
+
+P = "DjVuLibre_Windows/3.5.29%2B4.12/DjVuLibre-3.5.29_DjView-4.12_Setup.exe"
+for url in ("https://downloads.sourceforge.net/project/djvu/" + P,
+            "https://sourceforge.net/projects/djvu/files/" + P + "/download",
+            "https://master.dl.sourceforge.net/project/djvu/" + P,
+            "https://netcologne.dl.sourceforge.net/project/djvu/" + P,
+            "https://cytranet-dal.dl.sourceforge.net/project/djvu/" + P,
+            "https://community.chocolatey.org/api/v2/package/djvulibre"):
+    for ua in ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120 Safari/537.36", "curl/8.4.0"):
+        try:
+            r = urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": ua}, method="GET"), timeout=40)
+            print("PROBE", r.status, r.geturl()[:90], r.headers.get("Content-Type"), r.headers.get("Content-Length"), ua[:8])
+            r.close()
+        except Exception as e:  # noqa: BLE001
+            print("PROBE", url[:70], ua[:8], "->", e)
+
 ok = False
 for method in ("unzip", "setup"):
     try:
