@@ -4,11 +4,12 @@ from pathlib import Path
 
 from PySide6.QtCore import QEvent, QObject, Qt, QTimer, Signal
 from PySide6.QtGui import QKeySequence, QShortcut
-from PySide6.QtWidgets import (QMenu, QComboBox, QFileDialog, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem,
+from PySide6.QtWidgets import (QApplication, QMenu, QComboBox, QFileDialog, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem,
                                QPushButton, QSpinBox, QStackedWidget, QTabWidget, QTreeWidget, QTreeWidgetItem, QVBoxLayout,
                                QWidget)
 
 from .media import MediaError
+from .reader_convert import CONVERT_EXTS, PREFER_CONVERT
 from .reader_doc import READER_FILTER, BookDoc
 from . import reader_notes as rn
 from .reader_notes_gui import BookmarksPanel, NotesController
@@ -344,10 +345,19 @@ class BookTab(QWidget):
 
     # --- opening
     def open_path(self, path):
+        slow = Path(path).suffix.lower() in (CONVERT_EXTS | PREFER_CONVERT)
+        if slow:                                  # a document that has to be converted first takes a few seconds
+            self.message.emit("Preparing the document for reading (first time only)…")
+            QApplication.setOverrideCursor(Qt.WaitCursor)
+            QApplication.processEvents()
         try:
-            doc = BookDoc(path, css=self.style.css())
-            if doc.page_count == 0:
-                raise MediaError("This file has no pages.")
+            try:
+                doc = BookDoc(path, css=self.style.css())
+                if doc.page_count == 0:
+                    raise MediaError("This file has no pages.")
+            finally:
+                if slow:
+                    QApplication.restoreOverrideCursor()
         except MediaError as e:
             self.message.emit("⚠ " + str(e))
             return False

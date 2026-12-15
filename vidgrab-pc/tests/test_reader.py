@@ -94,7 +94,7 @@ def test_outline(tmp_path):
 
 def test_errors(tmp_path):
     with pytest.raises(MediaError, match="can't be opened here yet"):
-        BookDoc(tmp_path / "x.docx")
+        BookDoc(tmp_path / "x.djvu")
     bad = tmp_path / "bad.pdf"
     bad.write_bytes(b"nope")
     with pytest.raises(MediaError):

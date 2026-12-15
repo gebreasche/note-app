@@ -247,7 +247,7 @@ class IndexJob(QObject):
         while self.todo:
             path = self.todo.pop(0)
             try:
-                doc = BookDoc(path)
+                doc = BookDoc(path, allow_convert=False)       # plain text is enough for searching; no slow conversions
                 if doc.page_count == 0:
                     raise ValueError("empty")
                 self.index.begin_file(path)

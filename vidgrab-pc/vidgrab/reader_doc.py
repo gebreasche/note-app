@@ -3,11 +3,12 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .media import MediaError
+from .reader_convert import CONVERT_EXTS, PREFER_CONVERT, convert_for_reading, soffice_exe
 
 # formats PyMuPDF opens by itself
 NATIVE_EXTS = {".pdf", ".epub", ".mobi", ".fb2", ".fbz", ".cbz", ".xps", ".oxps", ".txt", ".htm", ".html", ".xhtml",
-               ".svg", ".png", ".jpg", ".jpeg", ".gif", ".bmp", ".tif", ".tiff", ".webp"}
-READER_FILTER = ("Books and documents (" + " ".join("*" + e for e in sorted(NATIVE_EXTS - {".svg"})) +
+               ".docx", ".xlsx", ".pptx", ".svg", ".png", ".jpg", ".jpeg", ".gif", ".bmp", ".tif", ".tiff", ".webp"}
+READER_FILTER = ("Books and documents (" + " ".join("*" + e for e in sorted((NATIVE_EXTS | CONVERT_EXTS) - {".svg"})) +
                  ");;All files (*)")
 
 # reflowable books are laid out on pages of this size (points); larger text size = more pages
@@ -25,17 +26,26 @@ class Outline:
 class BookDoc:
     """One open book. All access happens on the GUI thread (PyMuPDF is not thread-safe)."""
 
-    def __init__(self, path, font_size=REFLOW_FONT, css=""):
+    def __init__(self, path, font_size=REFLOW_FONT, css="", allow_convert=True):
         import pymupdf
         self._pm = pymupdf
         self.path = str(path)
         ext = Path(path).suffix.lower()
-        if ext not in NATIVE_EXTS:
+        if ext not in NATIVE_EXTS and ext not in CONVERT_EXTS:
             raise MediaError(f"{ext.upper().lstrip('.') or 'This'} files can't be opened here yet.")
         self.css = css or ""
+        # ODT, RTF, DOC… are read from a PDF/e-book copy (made once); the book is still known by its own path
+        source = self.path
+        if ext in CONVERT_EXTS:
+            source = convert_for_reading(self.path)
+        elif allow_convert and ext in PREFER_CONVERT and soffice_exe():      # real tables and slides; without LibreOffice: text only
+            try:
+                source = convert_for_reading(self.path)
+            except MediaError:
+                source = self.path
         try:
             pymupdf.mupdf.fz_set_user_css(self.css)      # e-book font, spacing and margins (applied while opening)
-            self.doc = pymupdf.open(self.path)
+            self.doc = pymupdf.open(source)
         except Exception:
             raise MediaError("This file can't be opened. It may be damaged, or protected by DRM (copy protection), "
                              "which this app does not remove.")

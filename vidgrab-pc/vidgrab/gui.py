@@ -22,7 +22,9 @@ from .manager import Manager, Settings
 from .paths import IS_WINDOWS, app_dir, data_dir
 from .player import PlayerDialog
 from .theme import stylesheet
-from .reader_doc import NATIVE_EXTS as READER_EXTS
+from .reader_convert import CONVERT_EXTS
+from .reader_doc import NATIVE_EXTS
+READER_EXTS = NATIVE_EXTS | CONVERT_EXTS
 from .reader_gui import ReaderPage
 from .store_gui import StorePage
 from .tools_gui import ToolsPage
