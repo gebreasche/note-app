@@ -37,6 +37,8 @@ class BookDoc:
         # ODT, RTF, DOC… are read from a PDF/e-book copy (made once); the book is still known by its own path
         source = self.path
         if ext in CONVERT_EXTS:
+            if not Path(path).is_file():
+                raise MediaError("This file was not found.")
             source = convert_for_reading(self.path)
         elif allow_convert and ext in PREFER_CONVERT and soffice_exe():      # real tables and slides; without LibreOffice: text only
             try:
