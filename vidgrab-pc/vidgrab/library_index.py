@@ -173,12 +173,18 @@ class LibraryIndex:
     # ---------------------------------------------------------------- reading
     def stats(self):
         """-> (books searchable, books with no text (scans), books that could not be read)"""
-        r = self.db.execute("SELECT sum(ok=1 AND textpages>0), sum(ok=1 AND textpages=0), sum(ok=0 AND pages=-1) "
-                            "FROM files").fetchone()
-        return tuple(int(x or 0) for x in r)
+        r = self.db.execute("SELECT sum(ok=1 AND textpages>0), sum(ok=0 AND pages=-1) FROM files").fetchone()
+        return int(r[0] or 0), len(self.textless()), int(r[1] or 0)
 
     def textless(self):
-        return [r[0] for r in self.db.execute("SELECT path FROM files WHERE ok=1 AND textpages=0 ORDER BY path")]
+        """Scanned books with no text and no searchable copy next to them yet."""
+        out = []
+        for (path,) in self.db.execute("SELECT path FROM files WHERE ok=1 AND textpages=0 ORDER BY path"):
+            p = Path(path)
+            if p.name.endswith(" (searchable).pdf") or p.with_name(p.stem + " (searchable).pdf").exists():
+                continue
+            out.append(path)
+        return out
 
     def search(self, text, limit=200, per_book=4):
         q, _term = query_terms(text)

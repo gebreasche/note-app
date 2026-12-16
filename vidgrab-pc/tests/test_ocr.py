@@ -191,3 +191,31 @@ def test_a_page_with_its_own_rotation_flag(tmp_path):
     r = out.search_for("fox")[0]
     pix = out.get_pixmap(clip=r + (-2, -2, 2, 2), dpi=150, colorspace=pymupdf.csGRAY)
     assert min(pix.samples) < 100
+
+
+@needs_ocr
+def test_corrections_rewrite_only_the_text_layer(tmp_path):
+    src, o, fixed = tmp_path / "s.pdf", tmp_path / "o.pdf", tmp_path / "fixed.pdf"
+    scanned_pdf(src, [scan_page(["The quick brown fox jumps", "over the lazy dog"]), scan_page(["Second page stays the same"])])
+    ocr.ocr_document(src, o, ["eng"])
+    doc = pymupdf.open(o)
+    layers = ocr.read_layer_full(doc)
+    assert set(layers) == {0, 1}
+    w, h, words = layers[0]
+    words[1].text = "slow"                                   # a correction
+    words[1].conf = 100.0
+    doc.close()
+    ocr.rewrite_layers(o, fixed, layers, {0})
+    d = pymupdf.open(fixed)
+    assert "The slow brown fox" in d[0].get_text() and "quick" not in d[0].get_text()
+    assert "Second page stays" in d[1].get_text()
+    assert d[0].get_images() and d[1].get_images()
+    hit = d[0].search_for("slow")
+    assert hit and abs(hit[0].x0 - pymupdf.open(o)[0].search_for("quick")[0].x0) < 1.5      # same place as the old word
+    again = ocr.read_layer_full(d)
+    assert again[0][2][1].text == "slow" and again[0][2][1].conf == 100.0
+
+
+def test_flagged_words():
+    ws = [ocr.Word("a", 95, 0, 0, 1, 1), ocr.Word("b", 40, 0, 0, 1, 1), ocr.Word("c", -1, 0, 0, 1, 1), ocr.Word("d", 79.9, 0, 0, 1, 1)]
+    assert ocr.flagged(ws, 80) == [1, 3]

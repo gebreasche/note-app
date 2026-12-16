@@ -199,3 +199,148 @@ class OcrDialog(QDialog):
         if self.worker:
             self.worker.cancel()
         super().closeEvent(ev)
+
+
+class BatchOcrDialog(QDialog):
+    """Recognise text in many files, one after another. Each result is saved next to its original as
+    '<name> (searchable).pdf'; files that already have one are skipped."""
+
+    def __init__(self, parent, files):
+        super().__init__(parent)
+        from PySide6.QtWidgets import QListWidget, QListWidgetItem
+        self.files = [str(f) for f in files]
+        self.items = {}
+        self.outputs = {}
+        self.worker = None
+        self.setWindowTitle("Recognise text in several files")
+        self.setModal(True)
+        self.setMinimumSize(560, 520)
+        v = QVBoxLayout(self)
+        v.setSpacing(10)
+        v.addWidget(QLabel("Each file gets a searchable copy next to it. Your originals are not changed."))
+        self.list = QListWidget()
+        for f in self.files:
+            it = QListWidgetItem(Path(f).name)
+            it.setToolTip(f)
+            self.list.addItem(it)
+            self.items[f] = it
+        v.addWidget(self.list, 1)
+        row = QHBoxLayout()
+        self.eng = QCheckBox("English")
+        self.eng.setChecked(True)
+        self.amh = QCheckBox("Amharic (አማርኛ)")
+        self.amh.setChecked(True)
+        self.mode = QComboBox()
+        for text, key in MODES:
+            self.mode.addItem(text, key)
+        row.addWidget(self.eng)
+        row.addWidget(self.amh)
+        row.addWidget(self.mode, 1)
+        v.addLayout(row)
+        self.bar = QProgressBar()
+        self.bar.setRange(0, 1000)
+        self.bar.setVisible(False)
+        v.addWidget(self.bar)
+        self.status = QLabel("")
+        self.status.setObjectName("sub")
+        self.status.setWordWrap(True)
+        v.addWidget(self.status)
+        brow = QHBoxLayout()
+        brow.addStretch(1)
+        self.start_btn = QPushButton("Start")
+        self.start_btn.setObjectName("primary")
+        self.start_btn.clicked.connect(self.start)
+        self.close_btn = QPushButton("Close")
+        self.close_btn.clicked.connect(self._close)
+        brow.addWidget(self.start_btn)
+        brow.addWidget(self.close_btn)
+        v.addLayout(brow)
+
+    def langs(self):
+        return (["eng"] if self.eng.isChecked() else []) + (["amh"] if self.amh.isChecked() else [])
+
+    def start(self):
+        langs = self.langs()
+        if not langs:
+            QMessageBox.information(self, "Recognise text", "Tick at least one language.")
+            return
+        if not helpers.find_ocr() and not ask_and_install(self, "tesseract", "Reading text from scans needs it."):
+            return
+        self.start_btn.setEnabled(False)
+        for w in (self.eng, self.amh, self.mode):
+            w.setEnabled(False)
+        self.bar.setVisible(True)
+        mode, files = self.mode.currentData(), list(self.files)
+        self.worker = Worker()
+        self.worker.progress.connect(self._progress)
+        self.worker.event.connect(self._event)
+        self.worker.finished.connect(self._done)
+        self.worker.failed.connect(self._failed)
+        w = self.worker
+
+        def run(job):
+            from .media import Cancelled, MediaError
+            helpers.ensure_languages(job.sub(0, 0.02), langs)
+            n = len(files)
+            for k, f in enumerate(files):
+                job.check()
+                dest = default_output(f)
+                w.event.emit((f, "reading"))
+                if Path(dest).exists():
+                    w.event.emit((f, "skip", "already has a searchable copy"))
+                    continue
+                try:
+                    st = ocr.ocr_document(f, dest, langs, mode, True, job.sub(0.02 + 0.98 * k / n, 0.98 / n))
+                    w.event.emit((f, "ok", f"{st['words']} words, {st['mean_conf']:.0f}% sure", dest))
+                except Cancelled:
+                    raise
+                except MediaError as e:
+                    w.event.emit((f, "skip" if "nothing to recognise" in str(e) else "fail", str(e)))
+                except Exception as e:  # noqa: BLE001
+                    w.event.emit((f, "fail", str(e)))
+            return True
+
+        self.worker.start(run)
+
+    def _event(self, ev):
+        f, kind = ev[0], ev[1]
+        it = self.items.get(f)
+        if not it:
+            return
+        name = Path(f).name
+        if kind == "reading":
+            it.setText(f"⏳ {name}")
+        elif kind == "ok":
+            it.setText(f"✔ {name}: {ev[2]}")
+            self.outputs[f] = ev[3]
+        elif kind == "skip":
+            it.setText(f"– {name}: {ev[2]}")
+        else:
+            it.setText(f"⚠ {name}: {ev[2]}")
+
+    def _progress(self, frac, text):
+        self.bar.setValue(int(frac * 1000))
+        if text:
+            self.status.setText(text)
+
+    def _done(self, _r):
+        self.worker = None
+        self.bar.setValue(1000)
+        self.status.setText(f"Finished: {len(self.outputs)} of {len(self.files)} file(s) made searchable.")
+        self.close_btn.setText("Close")
+
+    def _failed(self, msg):
+        self.worker = None
+        self.status.setText("Stopped." if msg == "Cancelled" else "⚠ " + msg)
+
+    def _close(self):
+        if self.worker:
+            self.status.setText("Stopping…")
+            self.worker.cancel()
+            return
+        self.accept()
+
+    def closeEvent(self, ev):  # noqa: N802
+        if self.worker:
+            self.worker.cancel()
+        super().closeEvent(ev)

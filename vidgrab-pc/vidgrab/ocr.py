@@ -377,3 +377,125 @@ def ocr_document(src, dest, langs, mode="auto", only_missing=True, job=None, wor
     stats["seconds"] = round(time.time() - t0, 1)
     job.report(1.0, "Done")
     return stats
+
+
+# ------------------------------------------------------------------ correcting recognised text
+def has_layer(doc):
+    try:
+        return LAYER_NAME in doc.embfile_names()
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def read_layer_full(doc):
+    """{page: (width, height, [Word])} from a PDF made by this app; {} when it has no stored words."""
+    try:
+        if LAYER_NAME not in doc.embfile_names():
+            return {}
+        data = json.loads(doc.embfile_get(LAYER_NAME).decode("utf-8"))
+    except Exception:  # noqa: BLE001
+        return {}
+    return {int(i): (p["w"], p["h"], [Word(*x) for x in p["words"]]) for i, p in data.get("pages", {}).items()}
+
+
+def rewrite_layers(src, dest, layers, changed):
+    """Save `src` as `dest` with the text layer of the `changed` pages rebuilt from `layers` ({page: (w, h, [Word])}).
+    The page pictures are untouched; the stored word list is updated too."""
+    import pymupdf
+    doc = pymupdf.open(str(src))
+    for i in sorted(changed):
+        pg = doc[i]
+        pg.add_redact_annot(pg.rect)                      # clears the old invisible text only
+        pg.apply_redactions(images=pymupdf.PDF_REDACT_IMAGE_NONE, graphics=pymupdf.PDF_REDACT_LINE_ART_NONE)
+        add_text_layer(pg, [w for w in layers[i][2] if w.text.strip()], 1.0)
+    payload = words_to_json(layers).encode("utf-8")
+    if LAYER_NAME in doc.embfile_names():
+        doc.embfile_del(LAYER_NAME)
+    doc.embfile_add(LAYER_NAME, payload, filename=LAYER_NAME, desc="Recognised words (VidGrab)")
+    tmp = Path(str(dest) + ".part")
+    doc.save(str(tmp), garbage=3, deflate=True)
+    doc.close()
+    tmp.replace(dest)
+
+
+def flagged(words, threshold):
+    """Indexes of the words the reader was unsure about (confidence below `threshold`), in reading order."""
+    return [i for i, w in enumerate(words) if 0 <= w.conf < threshold]
+
+
+# ------------------------------------------------------------------ the recognised text as a file
+def paragraphs_of(doc):
+    """[(page number starting at 1, [paragraph text])] for the whole PDF: from the stored words when there are some
+    (paragraphs and line order as Tesseract found them), otherwise from the page text."""
+    layers = read_layer_full(doc)
+    out = []
+    for i in range(len(doc)):
+        paras = []
+        if i in layers:
+            cur, key = [], None
+            for w in layers[i][2]:
+                k = (w.block, w.par)
+                if key is not None and k != key and cur:
+                    paras.append(" ".join(cur))
+                    cur = []
+                key = k
+                cur.append(w.text)
+            if cur:
+                paras.append(" ".join(cur))
+        else:
+            paras = [" ".join(b.split()) for b in doc[i].get_text("text").split("\n\n") if b.strip()]
+        out.append((i + 1, paras))
+    return out
+
+
+def export_text(pdf_path, dest, title=""):
+    """Write the text of a PDF as .txt or .docx (by the extension of `dest`)."""
+    import pymupdf
+    doc = pymupdf.open(str(pdf_path))
+    try:
+        pages = paragraphs_of(doc)
+        title = title or Path(pdf_path).stem
+    finally:
+        doc.close()
+    dest = Path(dest)
+    if dest.suffix.lower() == ".docx":
+        import zipfile
+        from xml.sax.saxutils import escape
+
+        def run(t, extra=""):
+            eth = any("ሀ" <= c <= "᎟" for c in t)
+            fonts = '<w:rFonts w:ascii="Nyala" w:hAnsi="Nyala" w:cs="Nyala" w:eastAsia="Nyala"/>' if eth else ""
+            return f'<w:r><w:rPr>{fonts}{extra}</w:rPr><w:t xml:space="preserve">{escape(t)}</w:t></w:r>'
+
+        body = [f'<w:p><w:pPr><w:spacing w:after="240"/></w:pPr>{run(title, "<w:b/><w:sz w:val=\"36\"/>")}</w:p>']
+        for n, paras in pages:
+            if not paras:
+                continue
+            body.append(f'<w:p><w:pPr><w:keepNext/><w:spacing w:before="240" w:after="80"/></w:pPr>'
+                        f'{run(f"Page {n}", "<w:color w:val=\"808080\"/><w:sz w:val=\"18\"/>")}</w:p>')
+            for t in paras:
+                body.append(f'<w:p><w:pPr><w:spacing w:after="120"/></w:pPr>{run(t)}</w:p>')
+        doc_xml = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/'
+                   'wordprocessingml/2006/main"><w:body>' + "".join(body) +
+                   '<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1134" w:right="1134" w:bottom="1134" '
+                   'w:left="1134"/></w:sectPr></w:body></w:document>')
+        with zipfile.ZipFile(dest, "w", zipfile.ZIP_DEFLATED) as z:
+            z.writestr("[Content_Types].xml",
+                       '<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/'
+                       'content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.'
+                       'relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName='
+                       '"/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.'
+                       'document.main+xml"/></Types>')
+            z.writestr("_rels/.rels",
+                       '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/'
+                       'package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/'
+                       'officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>')
+            z.writestr("word/document.xml", doc_xml)
+    else:
+        lines = [title, "=" * len(title), ""]
+        for n, paras in pages:
+            if paras:
+                lines.append(f"--- Page {n} ---")
+                for t in paras:
+                    lines += [t, ""]
+        dest.write_text("\n".join(lines), encoding="utf-8")

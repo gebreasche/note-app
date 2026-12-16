@@ -4,7 +4,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QSize, Qt, Signal
 from PySide6.QtWidgets import (QDialog, QFileDialog, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem,
-                               QPushButton, QVBoxLayout, QWidget)
+                               QMessageBox, QPushButton, QVBoxLayout, QWidget)
 
 from .library_index import MARK_A, MARK_B, IndexJob, LibraryIndex, query_terms
 
@@ -61,10 +61,13 @@ class LibrarySearch(QDialog):
         self.add_btn.clicked.connect(self.add_folder)
         self.rem_btn = QPushButton("Remove folders…")
         self.rem_btn.clicked.connect(self.remove_folders)
+        self.ocr_btn = QPushButton("🔠 Recognise text in scans…")
+        self.ocr_btn.setToolTip("Make the scanned books in these folders searchable")
+        self.ocr_btn.clicked.connect(self.recognise_scans)
         self.upd_btn = QPushButton("Update now")
         self.upd_btn.clicked.connect(self.update_index)
         fr.addWidget(self.folders_label, 1)
-        for b in (self.add_btn, self.rem_btn, self.upd_btn):
+        for b in (self.add_btn, self.rem_btn, self.ocr_btn, self.upd_btn):
             fr.addWidget(b)
         v.addLayout(fr)
         self.index_label = _label("")
@@ -108,6 +111,17 @@ class LibrarySearch(QDialog):
         if ok and pick:
             self.set_folders([f for f in fs if f != pick])
             self.update_index()
+
+    def recognise_scans(self):
+        from .ocr import IMAGE_EXTS
+        from .ocr_gui import BatchOcrDialog
+        files = [p for p in self.index.textless() if Path(p).suffix.lower() in (".pdf", *IMAGE_EXTS) and Path(p).is_file()]
+        if not files:
+            QMessageBox.information(self, "Recognise text", "No scanned PDFs or pictures without text were found in the "
+                                    "searched folders (they are listed after “Update now”).")
+            return
+        BatchOcrDialog(self, files).exec()
+        self.update_index()
 
     # ------------------------------------------------------------ indexing
     def showEvent(self, ev):  # noqa: N802

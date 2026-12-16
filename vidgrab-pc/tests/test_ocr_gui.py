@@ -154,3 +154,36 @@ def test_dialog_cancel(app, tmp_path):
     assert wait_for(app, lambda: dlg.worker is None, 60)
     assert "Cancelled" in dlg.status.text() and dlg.result_path is None
     assert not Path(dlg.out.text()).exists()
+
+
+@needs_ocr
+def test_batch_makes_copies_skips_existing_and_library_forgets_done_scans(app, tmp_path):
+    from vidgrab.ocr_gui import BatchOcrDialog, default_output
+    from vidgrab.library_index import LibraryIndex, IndexJob
+    a, b, c = tmp_path / "a.pdf", tmp_path / "b.pdf", tmp_path / "c.pdf"
+    scanned_pdf(a, [scan_page(["The quick brown fox jumps"])])
+    scanned_pdf(b, [scan_page(["over the lazy dog near here"])])
+    text_pdf(c)
+    Path(default_output(b)).write_bytes(b"already")              # b already has a copy: skipped
+    dlg = BatchOcrDialog(None, [a, b, c])
+    dlg.amh.setChecked(False)
+    dlg.start()
+    assert wait_for(app, lambda: dlg.worker is None and dlg.bar.value() == 1000, 120), dlg.status.text()
+    assert Path(default_output(a)).is_file()
+    assert Path(default_output(b)).read_bytes() == b"already"
+    assert "Finished: 1 of 3" in dlg.status.text()
+    assert dlg.items[str(c)].text().startswith("–")
+    assert "quick brown fox" in pymupdf.open(default_output(a))[0].get_text()
+
+
+def test_library_does_not_list_scans_that_have_a_copy(tmp_path):
+    from vidgrab.library_index import LibraryIndex
+    from vidgrab.ocr_gui import default_output
+    idx = LibraryIndex(tmp_path / "idx.sqlite")
+    s = tmp_path / "scan.pdf"
+    scanned_pdf(s, [scan_page(["x"])])
+    idx.db.execute("INSERT INTO files VALUES (?,?,?,?,?,?,?,0)", (str(s), 1, 1, 1, 1, "scan", 0))
+    idx.db.execute("UPDATE files SET ok=1, textpages=0 WHERE path=?", (str(s),))
+    assert idx.textless() == [str(s)] and idx.stats()[1] == 1
+    Path(default_output(str(s))).write_bytes(b"x")
+    assert idx.textless() == [] and idx.stats()[1] == 0

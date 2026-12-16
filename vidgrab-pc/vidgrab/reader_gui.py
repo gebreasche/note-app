@@ -10,7 +10,7 @@ from PySide6.QtWidgets import (QApplication, QDialog, QFrame, QMenu, QComboBox, 
 
 from .media import MediaError
 from .helpers import HelperNeeded
-from .ocr import IMAGE_EXTS
+from .ocr import IMAGE_EXTS, has_layer as ocr_has_layer
 from .reader_convert import CONVERT_EXTS, PREFER_CONVERT
 from .reader_doc import READER_FILTER, BookDoc
 from . import reader_notes as rn
@@ -36,6 +36,7 @@ def _label(text, name="sub"):
 class BookTab(QWidget):
     """One open book: its own view, contents, search, notes and bookmarks."""
     message = Signal(str)            # text for the Reader's message line
+    review_requested = Signal()
     ocr_requested = Signal(str)       # the PDF/picture to recognise text in
     helper_needed = Signal(str, str)  # helper key, file: this file can be opened once the helper is downloaded
     titled = Signal(object)          # the tab's label may need updating
@@ -53,6 +54,10 @@ class BookTab(QWidget):
         self.panel_btn.setCheckable(True)
         self.panel_btn.setFixedWidth(44)
         self.panel_btn.setToolTip("Contents and search (Ctrl+F)")
+        self.review_btn = QPushButton("✏ Review text")
+        self.review_btn.setToolTip("Check the words the text recognition was unsure about, and correct them")
+        self.review_btn.setVisible(False)
+        self.review_btn.clicked.connect(self.review_requested.emit)
         self.mark_btn = QPushButton("🔖")
         self.mark_btn.setCheckable(True)
         self.mark_btn.setFixedWidth(44)
@@ -79,6 +84,7 @@ class BookTab(QWidget):
         bar.addWidget(self.panel_btn)
         bar.addSpacing(10)
         bar.addWidget(self.title, 1)
+        bar.addWidget(self.review_btn)
         bar.addWidget(self.mark_btn)
         bar.addWidget(_label("Page"))
         bar.addWidget(self.page_spin)
@@ -437,6 +443,7 @@ class BookTab(QWidget):
         self.view.set_doc(doc)
         self._guessed = None
         self.scan_bar.setVisible(self._offer_ocr(doc))
+        self.review_btn.setVisible(bool(doc.is_pdf and ocr_has_layer(doc.doc)))
         self.fill_toc()
         self.thumbs.rebind(doc)
         self.notes.open_book(doc, path, persist=not self._incognito())
@@ -797,6 +804,7 @@ class ReaderPage(QWidget):
         tab.titled.connect(self._retitle)
         tab.helper_needed.connect(self._helper_needed)
         tab.ocr_requested.connect(self.recognise)
+        tab.review_requested.connect(self.review_text)
         self.tabs.addTab(tab, "…")
         return tab
 
@@ -821,6 +829,38 @@ class ReaderPage(QWidget):
         dlg = OcrDialog(self, source, original)
         if dlg.exec() == QDialog.Accepted and dlg.result_path:
             self.open_path(dlg.result_path)
+            self.msg.setText("Done. Words the reader was unsure of can be checked with ✏ Review text.")
+
+    def review_text(self):
+        """Check and correct the recognised words of the current book; saved corrections replace the file."""
+        import os
+        from .ocr_review import ReviewDialog
+        tab = self.tabs.currentWidget()
+        if tab is None or not getattr(tab, "doc", None):
+            return
+        path, page = tab.path, tab.view.current_page()
+        try:
+            dlg = ReviewDialog(self, path)
+        except MediaError as e:
+            self.msg.setText("⚠ " + str(e))
+            return
+        dlg.goto_page(dlg.pages[min(range(len(dlg.pages)), key=lambda k: abs(dlg.pages[k] - page))])
+        dlg.exec()
+        if not dlg.saved_to:
+            return
+        idx = self.tabs.indexOf(tab)
+        self.close_tab(idx)                       # the file must be closed before it can be replaced
+        try:
+            os.replace(dlg.saved_to, path)
+        except OSError as e:
+            self.msg.setText(f"⚠ Could not replace the file ({e}). Your corrected copy is {dlg.saved_to}")
+            self.open_path(dlg.saved_to)
+            return
+        self.open_path(path)
+        t = self.tabs.currentWidget()
+        if t is not None and getattr(t, "doc", None):
+            t.view.goto_page(page)
+        self.msg.setText("✔ Corrections saved.")
 
     def _helper_needed(self, key, path):
         # asked after the failed open has finished (the empty tab is removed first)
