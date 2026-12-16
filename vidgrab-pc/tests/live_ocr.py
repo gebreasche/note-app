@@ -73,6 +73,17 @@ t = pymupdf.open(tmp / "photo-o.pdf")[0].get_text()
 print("PHOTO:", repr(t[:60]))
 assert "4471" in t
 
+# a page photographed at an angle on a dark table
+import cv2  # noqa: E402
+src = np.asarray(page(["Meeting on Tuesday at nine", "Bring the signed forms"], latin).resize((1200, 1600)).convert("RGB"))
+m = cv2.getPerspectiveTransform(np.float32([[0, 0], [1200, 0], [1200, 1600], [0, 1600]]),
+                                np.float32([[260, 180], [1500, 120], [1560, 1350], [200, 1300]]))
+Image.fromarray(cv2.warpPerspective(src, m, (1800, 1500), flags=cv2.INTER_CUBIC, borderValue=(70, 60, 55))).save(tmp / "persp.jpg")
+st = ocr.ocr_document(tmp / "persp.jpg", tmp / "persp-o.pdf", ["eng"])
+t = pymupdf.open(tmp / "persp-o.pdf")[0].get_text()
+print("PERSPECTIVE:", repr(t[:70]), st["mean_conf"])
+assert "Tuesday" in t
+
 # Amharic + English (needs an Ethiopic font on the runner)
 for name in ("nyala.ttf", "ebrima.ttf"):
     if (fonts / name).is_file():

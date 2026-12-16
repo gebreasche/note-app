@@ -181,6 +181,11 @@ def ocr_image(img, langs, mode="auto", job=None, find_turn=True):
     prepared, did, tf = prepare(img, mode)
     words = recognise(prepared, langs, 3, job)
     s0 = _score(words)
+    if "cropped to the page" in did:                    # a guess about the page outline: keep it only if it reads better
+        p2, d2, t2 = prepare(img, mode, crop=False)
+        w2 = recognise(p2, langs, 3, job)
+        if _score(w2) > s0 * 1.05:
+            prepared, did, tf, words, s0 = p2, d2, t2, w2, _score(w2)
     best = (s0, words, tf, 0, prepared)
     if find_turn and mode != "none":
         turn = page_turn(prepared, job) or (90 if looks_sideways(words) else 0)      # Tesseract can read some sideways text as it is, but only upright text is useful

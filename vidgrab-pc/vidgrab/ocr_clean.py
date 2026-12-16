@@ -76,11 +76,61 @@ def rotate_keep(img, angle, fill=255):
     return img.rotate(angle, resample=Image.BICUBIC, expand=True, fillcolor=fill)
 
 
+def find_page_quad(img):
+    """The four corners (top-left, top-right, bottom-right, bottom-left) of a page photographed on a table or in a hand,
+    or None when the picture is already just the page (a scan) or no clear page outline is found. Needs OpenCV."""
+    try:
+        import cv2
+    except ImportError:
+        return None
+    gray = np.asarray(img.convert("L"))
+    h, w = gray.shape
+    k = 800.0 / max(h, w) if max(h, w) > 800 else 1.0
+    small = cv2.resize(gray, (max(1, int(w * k)), max(1, int(h * k)))) if k != 1.0 else gray
+    blur = cv2.GaussianBlur(small, (7, 7), 0)
+    _t, th = cv2.threshold(blur, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
+    th = cv2.morphologyEx(th, cv2.MORPH_CLOSE, np.ones((21, 21), np.uint8))
+    th = cv2.morphologyEx(th, cv2.MORPH_OPEN, np.ones((9, 9), np.uint8))
+    cnts, _h = cv2.findContours(th, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_SIMPLE)
+    if not cnts:
+        return None
+    c = max(cnts, key=cv2.contourArea)
+    frac = cv2.contourArea(c) / float(small.shape[0] * small.shape[1])
+    if frac < 0.25 or frac > 0.97:
+        return None
+    approx = cv2.approxPolyDP(c, 0.02 * cv2.arcLength(c, True), True)
+    if len(approx) != 4 or not cv2.isContourConvex(approx):
+        return None
+    pts = approx.reshape(4, 2).astype(np.float32) / k
+    s_ = pts.sum(axis=1)
+    d_ = np.diff(pts, axis=1).ravel()
+    quad = np.array([pts[np.argmin(s_)], pts[np.argmin(d_)], pts[np.argmax(s_)], pts[np.argmax(d_)]], dtype=np.float32)
+    corners = np.array([[0, 0], [w, 0], [w, h], [0, h]], dtype=np.float32)
+    if np.abs(quad - corners).max() < 0.03 * max(w, h):          # the picture already is the page
+        return None
+    return quad
+
+
+def warp_page(img, quad):
+    """-> (the page straightened to a rectangle, 3x3 matrix taking its points back to the original picture)."""
+    import cv2
+    tl, tr, br, bl = quad
+    W = int(max(np.linalg.norm(tr - tl), np.linalg.norm(br - bl)))
+    H = int(max(np.linalg.norm(bl - tl), np.linalg.norm(br - tr)))
+    if W < 50 or H < 50:
+        return None
+    dst = np.array([[0, 0], [W, 0], [W, H], [0, H]], dtype=np.float32)
+    m = cv2.getPerspectiveTransform(quad, dst)
+    out = cv2.warpPerspective(np.asarray(img.convert("RGB")), m, (W, H), flags=cv2.INTER_CUBIC, borderValue=(255, 255, 255))
+    return Image.fromarray(out), np.linalg.inv(m)
+
+
 class Transform:
     """Where a point of the prepared picture lies on the original one (the picture was enlarged and/or turned)."""
 
-    def __init__(self, scale=1.0, angle=0.0, pre_size=None, post_size=None):
+    def __init__(self, scale=1.0, angle=0.0, pre_size=None, post_size=None, persp_inv=None):
         self.scale, self.angle = scale, angle
+        self.persp_inv = persp_inv                                   # page rectangle -> photo, when the page was cropped
         self.pre_size, self.post_size = pre_size, post_size          # size before / after the turn
 
     def back(self, x, y):
@@ -91,7 +141,11 @@ class Transform:
             ox = np.cos(th) * dx - np.sin(th) * dy
             oy = np.sin(th) * dx + np.cos(th) * dy
             x, y = ox + self.pre_size[0] / 2.0, oy + self.pre_size[1] / 2.0
-        return x / self.scale, y / self.scale
+        x, y = x / self.scale, y / self.scale
+        if self.persp_inv is not None:
+            v = self.persp_inv @ np.array([x, y, 1.0])
+            x, y = v[0] / v[2], v[1] / v[2]
+        return x, y
 
     def box_back(self, x0, y0, x1, y1):
         pts = [self.back(x, y) for x, y in ((x0, y0), (x1, y0), (x1, y1), (x0, y1))]
@@ -99,12 +153,18 @@ class Transform:
         return min(xs), min(ys), max(xs), max(ys)
 
 
-def prepare(img, mode="auto", scale_to=TARGET_LONG_SIDE):
+def prepare(img, mode="auto", scale_to=TARGET_LONG_SIDE, crop=True):
     """-> (picture for the recogniser, what was done, Transform back to `img`). `img` is a PIL image of any mode."""
     did = []
     tf = Transform()
     if mode == "none":
         return img.convert("L"), did, tf
+    if crop:
+        quad = find_page_quad(img)
+        warped = warp_page(img, quad) if quad is not None else None
+        if warped:
+            img, tf.persp_inv = warped[0], warped[1]
+            did.append("cropped to the page")
     gray = ImageOps.grayscale(img.convert("RGB")) if img.mode not in ("L", "1") else img.convert("L")
     long_side = max(gray.size)
     if long_side < scale_to * 0.75:                      # small picture: enlarge so letters are big enough

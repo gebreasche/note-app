@@ -101,3 +101,36 @@ def test_a_marker_lands_back_where_it_was():
     sx = np.cos(th) * dx + np.sin(th) * dy + 600           # PIL rotates counter-clockwise on screen
     sy = -np.sin(th) * dx + np.cos(th) * dy + 800
     assert abs(bx - sx) < 25 and abs(by - sy) < 25, (bx, by, sx, sy)
+
+
+def photo_of(page_img, corners, size=(1800, 1500), bg=(70, 60, 55)):
+    """The page 'photographed': put it on a dark table with perspective."""
+    import cv2
+    src = np.asarray(page_img.convert("RGB"))
+    h, w = src.shape[:2]
+    m = cv2.getPerspectiveTransform(np.float32([[0, 0], [w, 0], [w, h], [0, h]]), np.float32(corners))
+    out = cv2.warpPerspective(src, m, size, flags=cv2.INTER_CUBIC, borderValue=bg)
+    return Image.fromarray(out)
+
+
+def test_page_outline_is_found_and_straightened():
+    pytest = __import__("pytest")
+    pytest.importorskip("cv2")
+    quad = [(260, 180), (1500, 120), (1560, 1350), (200, 1300)]
+    photo = photo_of(page(1200, 1600, 22), quad)
+    found = oc.find_page_quad(photo)
+    assert found is not None
+    assert np.abs(found - np.float32(quad)).max() < 40
+    out, did, tf = oc.prepare(photo, "auto")
+    assert "cropped to the page" in did
+    # the centre of the straightened page comes back to roughly the centre of the quad in the photo
+    cx, cy = tf.back(out.width / 2, out.height / 2)
+    qx, qy = np.mean([q[0] for q in quad]), np.mean([q[1] for q in quad])
+    assert abs(cx - qx) < 80 and abs(cy - qy) < 80
+
+
+def test_a_plain_scan_is_not_cropped():
+    pytest = __import__("pytest")
+    pytest.importorskip("cv2")
+    assert oc.find_page_quad(page()) is None
+    assert oc.find_page_quad(Image.new("RGB", (800, 800), "white")) is None

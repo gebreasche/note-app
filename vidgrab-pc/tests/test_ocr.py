@@ -25,10 +25,19 @@ def env(tmp_path, monkeypatch):
         monkeypatch.setenv("VIDGRAB_TESSDATA", str(DATA))
 
 
+def load_font(path, size):
+    for cand in (path, "DejaVuSans.ttf", "arial.ttf", r"C:\Windows\Fonts\arial.ttf", r"C:\Windows\Fonts\nyala.ttf"):
+        try:
+            return ImageFont.truetype(cand, size)
+        except OSError:
+            continue
+    return ImageFont.load_default(size)
+
+
 def scan_page(lines, w=1700, h=2200, size=44, font=FONT):
     im = Image.new("RGB", (w, h), "white")
     d = ImageDraw.Draw(im)
-    f = ImageFont.truetype(font, size)
+    f = load_font(font, size)
     for i, t in enumerate(lines):
         d.text((150, 200 + i * 90), t, font=f, fill=(20, 20, 20))
     return im
