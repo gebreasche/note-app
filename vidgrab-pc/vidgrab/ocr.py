@@ -17,7 +17,7 @@ from pathlib import Path
 
 from . import helpers
 from .media import Cancelled, Job, MediaError
-from .ocr_clean import Transform, prepare
+from .ocr_clean import Transform, find_page_quad as oc_find, prepare
 from .paths import CREATE_NO_WINDOW, IS_WINDOWS
 
 LAYER_NAME = "vidgrab-ocr.json"
@@ -396,6 +396,7 @@ def ocr_document(src, dest, langs, mode="auto", only_missing=True, job=None, wor
                       for w in words])
         stats["words"] += len(words)
     stats["ocred"] = len(todo)
+    stats["steps"] = sorted({d for r in results.values() for d in r.did})
     confs = [w.conf for ws in (r.words for r in results.values()) for w in ws if w.conf >= 0]
     stats["mean_conf"] = round(sum(confs) / len(confs), 1) if confs else 0.0
     out.embfile_add(LAYER_NAME, words_to_json(layers).encode("utf-8"), filename=LAYER_NAME, desc="Recognised words (VidGrab)")

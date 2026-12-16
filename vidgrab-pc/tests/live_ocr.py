@@ -81,7 +81,9 @@ m = cv2.getPerspectiveTransform(np.float32([[0, 0], [1700, 0], [1700, 2200], [0,
 Image.fromarray(cv2.warpPerspective(src, m, (3400, 2900), flags=cv2.INTER_CUBIC, borderValue=(70, 60, 55))).save(tmp / "persp.jpg", quality=90)
 st = ocr.ocr_document(tmp / "persp.jpg", tmp / "persp-o.pdf", ["eng"])
 t = pymupdf.open(tmp / "persp-o.pdf")[0].get_text()
-print("PERSPECTIVE:", repr(t[:70]), st["mean_conf"])
+print("PERSPECTIVE:", repr(t[:70]), st["mean_conf"], st["steps"])
+import cv2 as _cv
+print("opencv", _cv.__version__, "quad:", ocr.oc_find(Image.open(tmp / "persp.jpg")) if hasattr(ocr, "oc_find") else "n/a")
 assert "Tuesday" in t
 
 # Amharic + English (needs an Ethiopic font on the runner)
