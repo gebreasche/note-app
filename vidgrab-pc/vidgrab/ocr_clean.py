@@ -131,9 +131,10 @@ class Transform:
     def __init__(self, scale=1.0, angle=0.0, pre_size=None, post_size=None, persp_inv=None):
         self.scale, self.angle = scale, angle
         self.persp_inv = persp_inv                                   # page rectangle -> photo, when the page was cropped
+        self.warped = None                                           # the straightened page picture (colour), when cropped
         self.pre_size, self.post_size = pre_size, post_size          # size before / after the turn
 
-    def back(self, x, y):
+    def back(self, x, y, to_photo=True):
         if self.angle and self.pre_size and self.post_size:
             th = np.radians(self.angle)
             dx, dy = x - self.post_size[0] / 2.0, y - self.post_size[1] / 2.0
@@ -142,13 +143,13 @@ class Transform:
             oy = np.sin(th) * dx + np.cos(th) * dy
             x, y = ox + self.pre_size[0] / 2.0, oy + self.pre_size[1] / 2.0
         x, y = x / self.scale, y / self.scale
-        if self.persp_inv is not None:
+        if self.persp_inv is not None and to_photo:
             v = self.persp_inv @ np.array([x, y, 1.0])
             x, y = v[0] / v[2], v[1] / v[2]
         return x, y
 
-    def box_back(self, x0, y0, x1, y1):
-        pts = [self.back(x, y) for x, y in ((x0, y0), (x1, y0), (x1, y1), (x0, y1))]
+    def box_back(self, x0, y0, x1, y1, to_photo=True):
+        pts = [self.back(x, y, to_photo) for x, y in ((x0, y0), (x1, y0), (x1, y1), (x0, y1))]
         xs, ys = [p[0] for p in pts], [p[1] for p in pts]
         return min(xs), min(ys), max(xs), max(ys)
 
@@ -164,6 +165,7 @@ def prepare(img, mode="auto", scale_to=TARGET_LONG_SIDE, crop=True):
         warped = warp_page(img, quad) if quad is not None else None
         if warped:
             img, tf.persp_inv = warped[0], warped[1]
+            tf.warped = warped[0]
             did.append("cropped to the page")
     gray = ImageOps.grayscale(img.convert("RGB")) if img.mode not in ("L", "1") else img.convert("L")
     long_side = max(gray.size)

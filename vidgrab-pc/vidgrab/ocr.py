@@ -46,6 +46,8 @@ class OcrPage:
     mean_conf: float = 0.0
     did: list = field(default_factory=list)         # what the cleanup did
     rotation: int = 0                               # degrees the page was turned to stand upright (0/90/180/270)
+    rectified: object = None                        # the straightened page picture (PIL) when a photographed page was
+                                                    # cropped; the words are then in ITS pixels
 
 
 # ------------------------------------------------------------------ running Tesseract
@@ -137,8 +139,8 @@ def recognise(img, langs, psm=3, job=None):
 
 
 def _score(words):
-    """How believable a reading is: total confidence of the real-looking words."""
-    return sum(w.conf for w in words if len(w.text) > 1 and w.conf > 0 and re.search(r"\w", w.text))
+    """How believable a reading is: confidence of the letters read (so splitting a word in two gains nothing)."""
+    return sum(w.conf * len(re.findall(r"\w", w.text)) for w in words if len(w.text) > 1 and w.conf > 0)
 
 
 def mean_conf(words):
@@ -202,10 +204,11 @@ def ocr_image(img, langs, mode="auto", job=None, find_turn=True):
                     did = did2
     _s, words, tf, rot, _img = best
     out = []
+    flat = tf.warped is not None
     for w in words:
-        x0, y0, x1, y1 = tf.box_back(w.x0, w.y0, w.x1, w.y1)
+        x0, y0, x1, y1 = tf.box_back(w.x0, w.y0, w.x1, w.y1, to_photo=not flat)
         out.append(Word(w.text, w.conf, x0, y0, x1, y1, w.block, w.par, w.line))
-    page = OcrPage(out, mean_conf(out), did, rot)
+    page = OcrPage(out, mean_conf(out), did, rot, tf.warped if flat else None)
     if rot:
         page.did = ["turned %d°" % rot] + list(page.did)
     return page
@@ -262,6 +265,14 @@ def _page_image(page, dpi):
     return Image.frombytes("RGB", (pix.width, pix.height), pix.samples)
 
 
+def page_dpi(doc, i, default):
+    """A picture is read at its own resolution (no needless enlarging, which only blurs it); a PDF page at `default`."""
+    nat = getattr(doc, "native_px", None)
+    if nat and i < len(nat) and nat[i][0] and nat[i][1]:
+        return max(72.0, min(400.0, nat[i][1] / nat[i][0] * 72.0))
+    return default
+
+
 def has_text(page):
     return len(page.get_text("text").strip()) >= MIN_TEXT_CHARS
 
@@ -273,6 +284,12 @@ def source_as_pdf(path):
     if path.suffix.lower() == ".pdf":
         return pymupdf.open(str(path))
     img = pymupdf.open(str(path))
+    try:
+        from PIL import Image, ImageSequence
+        with Image.open(str(path)) as im:
+            native = [f.width for f in ImageSequence.Iterator(im)]
+    except Exception:  # noqa: BLE001
+        native = []
     pdf = pymupdf.open("pdf", img.convert_to_pdf())
     # photos have no real size: show them on A4-sized pages
     out = pymupdf.open()
@@ -281,6 +298,7 @@ def source_as_pdf(path):
         f = 842.0 / max(w, h)
         np_ = out.new_page(width=w * f, height=h * f)
         np_.show_pdf_page(np_.rect, pdf, pg.number)
+    out.native_px = [(p.rect.width, n) for p, n in zip(out, native)]            # (page width in points, picture width in pixels)
     return out
 
 
@@ -315,7 +333,7 @@ def ocr_document(src, dest, langs, mode="auto", only_missing=True, job=None, wor
     def feed():
         for i in todo:
             job.check()
-            yield i, _page_image(doc[i], dpi)
+            yield i, _page_image(doc[i], page_dpi(doc, i, dpi))
 
     with ThreadPoolExecutor(max_workers=workers) as pool:
         # keep at most `workers` pictures in memory at once
@@ -343,8 +361,19 @@ def ocr_document(src, dest, langs, mode="auto", only_missing=True, job=None, wor
             out.insert_pdf(doc, from_page=i, to_page=i)
             continue
         rot = res.rotation
-        scale = 72.0 / dpi
-        if rot or src_page.rotation:
+        scale = 72.0 / page_dpi(doc, i, dpi)
+        if res.rectified is not None:
+            # a photographed page: show the straightened page instead of the tilted photo
+            import io
+            rw, rh = res.rectified.size
+            long_pt = max(src_page.rect.width, src_page.rect.height)
+            f = long_pt / max(rw, rh)
+            pg = out.new_page(width=rw * f, height=rh * f)
+            buf = io.BytesIO()
+            res.rectified.convert("RGB").save(buf, "JPEG", quality=88)
+            pg.insert_image(pg.rect, stream=buf.getvalue())
+            scale = f
+        elif rot or src_page.rotation:
             # rebuild the page upright so the text layer lines up with what is seen
             raw = src_page.rect * src_page.derotation_matrix          # the page as stored, before its own /Rotate
             eff = (rot - src_page.rotation) % 360                       # how far the stored content must be turned

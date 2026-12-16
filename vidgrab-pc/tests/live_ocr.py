@@ -75,10 +75,10 @@ assert "4471" in t
 
 # a page photographed at an angle on a dark table
 import cv2  # noqa: E402
-src = np.asarray(page(["Meeting on Tuesday at nine", "Bring the signed forms"], latin).resize((1200, 1600)).convert("RGB"))
-m = cv2.getPerspectiveTransform(np.float32([[0, 0], [1200, 0], [1200, 1600], [0, 1600]]),
-                                np.float32([[260, 180], [1500, 120], [1560, 1350], [200, 1300]]))
-Image.fromarray(cv2.warpPerspective(src, m, (1800, 1500), flags=cv2.INTER_CUBIC, borderValue=(70, 60, 55))).save(tmp / "persp.jpg")
+src = np.asarray(page(["Meeting on Tuesday at nine", "Bring the signed forms"], ImageFont.truetype(str(fonts / "arial.ttf"), 52)).convert("RGB"))
+m = cv2.getPerspectiveTransform(np.float32([[0, 0], [1700, 0], [1700, 2200], [0, 2200]]),
+                                np.float32([[520, 330], [2900, 230], [3050, 2650], [380, 2560]]))
+Image.fromarray(cv2.warpPerspective(src, m, (3400, 2900), flags=cv2.INTER_CUBIC, borderValue=(70, 60, 55))).save(tmp / "persp.jpg", quality=90)
 st = ocr.ocr_document(tmp / "persp.jpg", tmp / "persp-o.pdf", ["eng"])
 t = pymupdf.open(tmp / "persp-o.pdf")[0].get_text()
 print("PERSPECTIVE:", repr(t[:70]), st["mean_conf"])

@@ -228,3 +228,22 @@ def test_corrections_rewrite_only_the_text_layer(tmp_path):
 def test_flagged_words():
     ws = [ocr.Word("a", 95, 0, 0, 1, 1), ocr.Word("b", 40, 0, 0, 1, 1), ocr.Word("c", -1, 0, 0, 1, 1), ocr.Word("d", 79.9, 0, 0, 1, 1)]
     assert ocr.flagged(ws, 80) == [1, 3]
+
+
+@needs_ocr
+def test_page_photographed_at_an_angle(tmp_path):
+    cv2 = pytest.importorskip("cv2")
+    import numpy as np
+    # a phone-sized photo (about 12 megapixels): the page fills most of it, seen from an angle on a dark table
+    src = np.asarray(scan_page(["Meeting on Tuesday at nine", "Bring the signed forms"], 1700, 2200, 52).resize((1700, 2200)))
+    m = cv2.getPerspectiveTransform(np.float32([[0, 0], [1700, 0], [1700, 2200], [0, 2200]]),
+                                    np.float32([[520, 330], [2900, 230], [3050, 2650], [380, 2560]]))
+    Image.fromarray(cv2.warpPerspective(src, m, (3400, 2900), flags=cv2.INTER_CUBIC, borderValue=(70, 60, 55))).save(
+        tmp_path / "p.jpg", quality=90)
+    st = ocr.ocr_document(tmp_path / "p.jpg", tmp_path / "o.pdf", ["eng"])
+    out = pymupdf.open(tmp_path / "o.pdf")[0]
+    assert "Tuesday" in out.get_text() and "signed forms" in out.get_text()
+    # the text layer sits over the words of the page as shown
+    r = out.search_for("Tuesday")[0]
+    pix = out.get_pixmap(clip=r + (-3, -3, 3, 3), dpi=150, colorspace=pymupdf.csGRAY)
+    assert min(pix.samples) < 110
