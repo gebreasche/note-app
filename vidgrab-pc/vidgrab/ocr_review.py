@@ -162,6 +162,10 @@ class ReviewDialog(QDialog):
         split.addWidget(right)
         split.setStretchFactor(0, 3)
         split.setStretchFactor(1, 2)
+        split.setChildrenCollapsible(False)
+        self.scroll.setMinimumWidth(420)
+        right.setMinimumWidth(380)
+        split.setSizes([700, 520])
         root.addWidget(split, 1)
 
         self.canvas.picked.connect(self.select)
@@ -200,15 +204,31 @@ class ReviewDialog(QDialog):
         self.page_spin.blockSignals(True)
         self.page_spin.setValue(pno + 1)
         self.page_spin.blockSignals(False)
-        import pymupdf
-        pg = self.doc[pno]
-        pix = pg.get_pixmap(matrix=pymupdf.Matrix(RENDER_DPI / 72.0, RENDER_DPI / 72.0), alpha=False)
-        img = QImage(pix.samples, pix.width, pix.height, pix.stride, QImage.Format_RGB888).copy()
-        self._pix = QPixmap.fromImage(img)
-        self.canvas.set_page(self._pix, self.words(), RENDER_DPI / 72.0)
+        self._render()
         self.refresh_flags()
         self.edit.clear()
         self.crop.clear()
+
+    def _render(self):
+        """Draw the page as wide as the picture area (so it needs no sideways scrolling)."""
+        import pymupdf
+        pg = self.doc[self.cur]
+        avail = max(420, self.scroll.viewport().width() - 6)
+        k = avail / pg.rect.width                                  # pixels per point
+        k = max(0.8, min(k, 3.0))
+        pix = pg.get_pixmap(matrix=pymupdf.Matrix(k, k), alpha=False)
+        img = QImage(pix.samples, pix.width, pix.height, pix.stride, QImage.Format_RGB888).copy()
+        self._pix = QPixmap.fromImage(img)
+        self._k = k
+        self.canvas.sel = self.sel
+        self.canvas.set_page(self._pix, self.words(), k)
+
+    def showEvent(self, ev):  # noqa: N802
+        super().showEvent(ev)
+        if getattr(self, "_pix", None) is not None:
+            self._render()                                         # now that the window has its real size
+            if self.sel >= 0:
+                self.select(self.sel)
 
     def refresh_flags(self):
         self.canvas.flag = set(self.flagged())
