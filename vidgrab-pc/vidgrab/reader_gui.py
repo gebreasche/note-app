@@ -4,12 +4,13 @@ from pathlib import Path
 
 from PySide6.QtCore import QEvent, QObject, Qt, QTimer, Signal
 from PySide6.QtGui import QKeySequence, QShortcut
-from PySide6.QtWidgets import (QApplication, QMenu, QComboBox, QFileDialog, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem,
+from PySide6.QtWidgets import (QApplication, QDialog, QFrame, QMenu, QComboBox, QFileDialog, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem,
                                QPushButton, QSpinBox, QStackedWidget, QTabWidget, QTreeWidget, QTreeWidgetItem, QVBoxLayout,
                                QWidget)
 
 from .media import MediaError
 from .helpers import HelperNeeded
+from .ocr import IMAGE_EXTS
 from .reader_convert import CONVERT_EXTS, PREFER_CONVERT
 from .reader_doc import READER_FILTER, BookDoc
 from . import reader_notes as rn
@@ -35,6 +36,7 @@ def _label(text, name="sub"):
 class BookTab(QWidget):
     """One open book: its own view, contents, search, notes and bookmarks."""
     message = Signal(str)            # text for the Reader's message line
+    ocr_requested = Signal(str)       # the PDF/picture to recognise text in
     helper_needed = Signal(str, str)  # helper key, file: this file can be opened once the helper is downloaded
     titled = Signal(object)          # the tab's label may need updating
 
@@ -86,6 +88,24 @@ class BookTab(QWidget):
         bar.addWidget(self.smaller_text)
         bar.addWidget(self.bigger_text)
         v.addLayout(bar)
+
+        self.scan_bar = QFrame()
+        self.scan_bar.setObjectName("card")
+        sb = QHBoxLayout(self.scan_bar)
+        sb.setContentsMargins(12, 8, 12, 8)
+        self.scan_text = QLabel("This book looks scanned: it is only pictures, so you can't search, select or highlight "
+                                "its text yet.")
+        self.scan_text.setWordWrap(True)
+        self.scan_btn = QPushButton("🔠 Recognise text…")
+        self.scan_btn.setObjectName("primary")
+        self.scan_btn.clicked.connect(self.request_ocr)
+        self.scan_x = QPushButton("Not now")
+        self.scan_x.clicked.connect(lambda: self.scan_bar.setVisible(False))
+        sb.addWidget(self.scan_text, 1)
+        sb.addWidget(self.scan_btn)
+        sb.addWidget(self.scan_x)
+        self.scan_bar.setVisible(False)
+        v.addWidget(self.scan_bar)
 
         self.view = PageView()
         body = QHBoxLayout()
@@ -240,6 +260,19 @@ class BookTab(QWidget):
         self.show_panel(1)
         self.find_edit.setFocus()
         self.find_edit.selectAll()
+
+    def _offer_ocr(self, doc):
+        try:
+            return bool(doc.looks_scanned())
+        except Exception:  # noqa: BLE001
+            return False
+
+    def request_ocr(self):
+        """The PDF or picture to read for text: the file itself, or the PDF copy a DjVu etc. is read from."""
+        if not self.doc:
+            return
+        src = self.doc.source if Path(self.doc.source).suffix.lower() in (".pdf", *IMAGE_EXTS) else self.path
+        self.ocr_requested.emit(src)
 
     def make_toc(self):
         if not self.doc:
@@ -403,6 +436,7 @@ class BookTab(QWidget):
         self.find_edit.clear()
         self.view.set_doc(doc)
         self._guessed = None
+        self.scan_bar.setVisible(self._offer_ocr(doc))
         self.fill_toc()
         self.thumbs.rebind(doc)
         self.notes.open_book(doc, path, persist=not self._incognito())
@@ -633,6 +667,9 @@ class ReaderPage(QWidget):
         self.recent_btn.setFixedWidth(44)
         self.recent_btn.setToolTip("Recent books")
         self.recent_btn.clicked.connect(self._show_recent_menu)
+        self.ocr_btn = QPushButton("🔠 Recognise text")
+        self.ocr_btn.setToolTip("Make a scanned book or a photo of a page searchable (English, Amharic and more)")
+        self.ocr_btn.clicked.connect(lambda: self.recognise())
         self.lib_btn = QPushButton("🔎 Library")
         self.lib_btn.setToolTip("Search for a word in all your books (Ctrl+Shift+F)")
         self.lib_btn.clicked.connect(self.show_library_search)
@@ -650,6 +687,7 @@ class ReaderPage(QWidget):
         bar.addWidget(self.open_btn)
         bar.addWidget(self.recent_btn)
         bar.addWidget(self.lib_btn)
+        bar.addWidget(self.ocr_btn)
         bar.addStretch(1)
         bar.addWidget(self.private_btn)
         bar.addWidget(self.style_btn)
@@ -758,8 +796,31 @@ class ReaderPage(QWidget):
         tab.message.connect(self._tab_message)
         tab.titled.connect(self._retitle)
         tab.helper_needed.connect(self._helper_needed)
+        tab.ocr_requested.connect(self.recognise)
         self.tabs.addTab(tab, "…")
         return tab
+
+    def recognise(self, source=None):
+        """Open the Recognise text window for a PDF or picture (default: the book in the current tab)."""
+        from .ocr_gui import OcrDialog
+        tab = self.tabs.currentWidget() if self.tabs.count() else None
+        original = None
+        if not source:
+            if tab is not None and getattr(tab, "doc", None):
+                source, original = tab.doc.source, tab.path
+            else:
+                source, _ = QFileDialog.getOpenFileName(self, "Choose a scan or photo", "",
+                                                        "Scans and photos (*.pdf *.jpg *.jpeg *.png *.tif *.tiff *.bmp *.webp);;All files (*)")
+                if not source:
+                    return
+        elif tab is not None and getattr(tab, "doc", None):
+            original = tab.path
+        if Path(source).suffix.lower() not in (".pdf", *IMAGE_EXTS):
+            self.msg.setText("⚠ Text recognition works on PDF files and pictures, not on this kind of file.")
+            return
+        dlg = OcrDialog(self, source, original)
+        if dlg.exec() == QDialog.Accepted and dlg.result_path:
+            self.open_path(dlg.result_path)
 
     def _helper_needed(self, key, path):
         # asked after the failed open has finished (the empty tab is removed first)

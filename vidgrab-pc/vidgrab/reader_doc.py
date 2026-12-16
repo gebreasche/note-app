@@ -45,6 +45,7 @@ class BookDoc:
                 source = convert_for_reading(self.path)
             except MediaError:
                 source = self.path
+        self.source = str(source)            # the file really being read (a converted copy for DjVu, DOC…)
         try:
             pymupdf.mupdf.fz_set_user_css(self.css)      # e-book font, spacing and margins (applied while opening)
             self.doc = pymupdf.open(source)
@@ -146,6 +147,23 @@ class BookDoc:
         n = self.page_count
         return [Outline(int(lv), (t or "").strip() or "(untitled)", max(0, min(n - 1, int(p) - 1)))
                 for lv, t, p in toc if p and int(p) > 0]
+
+    def looks_scanned(self, sample=12):
+        """True when most sampled pages are only a picture with no text, so searching and selecting would find nothing."""
+        if self.reflowable or self.page_count == 0 or not self.is_pdf and self.doc.page_count == 0:
+            return False
+        n = self.page_count
+        k = min(n, sample)
+        idx = sorted({round(i * (n - 1) / max(1, k - 1)) for i in range(k)})
+        blank = 0
+        for i in idx:
+            try:
+                pg = self.doc.load_page(i)
+                if len(pg.get_text("text").strip()) < 25 and pg.get_images(full=False):
+                    blank += 1
+            except Exception:  # noqa: BLE001
+                continue
+        return blank / len(idx) >= 0.6
 
     def guess_outline(self, max_pages=1500, should_stop=lambda: False):
         """A contents list made from the look of the pages, for books that have none: lines set noticeably larger than
