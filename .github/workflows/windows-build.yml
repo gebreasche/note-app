@@ -105,6 +105,10 @@ jobs:
         continue-on-error: true
         run: python tests/live_djvu.py
 
+      - name: Live check of text recognition (installs Tesseract, reads English, Amharic, a photo)
+        continue-on-error: true
+        run: python tests/live_ocr.py
+
       - name: Live check of transcription (downloads the large model, real speech)
         shell: pwsh
         continue-on-error: true
@@ -136,6 +140,9 @@ jobs:
         run: |
           python -c "from vidgrab import helpers; from vidgrab.media import Job; print(helpers.install_djvulibre(Job()))"
           if (-not (Test-Path dist/VidGrab/helpers/djvulibre/ddjvu.exe)) { throw "DjVuLibre was not put inside the app" }
+          python -c "from vidgrab import helpers; from vidgrab.media import Job; print(helpers.install_tesseract(Job()))"
+          if (-not (Test-Path dist/VidGrab/helpers/tesseract/tesseract.exe)) { throw "Tesseract was not put inside the app" }
+          if (-not (Test-Path dist/VidGrab/helpers/tesseract/tessdata/amh.traineddata)) { throw "Amharic language data missing" }
           Copy-Item bin dist/VidGrab/bin -Recurse
           Copy-Item assets dist/VidGrab/assets -Recurse
           Compress-Archive -Path dist/VidGrab -DestinationPath VidGrab-windows.zip

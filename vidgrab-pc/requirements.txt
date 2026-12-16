@@ -2,3 +2,4 @@ PySide6>=6.7
 pymupdf>=1.24
 Pillow>=10
 Pygments>=2.17
+numpy>=1.26
