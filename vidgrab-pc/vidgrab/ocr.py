@@ -202,6 +202,13 @@ def ocr_image(img, langs, mode="auto", job=None, find_turn=True):
                     top = s2
                     best = (s2, w2, tf2, r, spun)
                     did = did2
+    if mode != "none" and mean_conf(best[1]) < 70:
+        # cleanup is a help, not a promise: if the page reads badly, see whether the untouched picture reads better
+        p0, d0, t0 = prepare(img, "none")
+        w0 = recognise(p0, langs, 3, job)
+        if _score(w0) > best[0] * 1.1:
+            best = (_score(w0), w0, t0, 0, p0)
+            did = ["cleanup skipped (the plain picture read better)"]
     _s, words, tf, rot, _img = best
     out = []
     flat = tf.warped is not None

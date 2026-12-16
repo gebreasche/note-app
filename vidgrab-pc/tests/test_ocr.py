@@ -247,3 +247,39 @@ def test_page_photographed_at_an_angle(tmp_path):
     r = out.search_for("Tuesday")[0]
     pix = out.get_pixmap(clip=r + (-3, -3, 3, 3), dpi=150, colorspace=pymupdf.csGRAY)
     assert min(pix.samples) < 110
+
+
+@needs_ocr
+@pytest.mark.parametrize("mode", ["auto", "strong"])
+def test_noisy_faded_scan_still_reads(tmp_path, mode):
+    import numpy as np
+    from PIL import ImageFilter
+    base = scan_page(["Faded old photocopy of a letter", "sent to the district office in May"], size=48)
+    a = np.asarray(base.convert("L"), dtype=np.float32)
+    a = 150 + a * 0.35                                              # low contrast, greyish
+    rng = np.random.default_rng(1)
+    a = a + rng.normal(0, 14, a.shape)                              # speckle
+    noisy = Image.fromarray(np.clip(a, 0, 255).astype("uint8")).filter(ImageFilter.GaussianBlur(1.1)).convert("RGB")
+    f = tmp_path / "n.pdf"
+    scanned_pdf(f, [noisy])
+    st = ocr.ocr_document(f, tmp_path / "o.pdf", ["eng"], mode=mode)
+    text = pymupdf.open(tmp_path / "o.pdf")[0].get_text()
+    assert "photocopy" in text and "district office" in text, (mode, text)
+
+
+@needs_ocr
+def test_plain_picture_wins_when_cleanup_reads_worse(tmp_path, monkeypatch):
+    from vidgrab import ocr_clean
+    img = scan_page(["Plain and clear words on this page"], size=48)
+    real = ocr_clean.prepare
+
+    def wrecking(im, mode="auto", *a, **k):
+        if mode == "none":
+            return real(im, mode, *a, **k)
+        g, did, tf = real(im, mode, *a, **k)
+        return g.point(lambda v: 0 if v < 254 else 255).filter(__import__("PIL.ImageFilter", fromlist=["x"]).GaussianBlur(9)), did, tf
+
+    monkeypatch.setattr(ocr, "prepare", wrecking)
+    res = ocr.ocr_image(img, ["eng"], "auto")
+    assert "plain picture read better" in " ".join(res.did)
+    assert "Plain" in [w.text for w in res.words]

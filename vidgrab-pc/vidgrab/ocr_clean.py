@@ -45,6 +45,24 @@ def flatten_light(gray):
     return Image.fromarray(out, "L")
 
 
+def noise_level(gray):
+    """Rough size of the speckle: spread of the difference between the picture and a lightly smoothed copy."""
+    small = gray if max(gray.size) <= 1200 else gray.resize((gray.width * 1200 // max(gray.size), gray.height * 1200 // max(gray.size)))
+    a = np.asarray(small, dtype=np.float32)
+    b = np.asarray(small.filter(ImageFilter.MedianFilter(3)), dtype=np.float32)
+    return float(np.median(np.abs(a - b)) * 1.4826)
+
+
+def denoise(gray, level):
+    """Smooth speckle but keep letter strokes: non-local means when OpenCV is there, otherwise a median + a touch of blur."""
+    try:
+        import cv2
+        h = float(min(30, max(8, level * 2.2)))
+        return Image.fromarray(cv2.fastNlMeansDenoising(np.asarray(gray), None, h, 7, 21))
+    except ImportError:
+        return gray.filter(ImageFilter.MedianFilter(3)).filter(ImageFilter.GaussianBlur(0.7))
+
+
 def estimate_skew(gray, limit=10.0):
     """Tilt of the text lines in degrees (positive = text runs uphill, so rotate by this much to straighten); 0.0 when
     the page has too little text to tell."""
@@ -175,13 +193,17 @@ def prepare(img, mode="auto", scale_to=TARGET_LONG_SIDE, crop=True):
         tf.scale = size[0] / gray.width
         gray = gray.resize(size, Image.LANCZOS)
         did.append("enlarged")
+    sigma = noise_level(gray)
+    if sigma > 4.0:                                      # speckled: smooth it first, or evening the light would magnify it
+        gray = denoise(gray, sigma)
+        did.append("speckle removed")
     flat = flatten_light(gray)
     did.append("even light")
     arr = np.asarray(flat)
     if arr.mean() < 100:                                 # light text on a dark page
         flat = ImageOps.invert(flat)
         did.append("inverted")
-    flat = ImageOps.autocontrast(flat, cutoff=1)
+    flat = ImageOps.autocontrast(flat, cutoff=0.02)
     angle = estimate_skew(flat)
     if angle:
         tf.angle, tf.pre_size = angle, flat.size
