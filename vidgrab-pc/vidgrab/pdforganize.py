@@ -34,7 +34,7 @@ def load_pdf_bytes(path, page_name="A5 (book)"):
         raise MediaError(f"“{p.name}” can't be opened. It may be damaged or not a supported file.")
     try:
         if d.needs_pass:
-            raise MediaError(f"“{p.name}” is password-protected.")
+            raise MediaError(f"“{p.name}” is password-protected. Open it in 🔒 Protect & redact first and save a copy without the password.")
         if d.page_count == 0:
             raise MediaError(f"“{p.name}” has no pages.")
     finally:

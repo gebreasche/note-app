@@ -17,6 +17,8 @@ from .pdfmarkup import TEXT_MARKS
 GAP, MARGIN = 12, 14
 ZOOM_MIN, ZOOM_MAX, FIT_MAX = 0.25, 5.0, 1.6
 TOOLS = ("select", "highlight", "underline", "strike", "note", "text", "pen", "rect", "ellipse", "line", "arrow", "stamp", "image")
+RECT_MARKS = TEXT_MARKS + ("redact",)        # marks made of line rectangles
+REDACT_TOOLS = ("redact", "redactbox")
 SHAPE_TOOLS = ("rect", "ellipse", "text", "stamp", "image")
 MIN_DRAG = 4.0       # points; a smaller drag counts as a click
 
@@ -24,7 +26,7 @@ MIN_DRAG = 4.0       # points; a smaller drag counts as a click
 def bbox(m):
     """Bounding box (x0, y0, x1, y1) of a mark, in points."""
     t = m["t"]
-    if t in TEXT_MARKS:
+    if t in RECT_MARKS:
         r = m["rects"]
         return (min(a[0] for a in r), min(a[1] for a in r), max(a[2] for a in r), max(a[3] for a in r))
     if t in ("line", "arrow"):
@@ -41,7 +43,7 @@ def bbox(m):
 
 def translate(m, dx, dy):
     t = m["t"]
-    if t in TEXT_MARKS:
+    if t in RECT_MARKS:
         m["rects"] = [[r[0] + dx, r[1] + dy, r[2] + dx, r[3] + dy] for r in m["rects"]]
     elif t in ("line", "arrow"):
         m["p1"] = [m["p1"][0] + dx, m["p1"][1] + dy]
@@ -256,11 +258,15 @@ class MarkupView(QAbstractScrollArea):
         S = lambda x, y: self.to_screen(i, x, y)  # noqa: E731
         p.save()
         pen_w = max(1.0, float(m.get("width", 2)) * z)
-        if t in TEXT_MARKS:
+        if t in RECT_MARKS:
             for r in m["rects"]:
                 a, b = S(r[0], r[1]), S(r[2], r[3])
                 box = QRectF(a, b)
-                if t == "highlight":
+                if t == "redact":
+                    p.setPen(QPen(QColor("#e53935"), 1.5))
+                    p.setBrush(QColor(0, 0, 0, 245))
+                    p.drawRect(box)
+                elif t == "highlight":
                     p.setCompositionMode(QPainter.CompositionMode_Multiply)
                     p.fillRect(box, self._col(m["color"], 255))
                     p.setCompositionMode(QPainter.CompositionMode_SourceOver)
@@ -345,6 +351,9 @@ class MarkupView(QAbstractScrollArea):
                 return m
         return None
 
+    def _rect_type(self):
+        return "redact" if self.tool in REDACT_TOOLS else self.tool
+
     def _new_mark(self, **kw):
         base = {"color": self.color, "width": self.width}
         base.update(kw)
@@ -366,12 +375,14 @@ class MarkupView(QAbstractScrollArea):
             if self.selected:
                 self._drag = {"kind": "move", "page": i, "last": (x, y), "moved": False, "before": copy.deepcopy(self.marks)}
             self.viewport().update()
-        elif tool in TEXT_MARKS:
+        elif tool in TEXT_MARKS or tool == "redact":
             words = self.page_words(i)
             if words:
                 self._drag = {"kind": "words", "page": i, "a": rn.nearest_word(words, x, y), "b": None, "words": words}
             else:                                     # a scanned page: drag a box instead
                 self._drag = {"kind": "box", "page": i, "start": (x, y), "preview": None}
+        elif tool == "redactbox":
+            self._drag = {"kind": "box", "page": i, "start": (x, y), "preview": None}
         elif tool == "note":
             text, ok = QInputDialog.getMultiLineText(self, "Sticky note", "Note:")
             if ok and text.strip():
@@ -406,12 +417,11 @@ class MarkupView(QAbstractScrollArea):
                 d["b"] = b
                 if d["a"] is not None and b is not None:
                     _t, rects, _b, _a = rn.make_selection(d["words"], d["a"], b)
-                    d["preview"] = self._new_mark(t="highlight" if self.tool == "highlight" else self.tool, page=d["page"],
-                                                  rects=rects, color=self.color)
+                    d["preview"] = self._new_mark(t=self._rect_type(), page=d["page"], rects=rects, color=self.color)
         elif k == "box":
             x0, y0 = d["start"]
-            d["preview"] = self._new_mark(t=self.tool, page=d["page"], rects=[[min(x0, x), min(y0, y), max(x0, x), max(y0, y)]],
-                                          color=self.color)
+            d["preview"] = self._new_mark(t=self._rect_type(), page=d["page"],
+                                          rects=[[min(x0, x), min(y0, y), max(x0, x), max(y0, y)]], color=self.color)
         elif k == "pen":
             d["pts"].append([x, y])
             d["preview"]["strokes"] = [d["pts"]]
@@ -447,7 +457,7 @@ class MarkupView(QAbstractScrollArea):
                 self.add_mark(pv)
             elif k == "words" and d["a"] is not None and d["b"] is None:   # a plain click selects the word
                 _t, rects, _b, _a = rn.make_selection(d["words"], d["a"], d["a"])
-                self.add_mark(self._new_mark(t=t, page=d["page"], rects=rects, color=self.color))
+                self.add_mark(self._new_mark(t=self._rect_type(), page=d["page"], rects=rects, color=self.color))
         elif k == "pen":
             if len(d["pts"]) > 1:
                 self.add_mark(self._new_mark(t="ink", page=d["page"], strokes=[d["pts"]]))

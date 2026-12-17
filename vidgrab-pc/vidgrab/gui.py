@@ -970,7 +970,7 @@ class MainWindow(QMainWindow):
                 page = self.tools.stack.currentWidget()
                 key = next(k for k, w in self.tools.pages.items() if w is page)
                 on_tools = self.tabs.stack.currentIndex() == self.TOOLS_INDEX
-                self.open_tool(key if on_tools and key in ("bookcut", "filemerge", "books", "organize", "markup") else "books", files)
+                self.open_tool(key if on_tools and key in ("bookcut", "filemerge", "books", "organize", "markup", "protect") else "books", files)
                 return
         urls = engine.extract_urls(e.mimeData().text())
         if urls:

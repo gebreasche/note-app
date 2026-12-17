@@ -54,6 +54,11 @@ YouTube, Facebook, Instagram, TikTok, X/Twitter, Vimeo, Dailymotion, SoundCloud,
   saved as real PDF annotations (other programs show them), or burned in with “Make marks permanent”. The Reader's
   Highlights tab can also export a PDF with your highlights inside. The signature is a picture of your signature, not a
   certificate-based digital signature.
+- **Protect & redact** (Tools): black out text or pictures so they are really removed from the file (not just covered),
+  by dragging, or by finding words, e-mail addresses or long numbers everywhere. Optionally strip bookmarks, comments,
+  attachments and file details. Set a password (AES-256) to open the file, lock printing, copying or editing (needs an
+  owner password), edit title/author/subject/keywords, or open a password-protected PDF with its password and save a copy
+  without it. Locks are honoured only by programs that respect them. No e-book DRM is built or removed.
 - **Incognito mode (on by default): no history.** The download list and library are never saved to disk, nothing is
   remembered between sessions, and unfinished downloads are deleted when you quit. Your finished files stay in your folder.
 - Dark-green (default) or light theme, one-click **engine update** when a site changes
