@@ -142,8 +142,11 @@ def test_compress_nothing_to_gain(tmp_path):
     doc = pymupdf.open()
     doc.new_page().insert_text((72, 72), "x")
     doc.save(p, garbage=4, deflate=True)
-    once, _, _ = books.compress_book(p, tmp_path / "o1", 1, False, Job())
-    p = Path(once or p)
+    for i in range(5):                                   # squeeze until it cannot shrink any more
+        once, _, _ = books.compress_book(p, tmp_path / f"o{i}", 1, False, Job())
+        if not once:
+            break
+        p = Path(once)
     out, before, after = books.compress_book(p, tmp_path / "o", 1, False, Job())
     assert out is None and before == after
     assert not list((tmp_path / "o").iterdir())

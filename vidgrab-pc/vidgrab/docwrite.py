@@ -364,14 +364,15 @@ def write_pdf(doc, out, page="A5 (book)", fontsize=11, progress=None):
     def rectfn(rect_num, filled):
         return mediabox, where, None
 
-    tmp = Path(str(out) + ".part")
-    wr = pymupdf.DocumentWriter(str(tmp))
+    import io
+    buf = io.BytesIO()                                    # in memory: no temp file for Windows to lock
+    wr = pymupdf.DocumentWriter(buf)
     story.write(wr, rectfn, pos)
     wr.close()
     del wr, story
     import gc
     gc.collect()
-    d = pymupdf.open(str(tmp))
+    d = pymupdf.open("pdf", buf.getvalue())
     toc, last_level = [], 0
     for lvl, text, pno in marks:
         lvl = max(1, min(lvl, last_level + 1)) if toc else 1
@@ -391,12 +392,6 @@ def write_pdf(doc, out, page="A5 (book)", fontsize=11, progress=None):
     d.close()
     del d
     gc.collect()
-    for _ in range(20):                                   # Windows may hold the file a moment
-        try:
-            tmp.unlink(missing_ok=True)
-            break
-        except OSError:
-            time.sleep(0.1)
     return str(out)
 
 
