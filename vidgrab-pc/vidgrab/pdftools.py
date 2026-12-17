@@ -133,7 +133,9 @@ def cut_book(src, out_dir, mode, ranges_text, every, page_name, q):
     out_dir.mkdir(parents=True, exist_ok=True)
     stem = safe_name(Path(src).stem)
     _progress(q, 0.02, "Opening…")
-    with tempfile.TemporaryDirectory(prefix="vg-cut-") as td:
+    td_obj = tempfile.TemporaryDirectory(prefix="vg-cut-", ignore_cleanup_errors=True)
+    with td_obj as td:
+        doc = None
         pdf = _pdf_of(src, td, q, page_name)
         try:
             doc = pymupdf.open(pdf)
@@ -195,6 +197,7 @@ def cut_book(src, out_dir, mode, ranges_text, every, page_name, q):
                 _write_pages(doc, list(range(a, b + 1)), dest)
                 made.append(str(dest))
                 _progress(q, 0.1 + 0.85 * (k + 1) / len(starts), f"Chapter {k + 1} of {len(starts)}")
+        doc.close()                                       # Windows can't delete the temp folder while it is open
     _progress(q, 1.0, "Done")
     return made
 
@@ -213,7 +216,7 @@ def merge_files(files, dest, kind, page_name, bookmarks, q):
     if kind == "pdf":
         out = pymupdf.open()
         toc = []
-        with tempfile.TemporaryDirectory(prefix="vg-merge-") as td:
+        with tempfile.TemporaryDirectory(prefix="vg-merge-", ignore_cleanup_errors=True) as td:
             for k, f in enumerate(files):
                 _progress(q, 0.9 * k / len(files), f"{k + 1} of {len(files)}: {Path(f).name}")
                 pdf = _pdf_of(f, td, q, page_name)
@@ -246,6 +249,7 @@ def merge_files(files, dest, kind, page_name, bookmarks, q):
                     pass
             _progress(q, 0.95, "Saving…")
             out.save(str(dest), garbage=3, deflate=True)
+            out.close()
         return str(dest)
     # the other targets: read every file into the document model and join them
     from . import docread, docwrite
