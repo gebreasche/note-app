@@ -1,4 +1,5 @@
 """Writers: turn a document (docmodel.Doc) into EPUB, DOCX, PDF, FB2, RTF, HTML, Markdown or plain text — all built in."""
+import time
 import base64
 import datetime as _dt
 import html as _html
@@ -367,6 +368,9 @@ def write_pdf(doc, out, page="A5 (book)", fontsize=11, progress=None):
     wr = pymupdf.DocumentWriter(str(tmp))
     story.write(wr, rectfn, pos)
     wr.close()
+    del wr, story
+    import gc
+    gc.collect()
     d = pymupdf.open(str(tmp))
     toc, last_level = [], 0
     for lvl, text, pno in marks:
@@ -385,7 +389,14 @@ def write_pdf(doc, out, page="A5 (book)", fontsize=11, progress=None):
         pass
     d.save(str(out), garbage=3, deflate=True)
     d.close()
-    tmp.unlink(missing_ok=True)
+    del d
+    gc.collect()
+    for _ in range(20):                                   # Windows may hold the file a moment
+        try:
+            tmp.unlink(missing_ok=True)
+            break
+        except OSError:
+            time.sleep(0.1)
     return str(out)
 
 
