@@ -45,6 +45,9 @@ YouTube, Facebook, Instagram, TikTok, X/Twitter, Vimeo, Dailymotion, SoundCloud,
   converting them to PDF.
 - **Merge files** (Tools): join PDFs, pictures and any readable file into one PDF (each file's own bookmarks are kept, plus
   the file name as a bookmark), EPUB, Word or TXT, in the order you set with ▲ ▼.
+- **Organise pages** (Tools): see every page as a thumbnail; rotate, delete, copy, reverse, add blank pages or pages from
+  another file, drag pages into a new order, undo/redo, then save a new PDF (the original is never changed). Bookmarks of
+  the surviving pages are kept.
 - **Incognito mode (on by default): no history.** The download list and library are never saved to disk, nothing is
   remembered between sessions, and unfinished downloads are deleted when you quit. Your finished files stay in your folder.
 - Dark-green (default) or light theme, one-click **engine update** when a site changes
