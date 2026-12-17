@@ -1,9 +1,10 @@
-"""Files the reader cannot open by itself are converted once and read from that copy (your original file is never
-touched; the copy is a cache):
-  - office files (ODT, RTF, DOC, ODP, ODS, PPT, XLS)  -> PDF by LibreOffice (or an e-book by Calibre for RTF/ODT)
-  - e-book formats MuPDF does not know (AZW3, LIT, PDB…) -> EPUB by Calibre
-  - DjVu scans (.djvu)                                    -> PDF (page pictures) by DjVuLibre's ddjvu
-  - comic archives (CBR, CB7, CBT)                      -> CBZ, unpacked with the tar that Windows 10/11 ships (or 7-Zip)"""
+"""Files the reader cannot open directly are turned into something it can read, once, and read from that copy (your
+original file is never touched; the copy is a cache):
+  - office files (DOCX, ODT, RTF, DOC, XLSX, XLS, PPTX, PPT, ODS, ODP, WordPerfect…) -> reflowable HTML, read by VidGrab's own
+    readers (no LibreOffice needed)
+  - DjVu scans (.djvu)                                  -> PDF (page pictures) by DjVuLibre's ddjvu
+  - comic archives (CBR, CB7, CBT)                    -> CBZ, unpacked with the tar that Windows 10/11 ships (or 7-Zip)
+  - source code and data files                         -> coloured HTML"""
 import hashlib
 import os
 import re
@@ -14,23 +15,21 @@ import tempfile
 import zipfile
 from pathlib import Path
 
+from .docread import OFFICE_EXTS
 from .helpers import HelperNeeded
 from .media import MediaError
 from .paths import CREATE_NO_WINDOW, IS_WINDOWS, data_dir
 
-OFFICE_EXTS = {".odt", ".rtf", ".doc", ".odp", ".ods", ".ppt", ".xls"}
 ARCHIVE_EXTS = {".cbr", ".cb7", ".cbt"}
-CALIBRE_ONLY = {".azw", ".azw3", ".azw4", ".lit", ".pdb", ".prc", ".lrf", ".htmlz", ".txtz", ".chm", ".snb", ".rb", ".tcr",
-                ".pml", ".pmlz", ".tpz", ".updb"}
+UNSUPPORTED_BOOKS = {".azw3", ".azw4", ".lit", ".pdb", ".lrf", ".htmlz", ".txtz", ".chm", ".snb", ".rb", ".tcr", ".pml", ".pmlz",
+                     ".tpz", ".updb"}
 DJVU_EXTS = {".djvu", ".djv"}
 CODE_EXTS = {".py", ".pyw", ".js", ".mjs", ".ts", ".tsx", ".jsx", ".json", ".jsonc", ".xml", ".yaml", ".yml", ".toml", ".ini", ".cfg",
              ".conf", ".c", ".h", ".cpp", ".cc", ".hpp", ".cs", ".java", ".kt", ".kts", ".go", ".rs", ".rb", ".php", ".sh",
              ".bash", ".bat", ".cmd", ".ps1", ".sql", ".css", ".scss", ".lua", ".swift", ".r", ".pl", ".dart", ".gradle",
              ".vue", ".log", ".csv", ".tsv", ".tex", ".diff", ".patch", ".cmake", ".makefile", ".dockerfile", ".srt", ".vtt"}
-CONVERT_EXTS = OFFICE_EXTS | ARCHIVE_EXTS | CALIBRE_ONLY | DJVU_EXTS | CODE_EXTS
+CONVERT_EXTS = set(OFFICE_EXTS) | ARCHIVE_EXTS | UNSUPPORTED_BOOKS | DJVU_EXTS | CODE_EXTS
 MAX_CODE_BYTES = 3_000_000
-PREFER_CONVERT = {".xlsx", ".pptx"}                # PyMuPDF opens these as plain text; LibreOffice keeps the layout
-CALIBRE_OK = {".odt", ".rtf"}                      # what Calibre can turn into an e-book
 TIMEOUT = 300
 
 
@@ -41,24 +40,13 @@ def cache_dir():
     return d
 
 
-def soffice_exe():
-    """Path to LibreOffice's soffice (one the app downloaded, or one already on the PC), or None."""
-    from .helpers import find_libreoffice
-    return find_libreoffice()
-
-
-def _calibre():
-    from .books import calibre_exe
-    return calibre_exe()
-
-
 def _key(path):
     st = os.stat(path)
-    return hashlib.sha1(f"{Path(path).resolve()}|{st.st_size}|{int(st.st_mtime)}".encode("utf-8")).hexdigest()[:20]
+    return hashlib.sha1(f"{Path(path).resolve()}|{st.st_size}|{int(st.st_mtime)}|v2".encode("utf-8")).hexdigest()[:20]
 
 
 def convert_for_reading(path):
-    """-> path of a PDF/EPUB copy of `path` (made once, then reused while the file is unchanged)."""
+    """-> path of a PDF/HTML/CBZ copy of `path` (made once, then reused while the file is unchanged)."""
     path = Path(path)
     ext = path.suffix.lower()
     key = _key(path)
@@ -77,70 +65,29 @@ def convert_for_reading(path):
             raise HelperNeeded("djvulibre", "To open DjVu books the app needs the small free DjVuLibre helper "
                                             "(a one-time download).")
         return _with_djvu(dj, path, key)
-    if ext in CALIBRE_ONLY:
-        cal = _calibre()
-        if not cal:
-            raise HelperNeeded("calibre", f"To open {ext.upper().lstrip('.')} books the app needs the free Calibre helper "
-                                          "(a one-time download).")
-        return _with_calibre(cal, path, key)
-    errors = []
-    so = soffice_exe()
-    if so:
-        try:
-            return _with_soffice(so, path, key)
-        except MediaError as e:
-            errors.append(str(e))
-    cal = _calibre() if ext in CALIBRE_OK else None
-    if cal:
-        try:
-            return _with_calibre(cal, path, key)
-        except MediaError as e:
-            errors.append(str(e))
-    if errors:
-        raise MediaError(errors[-1])
-    raise HelperNeeded("libreoffice", f"To open {ext.upper().lstrip('.')} files the app needs the free LibreOffice helper "
-                                      "(a one-time download).")
+    if ext in UNSUPPORTED_BOOKS:
+        raise MediaError(f"{ext.upper().lstrip('.')} books (an old or Kindle-style format) can't be opened here. If it is not "
+                         "copy-protected, convert it to EPUB or PDF with another program first.")
+    if ext in OFFICE_EXTS:
+        return _office_to_html(path, key)
+    raise MediaError("This kind of file can't be opened here.")
 
 
-def _with_soffice(so, path, key):
-    out = Path(tempfile.mkdtemp(prefix="vg-conv-"))
-    profile = cache_dir() / "lo-profile"             # own profile: works even while you have LibreOffice open
-    try:
-        src = out / ("in" + path.suffix.lower())
-        shutil.copyfile(path, src)
-        cmd = [so, f"-env:UserInstallation={profile.resolve().as_uri()}", "--headless", "--norestore", "--convert-to", "pdf",
-               "--outdir", str(out), str(src)]
-        try:
-            subprocess.run(cmd, capture_output=True, timeout=TIMEOUT, creationflags=CREATE_NO_WINDOW)
-        except subprocess.TimeoutExpired:
-            raise MediaError("LibreOffice took too long to open this file.")
-        except OSError as e:
-            raise MediaError(f"LibreOffice could not be started ({e}).")
-        pdf = out / "in.pdf"
-        if not pdf.is_file() or pdf.stat().st_size == 0:
-            raise MediaError("LibreOffice could not read this file. It may be damaged or password-protected.")
-        dest = cache_dir() / (key + ".pdf")
-        shutil.move(str(pdf), dest)
-        return str(dest)
-    finally:
-        shutil.rmtree(out, ignore_errors=True)
-
-
-def _with_calibre(cal, path, key):
-    dest = cache_dir() / (key + ".epub")
-    try:
-        r = subprocess.run([cal, str(path), str(dest)], capture_output=True, timeout=TIMEOUT,
-                           creationflags=CREATE_NO_WINDOW)
-    except subprocess.TimeoutExpired:
-        raise MediaError("Calibre took too long to convert this file.")
-    except OSError as e:
-        raise MediaError(f"Calibre could not be started ({e}).")
-    if r.returncode != 0 or not dest.is_file() or dest.stat().st_size == 0:
-        dest.unlink(missing_ok=True)
-        out = (getattr(r, "stdout", b"") or b"") + (getattr(r, "stderr", b"") or b"")
-        if isinstance(out, bytes) and re.search(rb"DRM", out):
-            raise MediaError("This book is copy-protected (DRM), so it can't be opened here. Copy protection is not removed.")
-        raise MediaError("Calibre could not convert this file. It may be damaged or protected.")
+def _office_to_html(path, key):
+    from .docmodel import to_html
+    from .docread import read_document
+    doc = read_document(path)
+    note = ""
+    if doc.notes:
+        import html as _h
+        note = '<p><i>' + _h.escape(" ".join(doc.notes[:2])) + '</i></p>\n'
+    html = to_html(doc, title=doc.title or path.stem)
+    if note:
+        html = html.replace("<body>\n", "<body>\n" + note, 1)
+    dest = cache_dir() / (key + ".html")
+    part = dest.with_suffix(".part")
+    part.write_text(html, encoding="utf-8")
+    part.replace(dest)
     return str(dest)
 
 

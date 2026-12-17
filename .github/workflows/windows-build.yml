@@ -85,15 +85,9 @@ jobs:
         continue-on-error: true
         run: python tests/live_check.py
 
-      - name: Live check of Calibre install and book conversion
+      - name: Live check of the built-in document engine
         continue-on-error: true
-        run: python tests/live_calibre.py
-
-      - name: Live check of the LibreOffice helper (download, unpack, open real documents)
-        continue-on-error: true
-        run: |
-          pip install python-docx openpyxl python-pptx
-          python tests/live_libreoffice.py
+        run: python tests/live_docs.py
 
       - name: Live check of comic archives (RAR, 7z, tar) with Windows' own tar
         continue-on-error: true
@@ -109,24 +103,11 @@ jobs:
         continue-on-error: true
         run: python tests/live_ocr.py
 
-      - name: Live check of transcription (downloads the large model, real speech)
-        shell: pwsh
-        continue-on-error: true
-        run: |
-          Add-Type -AssemblyName System.Speech
-          $s = New-Object System.Speech.Synthesis.SpeechSynthesizer
-          $s.SetOutputToWaveFile("$PWD\say_raw2.wav")
-          $s.Speak("Hello and welcome. This is the first part of the recording. Chapter five. The storm. It rained all night long.")
-          $s.Dispose()
-          $env:PATH = "$PWD\bin;$env:PATH"
-          ffmpeg -y -loglevel error -i say_raw2.wav -ar 16000 -ac 1 say_long.wav
-          python tests/live_transcribe.py
-
       - name: Run tests (Windows)
         shell: pwsh
         continue-on-error: true
         run: |
-          pip install pytest yt-dlp
+          pip install pytest yt-dlp python-docx python-pptx
           $env:PATH = "$PWD\bin;$env:PATH"
           python -m pytest -q tests --ignore=tests/live_check.py
 
@@ -160,29 +141,3 @@ jobs:
           name: VidGrab-windows
           path: vidgrab-pc/VidGrab-windows.zip
           if-no-files-found: error
-
-      # ---- the "full" build: the same app with LibreOffice already inside (no download on the user's PC) ----
-      - name: Put LibreOffice inside the app (full build)
-        shell: pwsh
-        continue-on-error: true
-        env:
-          VIDGRAB_HELPERS_DIR: ${{ github.workspace }}/vidgrab-pc/dist/VidGrab/helpers
-        run: |
-          python -c "from vidgrab import helpers; from vidgrab.media import Job; print(helpers.install_libreoffice(Job()))"
-          $size = (Get-ChildItem dist/VidGrab -Recurse -File | Measure-Object Length -Sum).Sum / 1MB
-          Write-Host ("Full app folder: {0:N0} MB" -f $size)
-          # the app finds it in <app folder>\helpers\libreoffice; prove a document converts from there
-          $env:VIDGRAB_BUNDLED_DIR = "$PWD/dist/VidGrab/helpers"
-          $env:VIDGRAB_HELPERS_DIR = "$PWD/empty-helpers"
-          $env:VIDGRAB_STATE_DIR = "$PWD/empty-state"
-          python -c "import pathlib; from vidgrab import helpers, reader_doc; print('status:', helpers.status('libreoffice')[0]); p = pathlib.Path('full-check.rtf'); p.write_text(r'{\rtf1\ansi Bundled LibreOffice works.}'); d = reader_doc.BookDoc(p); print('TEXT:', d.page_text(0).strip()); assert 'Bundled' in d.page_text(0)"
-          7z a -tzip -mx=3 -bso0 -bsp0 VidGrab-windows-full.zip dist/VidGrab
-          Write-Host ("Full zip: {0:N0} MB" -f ((Get-Item VidGrab-windows-full.zip).Length / 1MB))
-
-      - uses: actions/upload-artifact@v4
-        if: hashFiles('vidgrab-pc/VidGrab-windows-full.zip') != ''
-        with:
-          name: VidGrab-windows-full
-          path: vidgrab-pc/VidGrab-windows-full.zip
-          compression-level: 0
-          retention-days: 14

@@ -1,0 +1,554 @@
+"""Writers: turn a document (docmodel.Doc) into EPUB, DOCX, PDF, FB2, RTF, HTML, Markdown or plain text — all built in."""
+import base64
+import datetime as _dt
+import html as _html
+import re
+import uuid
+import zipfile
+from pathlib import Path
+from xml.sax.saxutils import escape as xesc
+
+from .docmodel import (ETHIOPIC, Cell, Doc, Image, Para, Rule, Run, Table, headings, merge_runs, to_html, to_markdown, to_text)
+from .media import MediaError
+
+PAGE_SIZES = {"A5 (book)": (419.5, 595.3), "A4": (595.3, 841.9), "Letter": (612, 792), "A6 (small)": (297.6, 419.5)}
+
+
+# ------------------------------------------------------------------ EPUB
+def _chapters(doc):
+    """Split the blocks into chapters at the top heading level found (h1 if there are two or more, else h2)."""
+    levels = [b.level for b in doc.blocks if isinstance(b, Para) and b.kind == "h"]
+    if not levels:
+        return [("", doc.blocks)]
+    split = 1 if levels.count(1) >= 2 else (min(levels) if levels.count(min(levels)) >= 2 else 0)
+    if not split:
+        return [(doc.title, doc.blocks)]
+    chapters, cur, title = [], [], ""
+    for b in doc.blocks:
+        if isinstance(b, Para) and b.kind == "h" and b.level == split:
+            if cur and any(not isinstance(x, Rule) for x in cur):
+                chapters.append((title, cur))
+            cur, title = [b], b.text.strip()
+        else:
+            cur.append(b)
+    if cur:
+        chapters.append((title, cur))
+    return chapters
+
+
+def write_epub(doc, out, lang="", progress=None):
+    title = doc.title or "Untitled"
+    lang = lang or doc.lang or ("am" if any(ETHIOPIC.search(b.text) for b in doc.blocks[:60] if isinstance(b, Para)) else "en")
+    chapters = _chapters(doc)
+    images = []                                         # (name, data, mime)
+
+    def src(k, im):
+        name = f"images/img{len(images) + 1:04d}.{im.ext}"
+        images.append((name, im.data, {"png": "image/png", "jpg": "image/jpeg", "gif": "image/gif"}[im.ext]))
+        return name
+
+    pages = []
+    for k, (ct, blocks) in enumerate(chapters):
+        sub = Doc(title=ct)
+        sub.blocks = [b for b in blocks if not isinstance(b, Rule)]
+        body = to_html(sub, image_src=src, full=False)
+        pages.append((f"ch{k + 1:04d}.xhtml", ct or title, body))
+    css = ("body{font-family:serif;line-height:1.4;margin:0 1em;} h1,h2,h3{line-height:1.2;} p{margin:0.5em 0;text-align:justify;} "
+           "table{border-collapse:collapse;margin:0.6em 0;} td,th{border:1px solid #999;padding:2px 5px;vertical-align:top;} "
+           "th{background:#eee;} img{max-width:100%;} pre{white-space:pre-wrap;font-family:monospace;} blockquote{margin-left:1.5em;}")
+    uid = "urn:uuid:" + str(uuid.uuid4())
+    with zipfile.ZipFile(out, "w") as z:
+        z.writestr(zipfile.ZipInfo("mimetype"), "application/epub+zip", zipfile.ZIP_STORED)
+        z.writestr("META-INF/container.xml", '<?xml version="1.0" encoding="UTF-8"?><container version="1.0" '
+                   'xmlns="urn:oasis:names:tc:opendocument:xmlns:container"><rootfiles><rootfile full-path="OEBPS/content.opf" '
+                   'media-type="application/oebps-package+xml"/></rootfiles></container>', zipfile.ZIP_DEFLATED)
+        z.writestr("OEBPS/style.css", css, zipfile.ZIP_DEFLATED)
+        manifest = ['<item id="css" href="style.css" media-type="text/css"/>',
+                    '<item id="nav" href="nav.xhtml" media-type="application/xhtml+xml" properties="nav"/>',
+                    '<item id="ncx" href="toc.ncx" media-type="application/x-dtbncx+xml"/>']
+        spine = []
+        for k, (name, ct, body) in enumerate(pages):
+            xhtml = ('<?xml version="1.0" encoding="utf-8"?>\n<!DOCTYPE html>\n<html xmlns="http://www.w3.org/1999/xhtml" '
+                     f'xml:lang="{lang}"><head><meta charset="utf-8"/><title>{xesc(ct)}</title>'
+                     '<link rel="stylesheet" type="text/css" href="style.css"/></head><body>\n' + body + "\n</body></html>")
+            z.writestr("OEBPS/" + name, xhtml, zipfile.ZIP_DEFLATED)
+            manifest.append(f'<item id="c{k}" href="{name}" media-type="application/xhtml+xml"/>')
+            spine.append(f'<itemref idref="c{k}"/>')
+            if progress:
+                progress(0.9 * (k + 1) / len(pages), f"Chapter {k + 1} of {len(pages)}")
+        for k, (name, data, mime) in enumerate(images):
+            z.writestr("OEBPS/" + name, data, zipfile.ZIP_STORED)
+            manifest.append(f'<item id="i{k}" href="{name}" media-type="{mime}"/>')
+        nav = "".join(f'<li><a href="{n}">{xesc(ct)}</a></li>' for n, ct, _b in pages)
+        z.writestr("OEBPS/nav.xhtml", '<?xml version="1.0" encoding="utf-8"?>\n<!DOCTYPE html>\n<html '
+                   'xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><head><meta charset="utf-8"/>'
+                   f'<title>Contents</title></head><body><nav epub:type="toc" id="toc"><h1>Contents</h1><ol>{nav}</ol></nav></body></html>',
+                   zipfile.ZIP_DEFLATED)
+        navpoints = "".join(f'<navPoint id="n{k}" playOrder="{k + 1}"><navLabel><text>{xesc(ct)}</text></navLabel>'
+                            f'<content src="{n}"/></navPoint>' for k, (n, ct, _b) in enumerate(pages))
+        z.writestr("OEBPS/toc.ncx", '<?xml version="1.0" encoding="UTF-8"?><ncx xmlns="http://www.daisy.org/z3986/2005/ncx/" '
+                   f'version="2005-1"><head><meta name="dtb:uid" content="{uid}"/></head><docTitle><text>{xesc(title)}</text>'
+                   f'</docTitle><navMap>{navpoints}</navMap></ncx>', zipfile.ZIP_DEFLATED)
+        z.writestr("OEBPS/content.opf", '<?xml version="1.0" encoding="UTF-8"?><package xmlns="http://www.idpf.org/2007/opf" '
+                   f'version="3.0" unique-identifier="uid"><metadata xmlns:dc="http://purl.org/dc/elements/1.1/">'
+                   f'<dc:identifier id="uid">{uid}</dc:identifier><dc:title>{xesc(title)}</dc:title><dc:language>{lang}</dc:language>'
+                   + (f"<dc:creator>{xesc(doc.author)}</dc:creator>" if doc.author else "") +
+                   f'<meta property="dcterms:modified">{_dt.datetime.now(_dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}</meta>'
+                   f'</metadata><manifest>{"".join(manifest)}</manifest><spine toc="ncx">{"".join(spine)}</spine></package>',
+                   zipfile.ZIP_DEFLATED)
+    return str(out)
+
+
+# ------------------------------------------------------------------ DOCX
+W_NS = ('xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" '
+        'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" '
+        'xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" '
+        'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" '
+        'xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"')
+_XML_BAD = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f]")
+
+
+def _docx_run(r):
+    t = _XML_BAD.sub("", r.text)
+    if not t:
+        return ""
+    pr = ""
+    if ETHIOPIC.search(t):
+        pr += '<w:rFonts w:ascii="Nyala" w:hAnsi="Nyala" w:cs="Nyala" w:eastAsia="Nyala"/>'
+    if r.b:
+        pr += "<w:b/><w:bCs/>"
+    if r.i:
+        pr += "<w:i/><w:iCs/>"
+    if r.u:
+        pr += '<w:u w:val="single"/>'
+    if r.s:
+        pr += "<w:strike/>"
+    if r.sup:
+        pr += '<w:vertAlign w:val="superscript"/>'
+    if r.sub:
+        pr += '<w:vertAlign w:val="subscript"/>'
+    if r.link:
+        pr += '<w:rStyle w:val="Hyperlink"/>'
+    parts = re.split(r"(\n|\t)", t)
+    body = ""
+    for p in parts:
+        if p == "\n":
+            body += "<w:br/>"
+        elif p == "\t":
+            body += "<w:tab/>"
+        elif p:
+            body += f'<w:t xml:space="preserve">{xesc(p)}</w:t>'
+    return f"<w:r>{'<w:rPr>' + pr + '</w:rPr>' if pr else ''}{body}</w:r>"
+
+
+class _DocxBuilder:
+    def __init__(self):
+        self.media = []                 # (name, data)
+        self.rels = []                  # (id, type, target, external)
+        self.nums = []                  # extra numbering instances (ordered lists restart)
+        self.rid = 10
+        self.img_id = 0
+        self.num_state = None
+
+    def rel(self, typ, target, ext=False):
+        self.rid += 1
+        rid = f"rId{self.rid}"
+        self.rels.append((rid, typ, target, ext))
+        return rid
+
+    def runs(self, runs):
+        out = ""
+        for r in merge_runs(runs):
+            x = _docx_run(r)
+            if r.link and re.match(r"(https?:|mailto:)", r.link):
+                rid = self.rel("http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink", r.link, True)
+                x = f'<w:hyperlink r:id="{rid}">{x}</w:hyperlink>'
+            out += x
+        return out
+
+    def image(self, im, max_w_in=6.0):
+        self.img_id += 1
+        name = f"image{self.img_id}.{im.ext}"
+        self.media.append((name, im.data))
+        rid = self.rel("http://schemas.openxmlformats.org/officeDocument/2006/relationships/image", "media/" + name)
+        w, h = (im.width or 400), (im.height or 300)
+        wi = min(max_w_in, w / 96.0)
+        hi = wi * h / w
+        cx, cy = int(wi * 914400), int(hi * 914400)
+        alt = xesc(im.alt or "")
+        return (f'<w:p><w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="{cx}" cy="{cy}"/>'
+                f'<wp:docPr id="{self.img_id}" name="Picture {self.img_id}" descr="{alt}"/><a:graphic><a:graphicData '
+                f'uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:nvPicPr><pic:cNvPr id="{self.img_id}" '
+                f'name="{name}"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="{rid}"/><a:stretch><a:fillRect/>'
+                f'</a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{cx}" cy="{cy}"/></a:xfrm>'
+                f'<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline>'
+                f'</w:drawing></w:r></w:p>')
+
+    def blocks(self, bl, in_cell=False):
+        out = []
+        prev_li = None
+        for b in bl:
+            if isinstance(b, Para) and b.kind == "li":
+                key = (b.ordered,)
+                if prev_li is None or prev_li != key:
+                    if b.ordered:
+                        self.nums.append(len(self.nums) + 3)            # a fresh numbered list starts at 1
+                        self.num_state = self.nums[-1]
+                    else:
+                        self.num_state = 1
+                prev_li = key
+                num_id = self.num_state
+                out.append(f'<w:p><w:pPr><w:pStyle w:val="ListParagraph"/><w:numPr><w:ilvl w:val="{min(b.level, 5)}"/>'
+                           f'<w:numId w:val="{num_id}"/></w:numPr></w:pPr>{self.runs(b.runs)}</w:p>')
+                continue
+            prev_li = None
+            if isinstance(b, Para):
+                ppr = ""
+                if b.kind == "h":
+                    ppr = f'<w:pStyle w:val="Heading{max(1, min(6, b.level))}"/>'
+                elif b.kind == "quote":
+                    ppr = '<w:pStyle w:val="Quote"/>'
+                elif b.kind == "code":
+                    ppr = '<w:pStyle w:val="Code"/>'
+                if b.align in ("center", "right", "justify"):
+                    ppr += f'<w:jc w:val="{ {"justify": "both"}.get(b.align, b.align) }"/>'
+                if b.kind == "code":
+                    out.append(f'<w:p><w:pPr>{ppr}</w:pPr>{_docx_run(Run(b.text))}</w:p>')
+                else:
+                    out.append(f'<w:p>{"<w:pPr>" + ppr + "</w:pPr>" if ppr else ""}{self.runs(b.runs)}</w:p>')
+            elif isinstance(b, Table):
+                ncols = max((sum(c.colspan for c in r) for r in b.rows), default=1)
+                out.append('<w:tbl><w:tblPr><w:tblStyle w:val="TableGrid"/><w:tblW w:w="5000" w:type="pct"/>'
+                           '<w:tblBorders><w:top w:val="single" w:sz="4" w:color="999999"/><w:left w:val="single" w:sz="4" w:color="999999"/>'
+                           '<w:bottom w:val="single" w:sz="4" w:color="999999"/><w:right w:val="single" w:sz="4" w:color="999999"/>'
+                           '<w:insideH w:val="single" w:sz="4" w:color="999999"/><w:insideV w:val="single" w:sz="4" w:color="999999"/>'
+                           '</w:tblBorders></w:tblPr><w:tblGrid>' + "".join('<w:gridCol w:w="%d"/>' % (9000 // max(1, ncols))
+                                                                        for _ in range(ncols)) + "</w:tblGrid>")
+                for r in b.rows:
+                    out.append("<w:tr>")
+                    for c in r:
+                        inner = self.blocks(c.blocks, True) or "<w:p/>"
+                        if not inner.rstrip().endswith("</w:p>"):
+                            inner += "<w:p/>"
+                        span = f'<w:gridSpan w:val="{c.colspan}"/>' if c.colspan > 1 else ""
+                        shade = '<w:shd w:val="clear" w:color="auto" w:fill="EEEEEE"/>' if c.header else ""
+                        out.append(f"<w:tc><w:tcPr>{span}{shade}</w:tcPr>{inner}</w:tc>")
+                    out.append("</w:tr>")
+                out.append("</w:tbl><w:p/>" if not in_cell else "</w:tbl>")
+            elif isinstance(b, Image):
+                out.append(self.image(b))
+            elif isinstance(b, Rule):
+                out.append('<w:p><w:r><w:br w:type="page"/></w:r></w:p>' if b.page and not in_cell else
+                           '<w:p><w:pPr><w:pBdr><w:bottom w:val="single" w:sz="6" w:space="1" w:color="999999"/></w:pBdr></w:pPr></w:p>')
+        return "".join(out)
+
+
+def _docx_styles():
+    heads = ""
+    for k, (sz, before) in enumerate([(40, 360), (34, 300), (30, 260), (27, 220), (25, 200), (24, 180)], 1):
+        heads += (f'<w:style w:type="paragraph" w:styleId="Heading{k}"><w:name w:val="heading {k}"/><w:basedOn w:val="Normal"/>'
+                  f'<w:next w:val="Normal"/><w:qFormat/><w:pPr><w:keepNext/><w:spacing w:before="{before}" w:after="120"/>'
+                  f'<w:outlineLvl w:val="{k - 1}"/></w:pPr><w:rPr><w:b/><w:bCs/><w:sz w:val="{sz}"/><w:szCs w:val="{sz}"/></w:rPr></w:style>')
+    return ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+            '<w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri" w:cs="Nyala" w:eastAsia="Calibri"/>'
+            '<w:sz w:val="22"/><w:szCs w:val="22"/><w:lang w:val="en-US" w:bidi="ar-SA"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr>'
+            '<w:spacing w:after="120" w:line="264" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults>'
+            '<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:qFormat/></w:style>' + heads +
+            '<w:style w:type="paragraph" w:styleId="ListParagraph"><w:name w:val="List Paragraph"/><w:basedOn w:val="Normal"/>'
+            '<w:qFormat/><w:pPr><w:spacing w:after="40"/></w:pPr></w:style>'
+            '<w:style w:type="paragraph" w:styleId="Quote"><w:name w:val="Quote"/><w:basedOn w:val="Normal"/><w:qFormat/>'
+            '<w:pPr><w:ind w:left="720"/></w:pPr><w:rPr><w:i/></w:rPr></w:style>'
+            '<w:style w:type="paragraph" w:styleId="Code"><w:name w:val="Code"/><w:basedOn w:val="Normal"/><w:rPr>'
+            '<w:rFonts w:ascii="Consolas" w:hAnsi="Consolas"/><w:sz w:val="20"/></w:rPr></w:style>'
+            '<w:style w:type="character" w:styleId="Hyperlink"><w:name w:val="Hyperlink"/><w:rPr><w:color w:val="0563C1"/>'
+            '<w:u w:val="single"/></w:rPr></w:style>'
+            '<w:style w:type="table" w:default="1" w:styleId="TableNormal"><w:name w:val="Normal Table"/><w:tblPr><w:tblInd w:w="0" w:type="dxa"/>'
+            '<w:tblCellMar><w:top w:w="0" w:type="dxa"/><w:left w:w="108" w:type="dxa"/><w:bottom w:w="0" w:type="dxa"/>'
+            '<w:right w:w="108" w:type="dxa"/></w:tblCellMar></w:tblPr></w:style>'
+            '<w:style w:type="table" w:styleId="TableGrid"><w:name w:val="Table Grid"/><w:basedOn w:val="TableNormal"/></w:style>'
+            '</w:styles>')
+
+
+def _numbering(extra_ordered):
+    def lvls(bullet):
+        out = ""
+        for i in range(9):
+            if bullet:
+                out += (f'<w:lvl w:ilvl="{i}"><w:start w:val="1"/><w:numFmt w:val="bullet"/><w:lvlText w:val="\u2022"/>'
+                        f'<w:lvlJc w:val="left"/><w:pPr><w:ind w:left="{720 + 360 * i}" w:hanging="360"/></w:pPr></w:lvl>')
+            else:
+                fmt = ["decimal", "lowerLetter", "lowerRoman"][i % 3]
+                out += (f'<w:lvl w:ilvl="{i}"><w:start w:val="1"/><w:numFmt w:val="{fmt}"/><w:lvlText w:val="%{i + 1}."/>'
+                        f'<w:lvlJc w:val="left"/><w:pPr><w:ind w:left="{720 + 360 * i}" w:hanging="360"/></w:pPr></w:lvl>')
+        return out
+    nums = '<w:num w:numId="1"><w:abstractNumId w:val="0"/></w:num><w:num w:numId="2"><w:abstractNumId w:val="1"/></w:num>'
+    for nid in extra_ordered:
+        nums += f'<w:num w:numId="{nid}"><w:abstractNumId w:val="1"/><w:lvlOverride w:ilvl="0"><w:startOverride w:val="1"/></w:lvlOverride></w:num>'
+    return ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+            f'<w:abstractNum w:abstractNumId="0"><w:multiLevelType w:val="hybridMultilevel"/>{lvls(True)}</w:abstractNum>'
+            f'<w:abstractNum w:abstractNumId="1"><w:multiLevelType w:val="hybridMultilevel"/>{lvls(False)}</w:abstractNum>{nums}</w:numbering>')
+
+
+def write_docx(doc, out, progress=None):
+    b = _DocxBuilder()
+    body = b.blocks(doc.blocks)
+    sect = '<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="708" w:footer="708" w:gutter="0"/></w:sectPr>'
+    document = (f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document {W_NS}><w:body>{body}{sect}</w:body></w:document>')
+    rels = "".join(f'<Relationship Id="{i}" Type="{t}" Target="{xesc(tg)}"' + (' TargetMode="External"' if ext else "") + "/>"
+                   for i, t, tg, ext in b.rels)
+    rels += ('<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>'
+             '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering" Target="numbering.xml"/>')
+    exts = {n.rsplit(".", 1)[1] for n, _d in b.media}
+    ctypes = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+              '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+              '<Default Extension="xml" ContentType="application/xml"/>'
+              + "".join(f'<Default Extension="{e}" ContentType="image/{"jpeg" if e == "jpg" else e}"/>' for e in sorted(exts)) +
+              '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>'
+              '<Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>'
+              '<Override PartName="/word/numbering.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml"/>'
+              '<Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/></Types>')
+    now = _dt.datetime.now(_dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    core = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?><cp:coreProperties '
+            'xmlns:cp="http://schemas.openxmlformats.org/package/2006/metadata/core-properties" xmlns:dc="http://purl.org/dc/elements/1.1/" '
+            'xmlns:dcterms="http://purl.org/dc/terms/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">'
+            f'<dc:title>{xesc(doc.title or "")}</dc:title><dc:creator>{xesc(doc.author or "")}</dc:creator>'
+            f'<dcterms:created xsi:type="dcterms:W3CDTF">{now}</dcterms:created></cp:coreProperties>')
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("[Content_Types].xml", ctypes)
+        z.writestr("_rels/.rels", '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                   '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>'
+                   '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/></Relationships>')
+        z.writestr("docProps/core.xml", core)
+        z.writestr("word/document.xml", document)
+        z.writestr("word/styles.xml", _docx_styles())
+        z.writestr("word/numbering.xml", _numbering(b.nums))
+        z.writestr("word/_rels/document.xml.rels", '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships '
+                   f'xmlns="http://schemas.openxmlformats.org/package/2006/relationships">{rels}</Relationships>')
+        for name, data in b.media:
+            z.writestr("word/media/" + name, data)
+    return str(out)
+
+
+# ------------------------------------------------------------------ PDF
+def write_pdf(doc, out, page="A5 (book)", fontsize=11, progress=None):
+    import pymupdf
+    w, h = PAGE_SIZES.get(page, PAGE_SIZES["A5 (book)"])
+    margin = 46 if w < 450 else 60
+    mediabox = pymupdf.Rect(0, 0, w, h)
+    where = mediabox + (margin, margin, -margin, -margin)
+    images = {}
+
+    def src(k, im):
+        name = f"img{k}.{im.ext}"
+        images[name] = im.data
+        return name
+
+    body = to_html(doc, image_src=src, full=True, css=False)
+    css = (f"body{{font-family:serif;font-size:{fontsize}pt;line-height:1.35;}} h1{{font-size:{fontsize * 1.8:.1f}pt;margin:0.6em 0 0.3em;}} "
+           f"h2{{font-size:{fontsize * 1.45:.1f}pt;margin:0.6em 0 0.3em;}} h3{{font-size:{fontsize * 1.2:.1f}pt;}} "
+           "h4,h5,h6{font-size:1em;} p{margin:0 0 0.5em;} table{border-collapse:collapse;margin:0.5em 0;} "
+           "td,th{border:1px solid #888888;padding:2px 4px;vertical-align:top;font-size:0.9em;} th{background-color:#eeeeee;} "
+           "pre{font-family:monospace;font-size:0.85em;} blockquote{margin-left:1.2em;font-style:italic;} "
+           "hr.slide{page-break-before:always;border:0;height:0;}")
+    arch = pymupdf.Archive()
+    for name, data in images.items():
+        arch.add(data, name)
+    story = pymupdf.Story(html=body, user_css=css, archive=arch)
+    marks = []
+
+    def pos(position):
+        if position.heading and position.open_close & 1 and position.text:
+            marks.append((position.heading, position.text.strip(), position.page_num))
+
+    def rectfn(rect_num, filled):
+        return mediabox, where, None
+
+    tmp = Path(str(out) + ".part")
+    wr = pymupdf.DocumentWriter(str(tmp))
+    story.write(wr, rectfn, pos)
+    wr.close()
+    d = pymupdf.open(str(tmp))
+    toc, last_level = [], 0
+    for lvl, text, pno in marks:
+        lvl = max(1, min(lvl, last_level + 1)) if toc else 1
+        toc.append([lvl, text[:200], pno])
+        last_level = lvl
+    try:
+        if toc:
+            d.set_toc(toc)
+        d.set_metadata({"title": doc.title or "", "author": doc.author or ""})
+    except Exception:  # noqa: BLE001
+        pass
+    d.save(str(out), garbage=3, deflate=True)
+    d.close()
+    tmp.unlink(missing_ok=True)
+    return str(out)
+
+
+# ------------------------------------------------------------------ FB2
+def write_fb2(doc, out, progress=None):
+    parts, bins = [], []
+
+    def runs(rs):
+        s = ""
+        for r in merge_runs(rs):
+            t = xesc(_XML_BAD.sub("", r.text))
+            if r.b:
+                t = f"<strong>{t}</strong>"
+            if r.i:
+                t = f"<emphasis>{t}</emphasis>"
+            if r.s:
+                t = f"<strikethrough>{t}</strikethrough>"
+            if r.sup:
+                t = f"<sup>{t}</sup>"
+            if r.sub:
+                t = f"<sub>{t}</sub>"
+            s += t
+        return s
+
+    depth = 0
+    open_secs = 0
+    started = False
+    for b in doc.blocks:
+        if isinstance(b, Para):
+            if b.kind == "h":
+                lvl = max(1, min(b.level, 5))
+                while open_secs >= lvl:
+                    parts.append("</section>")
+                    open_secs -= 1
+                while open_secs < lvl - 1:
+                    parts.append("<section>")
+                    open_secs += 1
+                parts.append("<section>")
+                open_secs += 1
+                parts.append(f"<title><p>{xesc(b.text)}</p></title>")
+                started = True
+            elif b.kind == "li":
+                parts.append(f"<p>{'• ' if not b.ordered else ''}{runs(b.runs)}</p>")
+            elif b.text.strip():
+                if not started:
+                    parts.append("<section>")
+                    open_secs += 1
+                    started = True
+                parts.append(f"<p>{runs(b.runs)}</p>")
+            else:
+                parts.append("<empty-line/>")
+        elif isinstance(b, Table):
+            if not started:
+                parts.append("<section>")
+                open_secs += 1
+                started = True
+            rows = "".join("<tr>" + "".join(f'<{"th" if c.header else "td"}>{xesc(c.text)}</{"th" if c.header else "td"}>' for c in r) + "</tr>"
+                           for r in b.rows)
+            parts.append(f"<table>{rows}</table>")
+        elif isinstance(b, Image):
+            bid = f"img{len(bins) + 1}.{b.ext}"
+            bins.append((bid, b))
+            if not started:
+                parts.append("<section>")
+                open_secs += 1
+                started = True
+            parts.append(f'<image xmlns:l="http://www.w3.org/1999/xlink" l:href="#{bid}"/>')
+    while open_secs > 0:
+        parts.append("</section>")
+        open_secs -= 1
+    author = xesc(doc.author or "Unknown").split(" ", 1)
+    first, last = (author[0], author[1]) if len(author) > 1 else (author[0], "")
+    xml = ('<?xml version="1.0" encoding="utf-8"?><FictionBook xmlns="http://www.gribuser.ru/xml/fictionbook/2.0">'
+           f'<description><title-info><genre>prose</genre><author><first-name>{first}</first-name><last-name>{last}</last-name></author>'
+           f'<book-title>{xesc(doc.title or "Untitled")}</book-title><lang>{xesc(doc.lang or "en")}</lang></title-info></description>'
+           f'<body>{"".join(parts)}</body>'
+           + "".join(f'<binary id="{i}" content-type="image/{"jpeg" if im.ext == "jpg" else im.ext}">{base64.b64encode(im.data).decode()}</binary>'
+                     for i, im in bins) + "</FictionBook>")
+    Path(out).write_text(xml, encoding="utf-8")
+    return str(out)
+
+
+# ------------------------------------------------------------------ RTF
+def _rtf_text(t):
+    out = []
+    for ch in t:
+        o = ord(ch)
+        if ch in "\\{}":
+            out.append("\\" + ch)
+        elif ch == "\n":
+            out.append("\\line ")
+        elif ch == "\t":
+            out.append("\\tab ")
+        elif o < 128 and (o >= 32):
+            out.append(ch)
+        elif o >= 128:
+            u = o if o < 32768 else o - 65536
+            if o > 0xFFFF:
+                hi = 0xD800 + ((o - 0x10000) >> 10)
+                lo = 0xDC00 + ((o - 0x10000) & 0x3FF)
+                out.append(f"\\u{hi - 65536}?\\u{lo - 65536}?")
+            else:
+                out.append(f"\\u{u}?")
+    return "".join(out)
+
+
+def write_rtf(doc, out, progress=None):
+    parts = ["{\\rtf1\\ansi\\ansicpg1252\\deff0{\\fonttbl{\\f0\\froman Times New Roman;}{\\f1\\fnil Nyala;}}\\uc1\n"]
+
+    def runs(rs):
+        s = ""
+        for r in merge_runs(rs):
+            t = _rtf_text(r.text)
+            if not t:
+                continue
+            st = ("\\b " if r.b else "") + ("\\i " if r.i else "") + ("\\ul " if r.u else "") + ("\\strike " if r.s else "")
+            en = ("\\strike0 " if r.s else "") + ("\\ulnone " if r.u else "") + ("\\i0 " if r.i else "") + ("\\b0 " if r.b else "")
+            s += "{" + st + t + "}" if st else t
+        return s
+
+    for b in doc.blocks:
+        if isinstance(b, Para):
+            if b.kind == "h":
+                size = {1: 40, 2: 34, 3: 30}.get(b.level, 26)
+                parts.append(f"\\pard\\sb240\\sa120\\keepn{{\\b\\fs{size} {_rtf_text(b.text)}}}\\par\n")
+            elif b.kind == "li":
+                bullet = "" if b.ordered else "\\bullet "
+                parts.append(f"\\pard\\li{720 + 360 * b.level}\\fi-360 {bullet}\\tab {runs(b.runs)}\\par\n")
+            elif b.kind == "code":
+                parts.append("\\pard{\\f0\\fs20 " + _rtf_text(b.text).replace("\\line ", "\\line ") + "}\\par\n")
+            else:
+                al = {"center": "\\qc", "right": "\\qr", "justify": "\\qj"}.get(b.align, "")
+                parts.append(f"\\pard{al}\\sa120 {runs(b.runs)}\\par\n")
+        elif isinstance(b, Table):
+            for r in b.rows:
+                total = 0
+                parts.append("\\trowd\\trgaph108")
+                ncol = sum(c.colspan for c in r) or 1
+                for c in r:
+                    total += 9000 * c.colspan // ncol
+                    parts.append(f"\\clbrdrt\\brdrs\\clbrdrl\\brdrs\\clbrdrb\\brdrs\\clbrdrr\\brdrs\\cellx{total}")
+                for c in r:
+                    parts.append(f"\\pard\\intbl {_rtf_text(c.text)}\\cell")
+                parts.append("\\row\n")
+            parts.append("\\pard\\par\n")
+        elif isinstance(b, Rule):
+            parts.append("\\page\n" if b.page else "\\pard\\brdrb\\brdrs\\brdrw10\\par\n")
+    parts.append("}")
+    Path(out).write_bytes("".join(parts).encode("ascii", "replace"))
+    return str(out)
+
+
+# ------------------------------------------------------------------ text-like
+def write_txt(doc, out, progress=None):
+    Path(out).write_text(to_text(doc), encoding="utf-8")
+    return str(out)
+
+
+def write_md(doc, out, progress=None):
+    Path(out).write_text(to_markdown(doc), encoding="utf-8")
+    return str(out)
+
+
+def write_html(doc, out, progress=None):
+    Path(out).write_text(to_html(doc), encoding="utf-8")
+    return str(out)
+
+
+WRITERS = {"epub": write_epub, "docx": write_docx, "pdf": write_pdf, "fb2": write_fb2, "rtf": write_rtf, "txt": write_txt,
+           "md": write_md, "html": write_html}

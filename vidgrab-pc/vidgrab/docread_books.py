@@ -1,0 +1,799 @@
+"""Readers for books and web pages: HTML, EPUB, FB2, plain text, Markdown, and PDF (recovering headings and paragraphs)."""
+import html as _html
+import posixpath
+import re
+import zipfile
+import xml.etree.ElementTree as ET
+from collections import Counter
+from html.parser import HTMLParser
+from pathlib import Path
+from urllib.parse import unquote
+
+from .docmodel import Cell, Doc, Image, Para, Rule, Run, Table, clean, make_image, merge_runs
+from .media import MediaError
+
+BLOCK_TAGS = {"p", "div", "section", "article", "header", "footer", "aside", "main", "nav", "figure", "figcaption", "dd", "dt",
+              "dl", "address", "details", "summary", "center", "form", "fieldset", "caption"}
+SKIP_TAGS = {"script", "style", "head", "title", "noscript", "svg", "template", "audio", "video", "iframe", "object", "button",
+             "select", "textarea"}
+VOID = {"br", "hr", "img", "meta", "link", "input", "col", "wbr", "source", "area", "base"}
+
+
+class _Html(HTMLParser):
+    def __init__(self, resolver=None):
+        super().__init__(convert_charrefs=True)
+        self.resolver = resolver
+        self.doc = Doc()
+        self.out = self.doc.blocks              # where finished blocks go (swaps inside table cells)
+        self.runs = []
+        self.fmt = Counter()
+        self.links = []
+        self.lists = []                          # [ordered, depth]
+        self.skip = 0
+        self.pre = 0
+        self.kind = None                         # (kind, level, ordered) of the paragraph being built
+        self.tables = []
+        self.in_title = False
+        self.title = ""
+        self.quote = 0
+
+    # --- paragraph handling
+    def flush(self, force_kind=None):
+        rs = merge_runs(self.runs)
+        self.runs = []
+        text = "".join(r.text for r in rs)
+        kind, level, ordered = self.kind or ("p", 1, False)
+        self.kind = None
+        if not text.strip():
+            return
+        if kind == "p" and self.quote:
+            kind = "quote"
+        if kind == "h":
+            for r in rs:
+                r.b = False
+        if kind == "pre":
+            self.out.append(Para([Run(text.strip("\n"))], "code"))
+            return
+        if kind != "pre":
+            first = rs[0]
+            first.text = first.text.lstrip()
+            rs[-1].text = rs[-1].text.rstrip()
+            rs = [r for r in rs if r.text]
+        self.out.append(Para(rs, kind, level, ordered))
+
+    def add_text(self, t):
+        if not t or self.skip:
+            return
+        if self.in_title:
+            self.title += t
+            return
+        if not self.pre:
+            t = re.sub(r"[ \t\r\n\f]+", " ", t)
+            if not self.runs and t.strip() == "":
+                return
+            if self.runs and self.runs[-1].text.endswith(" ") and t.startswith(" "):
+                t = t[1:]
+        f = self.fmt
+        self.runs.append(Run(clean(t), f["b"] > 0, f["i"] > 0, f["u"] > 0, f["s"] > 0, f["sup"] > 0, f["sub"] > 0,
+                             self.links[-1] if self.links else ""))
+
+    def handle_data(self, data):
+        self.add_text(data)
+
+    def handle_startendtag(self, tag, attrs):
+        self.handle_starttag(tag, attrs)
+        if tag not in VOID:
+            self.handle_endtag(tag)
+
+    def handle_starttag(self, tag, attrs):
+        a = dict(attrs)
+        if tag == "title":
+            self.in_title = True
+            return
+        if tag in SKIP_TAGS:
+            if tag not in VOID:
+                self.skip += 1
+            return
+        if self.skip:
+            return
+        if tag in ("b", "strong"):
+            self.fmt["b"] += 1
+        elif tag in ("i", "em", "cite", "dfn", "var"):
+            self.fmt["i"] += 1
+        elif tag in ("u", "ins"):
+            self.fmt["u"] += 1
+        elif tag in ("s", "strike", "del"):
+            self.fmt["s"] += 1
+        elif tag == "sup":
+            self.fmt["sup"] += 1
+        elif tag == "sub":
+            self.fmt["sub"] += 1
+        elif tag == "a":
+            self.links.append(a.get("href") or "")
+        elif tag == "br":
+            self.add_text("\n") if not self.pre else self.add_text("\n")
+        elif tag == "hr":
+            self.flush()
+            self.out.append(Rule(False))
+        elif re.fullmatch(r"h[1-6]", tag):
+            self.flush()
+            self.kind = ("h", int(tag[1]), False)
+        elif tag in ("ul", "ol"):
+            self.flush()
+            self.lists.append(tag == "ol")
+        elif tag == "li":
+            self.flush()
+            self.kind = ("li", max(0, len(self.lists) - 1), bool(self.lists and self.lists[-1]))
+        elif tag == "pre":
+            self.flush()
+            self.pre += 1
+            self.kind = ("pre", 1, False)
+        elif tag == "blockquote":
+            self.flush()
+            self.quote += 1
+        elif tag == "table":
+            self.flush()
+            self.tables.append({"rows": [], "row": None, "cell": None, "saved": self.out, "header": False})
+        elif tag == "tr" and self.tables:
+            self._end_cell()
+            t = self.tables[-1]
+            if t["row"]:
+                t["rows"].append(t["row"])
+            t["row"] = []
+        elif tag in ("td", "th") and self.tables:
+            self.flush()
+            self._end_cell()
+            t = self.tables[-1]
+            if t["row"] is None:
+                t["row"] = []
+            span = a.get("colspan", "1")
+            t["cell"] = Cell([], int(span) if span.isdigit() and 0 < int(span) < 50 else 1, tag == "th")
+            self.out = t["cell"].blocks
+        elif tag == "img":
+            self.flush()
+            src = a.get("src") or ""
+            data = None
+            if self.resolver:
+                try:
+                    data = self.resolver(src)
+                except Exception:  # noqa: BLE001
+                    data = None
+            if data:
+                im = make_image(data, a.get("alt") or "")
+                if im:
+                    self.out.append(im)
+        elif tag in BLOCK_TAGS:
+            self.flush()
+
+    def _end_cell(self):
+        if not self.tables:
+            return
+        t = self.tables[-1]
+        if t["cell"] is not None:
+            self.flush()
+            c = t["cell"]
+            if not c.blocks:
+                c.blocks.append(Para([Run("")]))
+            t["row"].append(c)
+            t["cell"] = None
+            self.out = t["saved"]
+
+    def handle_endtag(self, tag):
+        if tag == "title":
+            self.in_title = False
+            return
+        if tag in SKIP_TAGS:
+            if self.skip and tag not in VOID:
+                self.skip -= 1
+            return
+        if self.skip:
+            return
+        if tag in ("b", "strong"):
+            self.fmt["b"] = max(0, self.fmt["b"] - 1)
+        elif tag in ("i", "em", "cite", "dfn", "var"):
+            self.fmt["i"] = max(0, self.fmt["i"] - 1)
+        elif tag in ("u", "ins"):
+            self.fmt["u"] = max(0, self.fmt["u"] - 1)
+        elif tag in ("s", "strike", "del"):
+            self.fmt["s"] = max(0, self.fmt["s"] - 1)
+        elif tag == "sup":
+            self.fmt["sup"] = max(0, self.fmt["sup"] - 1)
+        elif tag == "sub":
+            self.fmt["sub"] = max(0, self.fmt["sub"] - 1)
+        elif tag == "a":
+            if self.links:
+                self.links.pop()
+        elif re.fullmatch(r"h[1-6]", tag) or tag in ("li", "pre", "p") or tag in BLOCK_TAGS:
+            self.flush()
+            if tag == "pre":
+                self.pre = max(0, self.pre - 1)
+        elif tag in ("ul", "ol"):
+            self.flush()
+            if self.lists:
+                self.lists.pop()
+        elif tag == "blockquote":
+            self.flush()
+            self.quote = max(0, self.quote - 1)
+        elif tag in ("td", "th"):
+            self._end_cell()
+        elif tag == "tr":
+            self._end_cell()
+            if self.tables and self.tables[-1]["row"] is not None:
+                self.tables[-1]["rows"].append(self.tables[-1]["row"])
+                self.tables[-1]["row"] = None
+        elif tag == "table" and self.tables:
+            self._end_cell()
+            t = self.tables.pop()
+            if t["row"]:
+                t["rows"].append(t["row"])
+            self.out = t["saved"]
+            rows = [r for r in t["rows"] if r]
+            if rows:
+                if not any(c.header for c in rows[0]) and len(rows) > 1 and all(c.text for c in rows[0]) \
+                        and all(not isinstance(b, Image) for c in rows[0] for b in c.blocks):
+                    pass                                  # keep it as the page wrote it
+                self.out.append(Table(rows))
+
+    def finish(self):
+        while self.tables:
+            self.handle_endtag("table")
+        self.flush()
+        return self.doc
+
+
+def html_to_doc(text, resolver=None):
+    p = _Html(resolver)
+    try:
+        p.feed(text)
+        p.close()
+    except Exception:  # noqa: BLE001
+        pass
+    d = p.finish()
+    d.title = p.title.strip()
+    return d
+
+
+def _decode(raw):
+    if raw.startswith(b"\xef\xbb\xbf"):
+        return raw[3:].decode("utf-8", "replace")
+    if raw.startswith((b"\xff\xfe", b"\xfe\xff")):
+        return raw.decode("utf-16", "replace")
+    m = re.search(rb'charset=["\']?([A-Za-z0-9_-]+)', raw[:3000]) or re.search(rb'encoding=["\']([A-Za-z0-9_-]+)', raw[:200])
+    for enc in ([m.group(1).decode("ascii")] if m else []) + ["utf-8", "cp1252"]:
+        try:
+            return raw.decode(enc)
+        except (UnicodeError, LookupError):
+            continue
+    return raw.decode("utf-8", "replace")
+
+
+def read_html(path):
+    p = Path(path)
+    raw = p.read_bytes()
+    base = p.parent
+
+    def resolve(src):
+        if src.startswith("data:"):
+            import base64
+            m = re.match(r"data:[^;,]*(;base64)?,(.*)", src, re.S)
+            if m:
+                return base64.b64decode(m.group(2)) if m.group(1) else unquote(m.group(2)).encode("latin-1")
+            return None
+        if re.match(r"[a-z]+:", src):
+            return None
+        f = (base / unquote(src.split("#")[0].split("?")[0])).resolve()
+        return f.read_bytes() if f.is_file() and f.stat().st_size < 15_000_000 else None
+
+    d = html_to_doc(_decode(raw), resolve)
+    return d
+
+
+# ------------------------------------------------------------------ EPUB
+def read_epub(path):
+    try:
+        z = zipfile.ZipFile(path)
+    except zipfile.BadZipFile:
+        raise MediaError("This e-book is damaged.")
+    names = z.namelist()
+    if "META-INF/encryption.xml" in names:
+        enc = z.read("META-INF/encryption.xml")
+        if b"EncryptedData" in enc and (b"adobe" in enc.lower() or b"ns.adobe.com" in enc or b"idpf.org/2008/embedding" not in enc):
+            # font obfuscation is fine; real content encryption (DRM) is not
+            if b"http://www.idpf.org/2008/embedding" not in enc and b"fontobfuscation" not in enc:
+                raise MediaError("This book is copy-protected (DRM). Copy protection is not removed, so it can't be opened here.")
+    try:
+        cont = ET.fromstring(z.read("META-INF/container.xml"))
+        rootfile = next(e for e in cont.iter() if e.tag.endswith("rootfile")).get("full-path")
+        opf = ET.fromstring(z.read(rootfile))
+    except (KeyError, StopIteration, ET.ParseError):
+        raise MediaError("This does not look like a valid e-book.")
+    base = posixpath.dirname(rootfile)
+    manifest = {}
+    for it in opf.iter():
+        if it.tag.endswith("}item"):
+            manifest[it.get("id")] = (posixpath.normpath(posixpath.join(base, unquote(it.get("href", "")))), it.get("media-type", ""))
+    spine = [manifest[r.get("idref")] for r in opf.iter() if r.tag.endswith("}itemref") and r.get("idref") in manifest]
+    doc = Doc()
+    for e in opf.iter():
+        if e.tag.endswith("}title") and e.text and not doc.title:
+            doc.title = e.text.strip()
+        elif e.tag.endswith("}creator") and e.text and not doc.author:
+            doc.author = e.text.strip()
+        elif e.tag.endswith("}language") and e.text and not doc.lang:
+            doc.lang = e.text.strip()
+    first = True
+    total = 0
+    for part, mt in spine:
+        if "html" not in mt and not part.lower().endswith((".xhtml", ".html", ".htm")):
+            continue
+        try:
+            text = _decode(z.read(part))
+        except KeyError:
+            continue
+        pdir = posixpath.dirname(part)
+
+        def resolve(src, pdir=pdir):
+            if src.startswith("data:") or re.match(r"[a-z]+:", src):
+                return None
+            f = posixpath.normpath(posixpath.join(pdir, unquote(src.split("#")[0])))
+            try:
+                if z.getinfo(f).file_size > 15_000_000:
+                    return None
+                return z.read(f)
+            except KeyError:
+                return None
+
+        sub = html_to_doc(text, resolve)
+        if not sub.blocks:
+            continue
+        if not first:
+            doc.blocks.append(Rule(True))
+        doc.blocks.extend(sub.blocks)
+        first = False
+        total += len(sub.blocks)
+    if not doc.blocks:
+        raise MediaError("There is no readable text in this e-book.")
+    return doc
+
+
+# ------------------------------------------------------------------ FB2
+def read_fb2(path):
+    p = Path(path)
+    raw = p.read_bytes()
+    if p.suffix.lower() == ".fbz" or raw[:2] == b"PK":
+        z = zipfile.ZipFile(path)
+        raw = z.read(next(n for n in z.namelist() if n.lower().endswith(".fb2")))
+    try:
+        root = ET.fromstring(raw)
+    except ET.ParseError:
+        raise MediaError("This FictionBook file is damaged.")
+
+    def loc(e):
+        return e.tag.split("}")[-1]
+
+    bins = {}
+    for b in root:
+        if loc(b) == "binary":
+            import base64
+            try:
+                bins[b.get("id")] = base64.b64decode(b.text or "")
+            except Exception:  # noqa: BLE001
+                pass
+    doc = Doc()
+    desc = next((e for e in root if loc(e) == "description"), None)
+    if desc is not None:
+        for e in desc.iter():
+            if loc(e) == "book-title" and e.text:
+                doc.title = e.text.strip()
+            elif loc(e) == "author":
+                nm = " ".join((x.text or "").strip() for x in e if loc(x) in ("first-name", "last-name") and x.text)
+                doc.author = doc.author or nm
+            elif loc(e) == "lang" and e.text:
+                doc.lang = e.text.strip()
+
+    def runs_of(e, st=None, out=None):
+        st = st or {}
+        out = [] if out is None else out
+        if e.text:
+            out.append(Run(clean(e.text), **st))
+        for c in e:
+            n = loc(c)
+            s2 = dict(st)
+            if n in ("strong",):
+                s2["b"] = True
+            elif n in ("emphasis", "cite"):
+                s2["i"] = True
+            elif n == "strikethrough":
+                s2["s"] = True
+            elif n == "sup":
+                s2["sup"] = True
+            elif n == "sub":
+                s2["sub"] = True
+            if n == "a":
+                s2["link"] = c.get("{http://www.w3.org/1999/xlink}href") or c.get("href") or ""
+                if not s2["link"].startswith("http"):
+                    s2["link"] = ""
+            if n != "image":
+                runs_of(c, s2, out)
+            if c.tail:
+                out.append(Run(clean(c.tail), **st))
+        return out
+
+    def section(sec, depth):
+        for c in sec:
+            n = loc(c)
+            if n == "title":
+                txt = " ".join(" ".join(("".join(x.itertext())).split()) for x in c if loc(x) == "p").strip() or " ".join("".join(c.itertext()).split())
+                if txt:
+                    doc.add(Para([Run(txt)], "h", min(depth, 6)))
+            elif n == "section":
+                section(c, depth + 1)
+            elif n in ("p", "subtitle", "text-author"):
+                rs = merge_runs(runs_of(c))
+                if "".join(r.text for r in rs).strip():
+                    if n == "subtitle":
+                        for r in rs:
+                            r.b = True
+                    doc.add(Para(rs, "p"))
+            elif n == "empty-line":
+                pass
+            elif n in ("poem", "cite", "stanza"):
+                section(c, depth)
+            elif n == "v":
+                rs = merge_runs(runs_of(c))
+                doc.add(Para(rs, "p"))
+            elif n == "epigraph":
+                section(c, depth)
+            elif n == "image":
+                href = c.get("{http://www.w3.org/1999/xlink}href") or c.get("href") or ""
+                data = bins.get(href.lstrip("#"))
+                if data:
+                    im = make_image(data)
+                    if im:
+                        doc.add(im)
+            elif n == "table":
+                rows = []
+                for tr in c:
+                    cells = [Cell([Para(merge_runs(runs_of(td)))], 1, loc(td) == "th") for td in tr]
+                    if cells:
+                        rows.append(cells)
+                if rows:
+                    doc.add(Table(rows))
+
+    for body in root:
+        if loc(body) == "body" and body.get("name") != "notes":
+            section(body, 1)
+    if not doc.blocks:
+        raise MediaError("There is no readable text in this FictionBook file.")
+    return doc
+
+
+# ------------------------------------------------------------------ plain text and Markdown
+def _inline_md(text):
+    runs = []
+    pos = 0
+    pat = re.compile(r"(\*\*\*(.+?)\*\*\*)|(\*\*(.+?)\*\*)|(__(.+?)__)|(\*(?!\s)(.+?)(?<!\s)\*)|(_(?!\s)(.+?)(?<!\s)_)|(~~(.+?)~~)|"
+                     r"(`([^`]+)`)|(\[([^\]]+)\]\(([^)\s]+)[^)]*\))")
+    for m in pat.finditer(text):
+        if m.start() > pos:
+            runs.append(Run(text[pos:m.start()]))
+        if m.group(2):
+            runs.append(Run(m.group(2), b=True, i=True))
+        elif m.group(4) or m.group(6):
+            runs.append(Run(m.group(4) or m.group(6), b=True))
+        elif m.group(8) or m.group(10):
+            runs.append(Run(m.group(8) or m.group(10), i=True))
+        elif m.group(12):
+            runs.append(Run(m.group(12), s=True))
+        elif m.group(14):
+            runs.append(Run(m.group(14)))
+        elif m.group(16):
+            runs.append(Run(m.group(16), link=m.group(17)))
+        pos = m.end()
+    if pos < len(text):
+        runs.append(Run(text[pos:]))
+    return merge_runs(runs) or [Run(text)]
+
+
+def read_markdown(path):
+    text = _decode(Path(path).read_bytes()).replace("\r\n", "\n").replace("\r", "\n")
+    doc = Doc()
+    lines = text.split("\n")
+    i = 0
+    para_buf = []
+
+    def flush():
+        if para_buf:
+            doc.add(Para(_inline_md(" ".join(s.strip() for s in para_buf))))
+            para_buf.clear()
+
+    while i < len(lines):
+        ln = lines[i]
+        if ln.strip().startswith("```"):
+            flush()
+            i += 1
+            code = []
+            while i < len(lines) and not lines[i].strip().startswith("```"):
+                code.append(lines[i])
+                i += 1
+            doc.add(Para([Run("\n".join(code))], "code"))
+            i += 1
+            continue
+        m = re.match(r"^(#{1,6})\s+(.*?)\s*#*\s*$", ln)
+        if m:
+            flush()
+            doc.add(Para(_inline_md(m.group(2)), "h", len(m.group(1))))
+        elif i + 1 < len(lines) and ln.strip() and re.match(r"^=+\s*$", lines[i + 1]):
+            flush()
+            doc.add(Para(_inline_md(ln.strip()), "h", 1))
+            i += 1
+        elif i + 1 < len(lines) and ln.strip() and re.match(r"^-{2,}\s*$", lines[i + 1]) and not para_buf:
+            flush()
+            doc.add(Para(_inline_md(ln.strip()), "h", 2))
+            i += 1
+        elif re.match(r"^\s*([-*+])\s+", ln) or re.match(r"^\s*\d+[.)]\s+", ln):
+            flush()
+            ind = len(ln) - len(ln.lstrip())
+            ordered = bool(re.match(r"^\s*\d+[.)]", ln))
+            body = re.sub(r"^\s*(?:[-*+]|\d+[.)])\s+", "", ln)
+            doc.add(Para(_inline_md(body), "li", min(ind // 2, 5), ordered))
+        elif re.match(r"^\s*(-{3,}|\*{3,}|_{3,})\s*$", ln):
+            flush()
+            doc.add(Rule(False))
+        elif ln.strip().startswith(">"):
+            flush()
+            doc.add(Para(_inline_md(ln.strip().lstrip(">").strip()), "quote"))
+        elif "|" in ln and i + 1 < len(lines) and re.match(r"^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$", lines[i + 1]):
+            flush()
+            rows = []
+            hdr = [c.strip() for c in ln.strip().strip("|").split("|")]
+            rows.append([Cell([Para(_inline_md(c))], 1, True) for c in hdr])
+            i += 2
+            while i < len(lines) and "|" in lines[i] and lines[i].strip():
+                rows.append([Cell([Para(_inline_md(c.strip()))]) for c in lines[i].strip().strip("|").split("|")])
+                i += 1
+            doc.add(Table(rows))
+            continue
+        elif not ln.strip():
+            flush()
+        else:
+            para_buf.append(ln)
+        i += 1
+    flush()
+    if not doc.blocks:
+        raise MediaError("This file has no text in it.")
+    return doc
+
+
+def read_text(path):
+    raw = Path(path).read_bytes()
+    text = _decode(raw).replace("\r\n", "\n").replace("\r", "\n")
+    doc = Doc()
+    blocks = [b for b in re.split(r"\n\s*\n", text) if b.strip()]
+    for b in blocks:
+        lines = [ln.rstrip() for ln in b.split("\n")]
+        avg = sum(len(l) for l in lines) / max(1, len(lines))
+        # hard-wrapped lines (about the same length, no list marks) are joined; short lines (poems, lists) are kept
+        if len(lines) > 1 and avg > 45 and not any(re.match(r"\s*([-*\u2022]|\d+[.)])\s", l) for l in lines):
+            doc.add(Para([Run(clean(" ".join(l.strip() for l in lines)))]))
+        elif len(lines) > 1:
+            doc.add(Para([Run(clean("\n".join(lines)))]))
+        else:
+            doc.add(Para([Run(clean(lines[0].strip()))]))
+    if not doc.blocks:
+        raise MediaError("This file has no text in it.")
+    return doc
+
+
+# ------------------------------------------------------------------ PDF (and anything MuPDF can open page by page)
+def _norm_hf(t):
+    return re.sub(r"\d+", "#", re.sub(r"\s+", " ", t.strip().lower()))
+
+
+def read_pdf(path, progress=None, max_pages=None, pages=None, password=None, layout=None):
+    """Rebuild paragraphs and headings from a PDF (or MOBI/XPS/CBZ laid out as pages).  Best effort: a PDF stores where
+    letters sit, not paragraphs, so complicated layouts come out simpler."""
+    import pymupdf
+    try:
+        src = pymupdf.open(str(path))
+    except Exception:
+        raise MediaError("This file can't be opened. It may be damaged, or protected by DRM (copy protection), which is not removed.")
+    if src.needs_pass and not (password and src.authenticate(password)):
+        raise MediaError("This file is password-protected.")
+    if src.is_reflowable:
+        src.layout(rect=pymupdf.paper_rect("a5"), fontsize=11)
+    n = src.page_count
+    rng = list(range(n)) if pages is None else [p for p in pages if 0 <= p < n]
+    if max_pages:
+        rng = rng[:max_pages]
+    doc = Doc()
+    md = src.metadata or {}
+    doc.title = (md.get("title") or "").strip()
+    doc.author = (md.get("author") or "").strip()
+    # pass 1: collect lines with sizes
+    pages_lines, sizes, hf_count = [], Counter(), Counter()
+    toc = src.get_toc() if src.is_pdf or True else []
+    toc_titles = {re.sub(r"\s+", " ", t[1]).strip().lower(): min(t[0], 6) for t in toc if t[1].strip()}
+    for k, pn in enumerate(rng):
+        pg = src.load_page(pn)
+        d = pg.get_text("dict", flags=pymupdf.TEXT_PRESERVE_WHITESPACE | pymupdf.TEXT_PRESERVE_IMAGES)
+        H = pg.rect.height
+        blocks = []
+        for b in d["blocks"]:
+            if b["type"] == 0:
+                lines = []
+                for ln in b["lines"]:
+                    spans = [s for s in ln["spans"] if s["text"].strip() or s["text"]]
+                    txt = "".join(s["text"] for s in spans)
+                    if not txt.strip():
+                        continue
+                    big = max(spans, key=lambda s: len(s["text"]))
+                    lines.append({"spans": spans, "text": txt, "size": round(big["size"], 1), "bbox": ln["bbox"],
+                                  "bold": bool(big["flags"] & 16) or "bold" in big["font"].lower()})
+                    for s in spans:
+                        sizes[round(s["size"], 1)] += len(s["text"].strip())
+                if lines:
+                    blocks.append(("t", b["bbox"], lines))
+            elif b["type"] == 1 and b.get("image"):
+                blocks.append(("i", b["bbox"], b))
+        seen_x = set()
+        for info in pg.get_image_info(xrefs=True):
+            xr = info.get("xref") or 0
+            bb = info["bbox"]
+            if xr <= 0 or (xr, round(bb[1])) in seen_x:
+                continue
+            seen_x.add((xr, round(bb[1])))
+            try:
+                data = src.extract_image(xr)["image"]
+            except Exception:  # noqa: BLE001
+                continue
+            pos = next((i for i, bk in enumerate(blocks) if bk[1][1] >= bb[1]), len(blocks))
+            blocks.insert(pos, ("i", bb, {"image": data}))
+        for kind, bbox, payload in blocks:
+            if kind == "t" and (bbox[3] < H * 0.07 or bbox[1] > H * 0.93):
+                hf_count[_norm_hf(" ".join(l["text"] for l in payload))] += 1
+        pages_lines.append((pg, blocks, pg.rect))
+        if progress and k % 5 == 0:
+            progress(0.45 * (k + 1) / len(rng), f"Reading page {k + 1} of {len(rng)}")
+    body_size = sizes.most_common(1)[0][0] if sizes else 11.0
+    heading_sizes = sorted({s for s, c in sizes.items() if s >= body_size * 1.22 and c > 3}, reverse=True)[:4]
+    hf_min = max(3, int(len(rng) * 0.4))
+    prev_open = None
+    emit = []
+    for k, (pg, blocks, rect) in enumerate(pages_lines):
+        H = rect.height
+        text_words = sum(len(l["text"].split()) for kd, bb, pl in blocks if kd == "t" for l in pl)
+        for kind, bbox, payload in blocks:
+            if kind == "i":
+                w, h = bbox[2] - bbox[0], bbox[3] - bbox[1]
+                if w < 40 or h < 40:
+                    continue
+                if text_words > 12 and w * h > 0.7 * rect.width * rect.height:
+                    continue                                    # the page picture under an invisible OCR text layer
+                im = make_image(payload["image"])
+                if im:
+                    emit.append(("img", im))
+                continue
+            txt_all = " ".join(l["text"] for l in payload).strip()
+            near_edge = bbox[3] < H * 0.07 or bbox[1] > H * 0.93
+            if near_edge and (hf_count[_norm_hf(txt_all)] >= hf_min or re.fullmatch(r"[\s\-–—]*\d{1,4}[\s\-–—]*|page\s+\d+(\s+of\s+\d+)?", txt_all.lower())):
+                continue
+            # lines of this block -> paragraphs
+            cur = []
+            for ln in payload:
+                head = 0
+                tl = re.sub(r"\s+", " ", ln["text"]).strip().lower()
+                if tl in toc_titles:
+                    head = toc_titles[tl]
+                elif heading_sizes and ln["size"] in heading_sizes and len(ln["text"]) < 160:
+                    head = heading_sizes.index(ln["size"]) + 1
+                li = re.match(r"^\s*([\u2022\u25cf\u25aa\u25e6\u2023\-\u2013*]|\d{1,3}[.)])\s+", ln["text"])
+                if head:
+                    if cur:
+                        emit.append(("p", cur))
+                        cur = []
+                    if emit and emit[-1][0] == "h" and emit[-1][1] == head and ln["size"] == emit[-1][3]:
+                        emit[-1] = ("h", head, emit[-1][2] + " " + re.sub(r"\s+", " ", ln["text"]).strip(), ln["size"])
+                    else:
+                        emit.append(("h", head, re.sub(r"\s+", " ", ln["text"]).strip(), ln["size"]))
+                elif li:
+                    if cur:
+                        emit.append(("p", cur))
+                        cur = []
+                    ordered = bool(re.match(r"^\s*\d", ln["text"]))
+                    emit.append(("li", ln, ordered, li.end()))
+                else:
+                    cur.append(ln)
+            if cur:
+                emit.append(("p", cur))
+        emit.append(("pagebreak",))
+        if progress:
+            progress(0.45 + 0.5 * (k + 1) / len(pages_lines), f"Building the text… page {k + 1}")
+    # pass 2: turn emitted pieces into model blocks, joining paragraphs that continue across blocks/pages
+    pending = None                                              # last paragraph runs, may continue on the next block
+    out = doc.blocks
+
+    def spans_runs(lines):
+        runs = []
+        for j, ln in enumerate(lines):
+            for sp in ln["spans"]:
+                bold = bool(sp["flags"] & 16) or "bold" in sp["font"].lower()
+                ital = bool(sp["flags"] & 2) or "italic" in sp["font"].lower() or "oblique" in sp["font"].lower()
+                runs.append(Run(sp["text"], b=bold and ln["size"] <= body_size * 1.15, i=ital,
+                                sup=bool(sp["flags"] & 1) and sp["size"] < body_size * 0.85))
+            nxt = lines[j + 1]["text"].lstrip() if j + 1 < len(lines) else ""
+            last = runs[-1] if runs else None
+            if last is not None and re.search(r"[A-Za-z\u00c0-\u024f]-\s*$", last.text) and nxt[:1].islower():
+                last.text = re.sub(r"-\s*$", "", last.text)          # a word broken across two lines
+            else:
+                runs.append(Run(" "))
+        return merge_runs(runs)
+
+    def dehyphen(runs):
+        return runs
+
+    def end_para(runs):
+        if not runs:
+            return
+        text = "".join(r.text for r in runs)
+        if not text.strip():
+            return
+        runs[0].text = runs[0].text.lstrip()
+        runs[-1].text = runs[-1].text.rstrip()
+        out.append(Para([r for r in runs if r.text]))
+
+    para_runs = None
+    last_line_end = False
+    for item in emit:
+        kind = item[0]
+        if kind == "p":
+            lines = item[1]
+            # split a block into paragraphs where a line is clearly indented or the previous line was short
+            groups, cur = [], []
+            for j, ln in enumerate(lines):
+                if cur:
+                    prev = cur[-1]
+                    gap = ln["bbox"][1] - prev["bbox"][3]
+                    indent = ln["bbox"][0] - prev["bbox"][0]
+                    short_prev = (prev["bbox"][2] - prev["bbox"][0]) < 0.6 * max(l["bbox"][2] - l["bbox"][0] for l in lines) and prev["text"].rstrip()[-1:] in ".!?:;\"\u201d"
+                    if gap > ln["size"] * 0.6 or (indent > ln["size"] * 0.8 and prev["text"].rstrip()[-1:] in ".!?:\"\u201d") or short_prev:
+                        groups.append(cur)
+                        cur = []
+                cur.append(ln)
+            if cur:
+                groups.append(cur)
+            for gi, g in enumerate(groups):
+                runs = spans_runs(g)
+                first = g[0]
+                continues = False
+                if para_runs is not None and gi == 0:
+                    ptxt = "".join(r.text for r in para_runs).rstrip()
+                    ftxt = first["text"].lstrip()
+                    continues = bool(ptxt) and ptxt[-1] not in ".!?:;\"\u201d\u2019)" and ftxt[:1].islower() and first["size"] <= body_size * 1.1
+                if continues:
+                    para_runs.extend(runs)
+                else:
+                    if para_runs is not None:
+                        end_para(dehyphen(merge_runs(para_runs)))
+                    para_runs = runs
+        else:
+            if para_runs is not None and kind in ("h", "li", "img"):
+                end_para(dehyphen(merge_runs(para_runs)))
+                para_runs = None
+            if kind == "h":
+                out.append(Para([Run(item[2])], "h", item[1]))
+            elif kind == "li":
+                ln, ordered, cut = item[1], item[2], item[3]
+                t = ln["text"][cut:].strip()
+                out.append(Para([Run(t)], "li", 0, ordered))
+            elif kind == "img":
+                out.append(item[1])
+            # "pagebreak": paragraphs may continue across it, nothing to do
+    if para_runs is not None:
+        end_para(dehyphen(merge_runs(para_runs)))
+    if progress:
+        progress(1.0, "Done")
+    if not doc.blocks:
+        raise MediaError("There is no text in this file. If it is a scan, run 🔠 Recognise text first.")
+    doc.notes.append("PDF to editable text is a best effort: complicated layouts (columns, tables) come out simpler.")
+    return doc

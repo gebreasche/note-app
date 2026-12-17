@@ -153,35 +153,11 @@ def test_nothing_outside_the_work_folder_is_used(tmp_path, monkeypatch):
     assert names == ["00001.png"]
 
 
-# ------------------------------------------------------------------ e-book formats through Calibre
-def test_azw3_needs_calibre_then_converts(tmp_path, monkeypatch):
-    monkeypatch.setattr(rc, "_calibre", lambda: None)
+# ------------------------------------------------------------------ formats that are not supported
+def test_azw3_is_refused_clearly(tmp_path):
     f = tmp_path / "b.azw3"
     f.write_bytes(b"BOOKMOBI")
-    with pytest.raises(HelperNeeded) as e:
-        BookDoc(f)
-    assert e.value.key == "calibre" and "Calibre" in str(e.value)
-    seen = {}
-
-    def fake_run(cmd, **k):
-        seen["cmd"] = cmd
-        with zipfile.ZipFile(cmd[2], "w") as z:
-            z.writestr("mimetype", "application/epub+zip")
-        return SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
-
-    monkeypatch.setattr(rc, "_calibre", lambda: "/fake/ebook-convert")
-    monkeypatch.setattr(rc.subprocess, "run", fake_run)
-    out = rc.convert_for_reading(f)
-    assert out.endswith(".epub") and seen["cmd"][:2] == ["/fake/ebook-convert", str(f)]
-
-
-def test_drm_book_is_refused_with_the_reason(tmp_path, monkeypatch):
-    monkeypatch.setattr(rc, "_calibre", lambda: "/fake/ebook-convert")
-    monkeypatch.setattr(rc.subprocess, "run", lambda cmd, **k: SimpleNamespace(
-        returncode=1, stdout=b"", stderr=b"calibre.ebooks.DRMError: book.azw is protected by DRM"))
-    f = tmp_path / "book.azw"
-    f.write_bytes(b"x")
-    with pytest.raises(MediaError, match="copy-protected"):
+    with pytest.raises(MediaError, match="can't be opened here"):
         BookDoc(f)
     assert not list(rc.cache_dir().glob("*.epub"))
 

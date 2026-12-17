@@ -1,8 +1,8 @@
-"""Book conversion and compression.
+"""Book conversion and compression — all built in, nothing to download.
 
-Built-in engine (PyMuPDF, nothing to install): EPUB/MOBI/FB2/TXT/HTML/CBZ/PDF -> PDF, TXT, HTML, CBZ,
-plus compression of PDF, EPUB and comic files.
-Calibre (free, downloaded on first use): the full set — EPUB, MOBI, AZW3, DOCX, FB2, RTF, PDF, TXT.
+Any readable file (PDF, EPUB, MOBI, FB2, DOCX, ODT, RTF, DOC, TXT, Markdown, HTML, XLSX, PPTX…) can be turned into EPUB, PDF,
+DOCX, TXT, Markdown, HTML, FB2, RTF or CBZ.  PDF/EPUB/etc. -> PDF/TXT/HTML/CBZ use MuPDF directly; everything else goes
+through VidGrab's own document model (docread / docwrite).
 Heavy work runs in a separate process so the window stays responsive and Cancel works instantly.
 """
 import io
@@ -17,33 +17,23 @@ import tempfile
 import zipfile
 from pathlib import Path
 
-from . import filedl
 from .media import Cancelled, Job, MediaError, fmt_hms, safe_name, unique_path
 from .paths import CREATE_NO_WINDOW, IS_WINDOWS, data_dir
 
-BOOK_EXTS = {".epub", ".mobi", ".azw", ".azw3", ".kfx", ".fb2", ".pdf", ".txt", ".rtf", ".doc", ".docx", ".odt",
-             ".htm", ".html", ".htmlz", ".cbz", ".cbr", ".djvu", ".lit", ".pdb", ".prc", ".xps"}
+BOOK_EXTS = {".epub", ".mobi", ".fb2", ".fbz", ".pdf", ".txt", ".md", ".rtf", ".doc", ".docx", ".odt", ".htm", ".html", ".cbz", ".djvu",
+             ".xps", ".xls", ".xlsx", ".ods", ".ppt", ".pptx", ".odp", ".wpd"}
 BOOK_FILTER = "Books and documents (" + " ".join("*" + e for e in sorted(BOOK_EXTS)) + ");;All files (*)"
 
 TARGETS = {  # label -> file extension
-    "EPUB": "epub", "MOBI (Kindle)": "mobi", "AZW3 (Kindle)": "azw3", "PDF": "pdf", "Word (DOCX)": "docx",
-    "FictionBook (FB2)": "fb2", "Plain text (TXT)": "txt", "Rich text (RTF)": "rtf", "Web page (HTML)": "html",
-    "Comic (CBZ)": "cbz",
+    "EPUB": "epub", "PDF": "pdf", "Word (DOCX)": "docx", "Plain text (TXT)": "txt", "Markdown (MD)": "md",
+    "Web page (HTML)": "html", "FictionBook (FB2)": "fb2", "Rich text (RTF)": "rtf", "Comic (CBZ)": "cbz",
 }
 BUILTIN_READ = {".pdf", ".epub", ".mobi", ".fb2", ".cbz", ".xps", ".txt", ".html", ".htm", ".xhtml"}
 BUILTIN_WRITE = {"pdf", "txt", "html", "cbz"}
-CALIBRE_WRITE = {"epub", "mobi", "azw3", "pdf", "docx", "fb2", "txt", "rtf"}
 PAGE_SIZES = ["A5 (book)", "A4", "Letter", "A6 (small)"]
 LEVELS = ["Light — best quality", "Balanced", "Small — smallest file"]
 # (image max size px, JPEG quality, PDF dpi, PDF image dpi threshold)
 LEVEL_SETTINGS = [(2000, 85, 220, 270), (1400, 70, 150, 190), (900, 52, 100, 130)]
-
-CALIBRE_URL = "https://calibre-ebook.com/dist/win64"
-
-
-class NeedsCalibre(MediaError):
-    """The requested conversion needs the Calibre engine, which is not installed yet."""
-
 
 def fmt_size(n):
     n = float(n or 0)
@@ -54,21 +44,26 @@ def fmt_size(n):
 
 
 def plan(src_ext, target_ext):
-    """-> 'builtin' | 'calibre' | 'chain' (Calibre to EPUB, then built-in) | None"""
+    """-> 'builtin' (MuPDF does it directly) | 'doc' (through the document model) | None"""
     src_ext = src_ext.lower()
-    if target_ext in BUILTIN_WRITE and src_ext in BUILTIN_READ:
+    if src_ext == ".djvu":
+        return "doc"
+    if target_ext in BUILTIN_WRITE and src_ext in BUILTIN_READ and not (src_ext == ".pdf" and target_ext == "pdf"):
         return "builtin"
-    if target_ext in CALIBRE_WRITE:
-        return "calibre"
-    if target_ext in BUILTIN_WRITE:
-        return "chain"
+    if target_ext in ("epub", "docx", "pdf", "txt", "md", "html", "fb2", "rtf"):
+        return "doc"
     return None
 
 
 # ------------------------------------------------------------ child process
 def _child(name, args, q):
     try:
-        res = globals()[name](*args, q)
+        if "." in name:                                   # "module.function" in another VidGrab module
+            import importlib
+            mod, fn = name.split(".", 1)
+            res = getattr(importlib.import_module("vidgrab." + mod), fn)(*args, q)
+        else:
+            res = globals()[name](*args, q)
         q.put(("ok", res))
     except MediaError as e:
         q.put(("err", str(e)))
@@ -275,101 +270,18 @@ def _remove(p):
         pass
 
 
-# ------------------------------------------------------------------ Calibre
-_calibre_cache = {"exe": None}
-
-
-def calibre_exe():
-    """Path to ebook-convert, or None."""
-    exe = _calibre_cache["exe"]
-    if exe and Path(exe).exists():
-        return exe
-    name = "ebook-convert.exe" if IS_WINDOWS else "ebook-convert"
-    cands = []
-    base = data_dir() / "calibre"
-    if base.exists():
-        cands += list(base.rglob(name))
-    w = shutil.which("ebook-convert")
-    if w:
-        cands.append(Path(w))
-    for env in ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"):
-        root = os.environ.get(env)
-        if root:
-            cands += [Path(root) / "Calibre2" / name, Path(root) / "Calibre" / name]
-    for c in cands:
-        if c.exists():
-            _calibre_cache["exe"] = str(c)
-            return str(c)
-    return None
-
-
-def install_calibre(job: Job):
-    """Download Calibre from calibre-ebook.com and unpack it for this app (no admin rights needed)."""
-    if not IS_WINDOWS:
-        raise MediaError("Install Calibre from calibre-ebook.com (or your package manager), then try again.")
-    base = data_dir() / "calibre"
-    stage = Path(tempfile.mkdtemp(prefix="vg-calibre-"))
-    try:
-        def prog(done, total, speed, eta):
-            job.report(0.9 * (done / total if total else 0.0),
-                       f"Downloading Calibre… {fmt_size(done)} of {fmt_size(total)}"
-                       + (f" · {fmt_hms(eta)} left" if eta else ""))
-
-        msi = filedl.download(CALIBRE_URL, stage, "calibre.msi", 0.0, lambda: job.cancelled, prog)
-        job.report(0.92, "Unpacking Calibre (this takes a minute)…")
-        base.mkdir(parents=True, exist_ok=True)
-        p = subprocess.run(["msiexec", "/a", msi, "/qn", f"TARGETDIR={base}"], capture_output=True,
-                           creationflags=CREATE_NO_WINDOW, timeout=1800)
-        if p.returncode not in (0, 3010):
-            raise MediaError(f"Could not unpack Calibre (error {p.returncode}).")
-    except filedl.Stopped:
-        raise Cancelled()
-    except filedl.DownloadError as e:
-        raise MediaError(str(e))
-    finally:
-        shutil.rmtree(stage, ignore_errors=True)
-    _calibre_cache["exe"] = None
-    exe = calibre_exe()
-    if not exe:
-        raise MediaError("Calibre was unpacked but its converter was not found.")
-    job.report(1.0, "Calibre is ready")
-    return exe
-
-
-def _calibre_convert(exe, src, out, job: Job, base=0.0, span=1.0):
-    env = dict(os.environ)
-    env["CALIBRE_CONFIG_DIRECTORY"] = str(data_dir() / "calibre-config")
-    env["CALIBRE_CACHE_DIRECTORY"] = str(data_dir() / "calibre-cache")
-    env.pop("CALIBRE_USE_SYSTEM_THEME", None)
-    proc = subprocess.Popen([exe, str(src), str(out)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-                            encoding="utf-8", errors="replace", env=env, creationflags=CREATE_NO_WINDOW)
-    job.attach(proc)
-    tail = []
-    try:
-        for line in proc.stdout:
-            if job.cancelled:
-                break
-            line = line.strip()
-            m = re.match(r"(\d{1,3})%\s+(.*)", line)
-            if m:
-                job.report(base + span * min(1.0, int(m.group(1)) / 100), m.group(2)[:70])
-            elif line:
-                tail.append(line)
-                del tail[:-25]
-        proc.wait()
-    finally:
-        job.detach(proc)
-        if proc.poll() is None:
-            from .engine import kill_tree
-            kill_tree(proc)
-    if job.cancelled:
-        raise Cancelled()
-    if proc.returncode != 0 or not Path(out).exists():
-        text = "\n".join(tail)
-        if "DRM" in text:
-            raise MediaError("This book is protected by DRM (copy protection) and can't be converted. "
-                             "This app does not remove DRM.")
-        raise MediaError((tail[-1] if tail else "Calibre could not convert this book.")[:200])
+# ------------------------------------------------------------------ own document engine
+def _convert_doc(src, out, target, page_name, q):
+    from . import docread, docwrite
+    _progress(q, 0.02, "Reading…")
+    doc = docread.read_any(src, progress=lambda f, t: _progress(q, 0.02 + 0.6 * f, t))
+    _progress(q, 0.65, "Writing…")
+    fn = docwrite.WRITERS[target]
+    if target == "pdf":
+        fn(doc, out, page=page_name)
+    else:
+        fn(doc, out)
+    return str(out)
 
 
 # ------------------------------------------------------------------ convert
@@ -381,30 +293,17 @@ def convert_book(src, out_dir, target_label, job: Job, page_name="A5 (book)"):
     how = plan(src.suffix, target)
     if how is None:
         raise MediaError(f"Cannot make {target_label} from {src.suffix.upper()} files.")
+    if not src.is_file():
+        raise MediaError("This file was not found.")
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     out = unique_path(out_dir / f"{src.stem}.{target}")
-    exe = calibre_exe()
-    if how in ("calibre", "chain") and not exe:
-        raise NeedsCalibre("This conversion needs Calibre.")
     try:
         if how == "builtin":
             run_child("_convert_builtin", (str(src), str(out), target, page_name), job)
-        elif how == "calibre":
-            _calibre_convert(exe, src, out, job)
-        else:   # source can't be read by the built-in engine: Calibre -> EPUB -> built-in
-            tmp = Path(tempfile.mkdtemp(prefix="vg-chain-"))
-            try:
-                mid = tmp / f"{src.stem}.epub"
-                _calibre_convert(exe, src, mid, job, 0.0, 0.6)
-                run_child("_convert_builtin", (str(mid), str(out), target, page_name), job, 0.6, 0.4)
-            finally:
-                shutil.rmtree(tmp, ignore_errors=True)
+        else:
+            run_child("_convert_doc", (str(src), str(out), target, page_name), job)
     except BaseException:
         _remove(out)
         raise
     return out
-
-
-def needs_calibre(src, target_label):
-    return plan(Path(src).suffix, TARGETS[target_label]) in ("calibre", "chain")

@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (QApplication, QDialog, QFrame, QMenu, QComboBox, 
 from .media import MediaError
 from .helpers import HelperNeeded
 from .ocr import IMAGE_EXTS, has_layer as ocr_has_layer
-from .reader_convert import CONVERT_EXTS, PREFER_CONVERT
+from .reader_convert import CONVERT_EXTS
 from .reader_doc import READER_FILTER, BookDoc
 from . import reader_notes as rn
 from .reader_notes_gui import BookmarksPanel, NotesController
@@ -408,7 +408,7 @@ class BookTab(QWidget):
 
     # --- opening
     def open_path(self, path):
-        slow = Path(path).suffix.lower() in (CONVERT_EXTS | PREFER_CONVERT)
+        slow = Path(path).suffix.lower() in CONVERT_EXTS
         if slow:                                  # a document that has to be converted first takes a few seconds
             self.message.emit("Preparing the document for reading (first time only)…")
             QApplication.setOverrideCursor(Qt.WaitCursor)
@@ -435,9 +435,6 @@ class BookTab(QWidget):
         old, self.doc = self.doc, doc
         self.path = str(path)
         self.message.emit("")
-        if Path(path).suffix.lower() in PREFER_CONVERT and doc.reflowable:
-            self.message.emit("ℹ Showing the text only. For tables and slides as they really look, get the LibreOffice "
-                              "helper (Settings ▸ Helpers).")
         self.clear_search()
         self.find_edit.clear()
         self.view.set_doc(doc)

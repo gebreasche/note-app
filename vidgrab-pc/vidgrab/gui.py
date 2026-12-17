@@ -965,8 +965,12 @@ class MainWindow(QMainWindow):
                 self.reader.open_path(files[0])
                 return
             from .books_gui import book_files
-            if book_files(files):
-                self.open_tool("books", files)
+            from .pdftools_gui import usable
+            if usable(files):
+                page = self.tools.stack.currentWidget()
+                key = next(k for k, w in self.tools.pages.items() if w is page)
+                on_tools = self.tabs.stack.currentIndex() == self.TOOLS_INDEX
+                self.open_tool(key if on_tools and key in ("bookcut", "filemerge", "books") else "books", files)
                 return
         urls = engine.extract_urls(e.mimeData().text())
         if urls:

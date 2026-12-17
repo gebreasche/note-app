@@ -3,7 +3,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from .media import MediaError
-from .reader_convert import CODE_EXTS, CONVERT_EXTS, PREFER_CONVERT, convert_for_reading, soffice_exe
+from .reader_convert import CODE_EXTS, CONVERT_EXTS, convert_for_reading
 
 # formats PyMuPDF opens by itself
 NATIVE_EXTS = {".pdf", ".epub", ".mobi", ".fb2", ".fbz", ".cbz", ".xps", ".oxps", ".txt", ".htm", ".html", ".xhtml",
@@ -40,11 +40,6 @@ class BookDoc:
             if not Path(path).is_file():
                 raise MediaError("This file was not found.")
             source = convert_for_reading(self.path)
-        elif allow_convert and ext in PREFER_CONVERT and soffice_exe():      # real tables and slides; without LibreOffice: text only
-            try:
-                source = convert_for_reading(self.path)
-            except MediaError:
-                source = self.path
         self.source = str(source)            # the file really being read (a converted copy for DjVu, DOC…)
         try:
             pymupdf.mupdf.fz_set_user_css(self.css)      # e-book font, spacing and margins (applied while opening)

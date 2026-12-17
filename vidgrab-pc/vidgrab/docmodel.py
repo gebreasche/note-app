@@ -1,0 +1,364 @@
+"""A small, format-neutral picture of a document: headings, paragraphs with bold/italic runs, lists, tables and pictures.
+
+Every reader (DOCX, ODT, RTF, DOC, XLS, PPT, PDF, EPUB…) produces one of these, and every writer (HTML for the reader,
+TXT, Markdown, EPUB, DOCX, PDF, FB2, RTF) consumes it — so any format can be turned into any other without an outside
+program.
+"""
+import base64
+import html as _html
+import re
+from dataclasses import dataclass, field
+from typing import Optional
+
+CTRL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f￾￿]")
+ETHIOPIC = re.compile(r"[ሀ-᎟ⶀ-⷟꬀-꬯]")
+
+
+def clean(s):
+    return CTRL.sub("", s or "")
+
+
+@dataclass
+class Run:
+    text: str
+    b: bool = False
+    i: bool = False
+    u: bool = False
+    s: bool = False
+    sup: bool = False
+    sub: bool = False
+    link: str = ""
+
+    def same_style(self, o):
+        return (self.b, self.i, self.u, self.s, self.sup, self.sub, self.link) == (o.b, o.i, o.u, o.s, o.sup, o.sub, o.link)
+
+
+@dataclass
+class Para:
+    runs: list
+    kind: str = "p"                # p | h | li | quote | code
+    level: int = 1                 # heading level 1-6, or list depth 0-5
+    ordered: bool = False
+    align: str = ""
+
+    @property
+    def text(self):
+        return "".join(r.text for r in self.runs)
+
+
+@dataclass
+class Cell:
+    blocks: list
+    colspan: int = 1
+    header: bool = False
+
+    @property
+    def text(self):
+        return " ".join(t for t in (text_of(b) for b in self.blocks) if t).strip()
+
+
+@dataclass
+class Table:
+    rows: list                     # list[list[Cell]]
+
+
+@dataclass
+class Image:
+    data: bytes
+    ext: str = "png"               # png | jpg | gif
+    width: int = 0                 # pixels
+    height: int = 0
+    alt: str = ""
+
+
+@dataclass
+class Rule:
+    """A page / slide / chapter divider."""
+    page: bool = True
+
+
+@dataclass
+class Doc:
+    title: str = ""
+    author: str = ""
+    lang: str = ""
+    blocks: list = field(default_factory=list)
+    notes: list = field(default_factory=list)          # things the reader could not carry over ("pictures were skipped")
+
+    def add(self, b):
+        if b is not None:
+            self.blocks.append(b)
+
+    def has_text(self):
+        return any(text_of(b).strip() for b in self.blocks)
+
+
+def text_of(b):
+    if isinstance(b, Para):
+        return b.text
+    if isinstance(b, Table):
+        return " ".join(c.text for r in b.rows for c in r)
+    return ""
+
+
+def para(text, kind="p", level=1, **kw):
+    return Para([Run(clean(text))], kind, level, **kw)
+
+
+def merge_runs(runs):
+    out = []
+    for r in runs:
+        if not r.text:
+            continue
+        if out and out[-1].same_style(r):
+            out[-1].text += r.text
+        else:
+            out.append(Run(r.text, r.b, r.i, r.u, r.s, r.sup, r.sub, r.link))
+    return out
+
+
+def sniff_image(data):
+    """-> (ext, w, h) for PNG/JPEG/GIF bytes, or None when it is not a picture a browser/Word can show."""
+    try:
+        from PIL import Image as PI
+        import io
+        im = PI.open(io.BytesIO(data))
+        fmt = (im.format or "").upper()
+        ext = {"PNG": "png", "JPEG": "jpg", "GIF": "gif"}.get(fmt)
+        if ext:
+            return ext, im.width, im.height
+        # BMP/TIFF/WEBP/… -> PNG
+        buf = io.BytesIO()
+        im.convert("RGBA" if "A" in im.getbands() else "RGB").save(buf, "PNG")
+        return "png", im.width, im.height, buf.getvalue()
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def make_image(data, alt=""):
+    r = sniff_image(data)
+    if not r:
+        return None
+    if len(r) == 4:
+        return Image(r[3], "png", r[1], r[2], alt)
+    return Image(data, r[0], r[1], r[2], alt)
+
+
+# ------------------------------------------------------------------ HTML (also the form the reader opens)
+MIME = {"png": "image/png", "jpg": "image/jpeg", "gif": "image/gif"}
+CSS = ("body{font-family:serif;line-height:1.35;} h1,h2,h3,h4,h5,h6{line-height:1.2;} table{border-collapse:collapse;margin:0.6em 0;} "
+       "td,th{border:1px solid #999999;padding:2px 5px;vertical-align:top;} th{background-color:#eeeeee;} "
+       "img{max-width:100%;} pre{font-family:monospace;white-space:pre-wrap;} blockquote{margin-left:1.5em;} "
+       ".slide{page-break-before:always;}")
+
+
+def esc(s):
+    return _html.escape(s, quote=False)
+
+
+def run_html(r):
+    t = esc(r.text).replace("\n", "<br/>").replace("\t", "&#160;&#160;&#160;&#160;")
+    t = re.sub(r"  +", lambda m: " " + "&#160;" * (len(m.group(0)) - 1), t)
+    if r.b:
+        t = f"<b>{t}</b>"
+    if r.i:
+        t = f"<i>{t}</i>"
+    if r.u:
+        t = f"<u>{t}</u>"
+    if r.s:
+        t = f"<s>{t}</s>"
+    if r.sup:
+        t = f"<sup>{t}</sup>"
+    if r.sub:
+        t = f"<sub>{t}</sub>"
+    if r.link and re.match(r"(https?:|mailto:|#)", r.link):
+        t = f'<a href="{_html.escape(r.link, quote=True)}">{t}</a>'
+    return t
+
+
+def runs_html(runs):
+    return "".join(run_html(r) for r in merge_runs(runs))
+
+
+def to_html(doc, image_src=None, full=True, css=True, title=None):
+    """-> XHTML text.  image_src(index, Image) -> the src to use (default: the picture inline as a data: address)."""
+    out = []
+    state = {"img": 0}
+
+    def src_of(im):
+        k = state["img"]
+        state["img"] += 1
+        if image_src:
+            return image_src(k, im)
+        return f"data:{MIME.get(im.ext, 'image/png')};base64,{base64.b64encode(im.data).decode()}"
+
+    def blocks(bl, inlist=None):
+        stack = []                                        # open lists: (tag, depth)
+
+        def close_to(depth):
+            while stack and stack[-1][1] > depth:
+                out.append(f"</li></{stack.pop()[0]}>")
+
+        def close_all():
+            close_to(-1)
+
+        for b in bl:
+            if isinstance(b, Para) and b.kind == "li":
+                tag = "ol" if b.ordered else "ul"
+                d = max(0, min(b.level, 6))
+                close_to(d)
+                if stack and stack[-1][1] == d:
+                    if stack[-1][0] != tag:
+                        out.append(f"</li></{stack.pop()[0]}>")
+                        out.append(f"<{tag}>")
+                        stack.append((tag, d))
+                    else:
+                        out.append("</li>")
+                else:
+                    out.append(f"<{tag}>")
+                    stack.append((tag, d))
+                out.append("<li>" + runs_html(b.runs) or " ")
+                continue
+            close_all()
+            if isinstance(b, Para):
+                body = runs_html(b.runs)
+                al = f' style="text-align:{b.align}"' if b.align in ("center", "right", "justify") else ""
+                if b.kind == "h":
+                    lv = max(1, min(6, b.level))
+                    out.append(f"<h{lv}{al}>{body}</h{lv}>")
+                elif b.kind == "quote":
+                    out.append(f"<blockquote><p>{body}</p></blockquote>")
+                elif b.kind == "code":
+                    out.append(f"<pre>{esc(b.text)}</pre>")
+                elif body.strip():
+                    out.append(f"<p{al}>{body}</p>")
+                else:
+                    out.append("<p>&#160;</p>")
+            elif isinstance(b, Table):
+                out.append("<table>")
+                for r in b.rows:
+                    out.append("<tr>")
+                    for c in r:
+                        tag = "th" if c.header else "td"
+                        span = f' colspan="{c.colspan}"' if c.colspan > 1 else ""
+                        out.append(f"<{tag}{span}>")
+                        blocks(c.blocks) if c.blocks else out.append("&#160;")
+                        out.append(f"</{tag}>")
+                    out.append("</tr>")
+                out.append("</table>")
+            elif isinstance(b, Image):
+                out.append(f'<p><img src="{src_of(b)}" alt="{_html.escape(b.alt, quote=True)}"'
+                           + (f' width="{b.width}" height="{b.height}"' if b.width and b.height else "") + "/></p>")
+            elif isinstance(b, Rule):
+                out.append('<hr class="slide"/>' if b.page else "<hr/>")
+        close_all()
+
+    blocks(doc.blocks)
+    body = "\n".join(out)
+    if not full:
+        return body
+    t = esc(title or doc.title or "")
+    return ('<?xml version="1.0" encoding="utf-8"?>\n<!DOCTYPE html>\n<html xmlns="http://www.w3.org/1999/xhtml"><head>'
+            f'<meta charset="utf-8"/><title>{t}</title>' + (f"<style>{CSS}</style>" if css else "") +
+            f"</head><body>\n{body}\n</body></html>")
+
+
+# ------------------------------------------------------------------ plain text / Markdown
+def _cell_text(c):
+    return re.sub(r"\s+", " ", c.text)
+
+
+def to_text(doc):
+    lines = []
+    num = {}
+    for b in doc.blocks:
+        if isinstance(b, Para) and b.kind == "li":
+            if b.ordered:
+                num[b.level] = num.get(b.level, 0) + 1
+                for k in [k for k in num if k > b.level]:
+                    del num[k]
+                lines.append("  " * b.level + f"{num[b.level]}. " + b.text)
+            else:
+                lines.append("  " * b.level + "\u2022 " + b.text)
+            continue
+        num = {}
+        if isinstance(b, Para):
+            if b.kind == "h":
+                lines += ["", b.text, ""]
+            else:
+                lines += [b.text, ""]
+        elif isinstance(b, Table):
+            for r in b.rows:
+                lines.append("\t".join(_cell_text(c) for c in r))
+            lines.append("")
+        elif isinstance(b, Rule):
+            lines.append("")
+    txt = "\n".join(lines)
+    return re.sub(r"\n{3,}", "\n\n", txt).strip() + "\n"
+
+
+def to_markdown(doc):
+    out = []
+    num = {}
+    for b in doc.blocks:
+        if isinstance(b, Para):
+            body = ""
+            for r in merge_runs(b.runs):
+                t = r.text.replace("\\", "\\\\")
+                core = t.strip()
+                if not core:
+                    body += t
+                    continue
+                lead, trail = t[:len(t) - len(t.lstrip())], t[len(t.rstrip()):]
+                if r.b and r.i:
+                    core = f"***{core}***"
+                elif r.b:
+                    core = f"**{core}**"
+                elif r.i:
+                    core = f"*{core}*"
+                if r.s:
+                    core = f"~~{core}~~"
+                if r.link and re.match(r"https?:", r.link):
+                    core = f"[{core}]({r.link})"
+                body += lead + core + trail
+            body = body.replace("\n", "  \n")
+            if b.kind == "h":
+                out.append("")
+                out.append("#" * max(1, min(6, b.level)) + " " + re.sub(r"[*_~]", "", body).strip())
+                out.append("")
+            elif b.kind == "li":
+                if b.ordered:
+                    num[b.level] = num.get(b.level, 0) + 1
+                    out.append("   " * b.level + f"{num[b.level]}. " + body)
+                else:
+                    out.append("  " * b.level + "- " + body)
+                continue
+            elif b.kind == "quote":
+                out += ["", "> " + body, ""]
+            elif b.kind == "code":
+                out += ["", "```", b.text, "```", ""]
+            else:
+                out += ["", body.strip(), ""] if body.strip() else [""]
+            num = {}
+        elif isinstance(b, Table) and b.rows:
+            width = max(sum(c.colspan for c in r) for r in b.rows)
+            rows = []
+            for r in b.rows:
+                cells = []
+                for c in r:
+                    cells += [_cell_text(c).replace("|", "\\|")] + [""] * (c.colspan - 1)
+                rows.append(cells + [""] * (width - len(cells)))
+            out.append("")
+            out.append("| " + " | ".join(rows[0]) + " |")
+            out.append("|" + "|".join([" --- "] * width) + "|")
+            for r in rows[1:]:
+                out.append("| " + " | ".join(r) + " |")
+            out.append("")
+        elif isinstance(b, Rule):
+            out += ["", "---", ""]
+    txt = "\n".join(out)
+    return re.sub(r"\n{3,}", "\n\n", txt).strip() + "\n"
+
+
+def headings(doc):
+    return [(b.level, b.text.strip()) for b in doc.blocks if isinstance(b, Para) and b.kind == "h" and b.text.strip()]

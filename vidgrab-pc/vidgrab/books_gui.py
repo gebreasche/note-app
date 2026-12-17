@@ -122,13 +122,11 @@ class BooksPage(QWidget):
         if self.mode == "shrink":
             self.hint.setText("PDF, EPUB and comic files get smaller pictures (text stays sharp). Other files are "
                               "zipped. Your original is never changed — a new “(smaller)” copy is made.")
-        elif books.calibre_exe():
-            self.hint.setText("Calibre is installed — every format is available. Books with DRM (copy protection) "
-                              "can't be converted.")
         else:
-            self.hint.setText("PDF, TXT, HTML and CBZ work right away. EPUB, MOBI, AZW3, DOCX, FB2 and RTF need the "
-                              "free Calibre engine (one-time ~190 MB download, offered when needed). Books with DRM "
-                              "can't be converted.")
+            self.hint.setText("Works offline, nothing to download. Any readable file can become EPUB, PDF, Word, TXT, "
+                              "Markdown, HTML, FB2, RTF or CBZ. PDF to Word/EPUB is a best effort: complicated layouts "
+                              "come out simpler. Books with DRM (copy protection) can't be converted. Scanned pages need "
+                              "🔠 Recognise text first.")
 
     # --- files
     def add_files(self, paths):
@@ -165,38 +163,7 @@ class BooksPage(QWidget):
         if not todo:
             self.prog.idle("Add some books first.")
             return
-        target = self.target.currentText()
-        if self.mode == "convert" and not books.calibre_exe() and any(books.needs_calibre(r.path, target)
-                                                                      for r in todo):
-            ask = QMessageBox.question(
-                self, "One-time download",
-                "This conversion needs the free Calibre engine.\n\nDownload and set it up now? (about 190 MB, "
-                "only once. It stays inside this app and nothing else on your PC changes.)")
-            if ask == QMessageBox.Yes:
-                self._install_then(lambda: self.start())
-            return
         self._run(todo)
-
-    def _install_then(self, after):
-        self.worker = w = Worker()
-        w.progress.connect(lambda f, t: self.prog.update_to(f, t))
-        w.finished.connect(lambda _res: self._installed(after))
-        w.failed.connect(self._install_failed)
-        self.go.setEnabled(False)
-        self.prog.running()
-        w.start(lambda job: books.install_calibre(job))
-
-    def _installed(self, after):
-        self.worker = None
-        self.go.setEnabled(True)
-        self.prog.idle("Calibre is ready.")
-        self._refresh()
-        after()
-
-    def _install_failed(self, msg):
-        self.worker = None
-        self.go.setEnabled(True)
-        self.prog.idle("Cancelled." if msg == "Cancelled" else "Could not set up Calibre: " + msg)
 
     def _run(self, todo):
         mode, target = self.mode, self.target.currentText()

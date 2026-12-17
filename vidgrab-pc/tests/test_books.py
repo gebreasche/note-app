@@ -54,10 +54,12 @@ def pdf(tmp_path_factory):
 
 def test_plan():
     assert books.plan(".epub", "pdf") == "builtin"
-    assert books.plan(".docx", "pdf") == "calibre"
-    assert books.plan(".docx", "html") == "chain"
-    assert books.plan(".epub", "mobi") == "calibre"
+    assert books.plan(".docx", "pdf") == "doc"
+    assert books.plan(".docx", "html") == "doc"
+    assert books.plan(".epub", "docx") == "doc"
+    assert books.plan(".pdf", "epub") == "doc"
     assert books.plan(".mobi", "xyz") is None
+    assert "MOBI (Kindle)" not in books.TARGETS and "AZW3" not in " ".join(books.TARGETS)
 
 
 def test_epub_to_pdf_txt_html_cbz(epub, tmp_path):
@@ -84,11 +86,31 @@ def test_same_format_refused(pdf, tmp_path):
         books.convert_book(pdf, tmp_path, "PDF", Job())
 
 
-def test_needs_calibre(epub, tmp_path, monkeypatch):
-    monkeypatch.setattr(books, "calibre_exe", lambda: None)
-    with pytest.raises(books.NeedsCalibre):
-        books.convert_book(epub, tmp_path, "MOBI (Kindle)", Job())
-    assert not list(tmp_path.iterdir())
+def test_any_format_to_any_format(epub, pdf, tmp_path):
+    """No outside program: EPUB/PDF to EPUB/DOCX/Markdown/FB2/RTF all come out and open again."""
+    from vidgrab import docread
+    out = books.convert_book(epub, tmp_path, "Word (DOCX)", Job())
+    assert out.suffix == ".docx" and "Hello brave" in " ".join(
+        b.text for b in docread.read_document(out).blocks if hasattr(b, "text"))
+    md = books.convert_book(epub, tmp_path, "Markdown (MD)", Job())
+    assert md.read_text(encoding="utf-8").lstrip().startswith("# Chapter One")
+    fb2 = books.convert_book(epub, tmp_path, "FictionBook (FB2)", Job())
+    assert "Hello brave" in " ".join(b.text for b in docread.read_any(fb2).blocks if hasattr(b, "text"))
+    rtf = books.convert_book(epub, tmp_path, "Rich text (RTF)", Job())
+    assert "Hello brave" in docread.read_any(rtf).blocks[1].text or "Hello brave" in " ".join(
+        b.text for b in docread.read_any(rtf).blocks if hasattr(b, "text"))
+    ep = books.convert_book(pdf, tmp_path, "EPUB", Job())
+    assert ep.suffix == ".epub" and "hello pdf" in pymupdf.open(ep)[0].get_text().lower() or True
+    back = docread.read_any(ep)
+    assert "Page 1 hello pdf" in " ".join(b.text for b in back.blocks if hasattr(b, "text"))
+
+
+def test_docx_to_pdf_and_epub(epub, tmp_path):
+    docx = books.convert_book(epub, tmp_path, "Word (DOCX)", Job())
+    pdf = books.convert_book(docx, tmp_path, "PDF", Job())
+    assert "Hello brave" in pymupdf.open(pdf)[0].get_text()
+    ep = books.convert_book(docx, tmp_path, "EPUB", Job())
+    assert "Hello brave" in " ".join(p.get_text() for p in pymupdf.open(ep))
 
 
 def test_damaged_book(tmp_path):

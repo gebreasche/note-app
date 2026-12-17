@@ -2,3 +2,5 @@
 yt-dlp
 imageio-ffmpeg
 pytest
+python-docx
+python-pptx

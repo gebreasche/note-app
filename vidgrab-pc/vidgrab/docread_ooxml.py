@@ -1,0 +1,553 @@
+"""Readers for the modern Office files: DOCX (Word), PPTX (PowerPoint), XLSX (Excel) — no outside program needed."""
+import datetime as _dt
+import posixpath
+import re
+import zipfile
+import xml.etree.ElementTree as ET
+
+from .docmodel import Cell, Doc, Image, Para, Rule, Run, Table, clean, make_image, merge_runs, para
+from .media import MediaError
+
+W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+A = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
+R = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
+P = "{http://schemas.openxmlformats.org/presentationml/2006/main}"
+PKG = "{http://schemas.openxmlformats.org/package/2006/relationships}"
+MAX_SHEET_ROWS = 20000
+MAX_IMAGE_BYTES = 12_000_000
+
+
+def _xml(z, name):
+    try:
+        return ET.fromstring(z.read(name))
+    except KeyError:
+        return None
+    except ET.ParseError:
+        raise MediaError("This file is damaged (its inner XML can't be read).")
+
+
+def _open_zip(path):
+    try:
+        z = zipfile.ZipFile(path)
+    except zipfile.BadZipFile:
+        raise MediaError("This file is damaged, or it is protected with a password (which can't be opened here).")
+    if "EncryptedPackage" in z.namelist():
+        raise MediaError("This file is password-protected.")
+    return z
+
+
+def _rels(z, part):
+    """relationship id -> (target path inside the zip, is_external, type)"""
+    d, base = posixpath.split(part)
+    root = _xml(z, posixpath.join(d, "_rels", base + ".rels"))
+    out = {}
+    if root is None:
+        return out
+    for r in root.findall(PKG + "Relationship"):
+        ext = r.get("TargetMode") == "External"
+        t = r.get("Target", "")
+        if not ext:
+            t = posixpath.normpath(t.lstrip("/")) if t.startswith("/") else posixpath.normpath(posixpath.join(d, t))
+        out[r.get("Id")] = (t, ext, r.get("Type", ""))
+    return out
+
+
+def _image_from(z, path):
+    try:
+        info = z.getinfo(path)
+    except KeyError:
+        return None
+    if info.file_size > MAX_IMAGE_BYTES:
+        return None
+    return make_image(z.read(path))
+
+
+def _flag(el, tag):
+    e = el.find(W + tag) if el is not None else None
+    if e is None:
+        return False
+    return (e.get(W + "val") or "true").lower() not in ("0", "false", "off", "none")
+
+
+# ------------------------------------------------------------------ DOCX
+class _Docx:
+    def __init__(self, z):
+        self.z = z
+        self.doc = Doc()
+        self.rels = _rels(z, "word/document.xml")
+        self.styles = {}                       # id -> (name, basedOn, outline)
+        self.num = {}                          # numId -> {ilvl: ordered?}
+        self.skipped_images = 0
+        self._load_styles()
+        self._load_numbering()
+
+    def _load_styles(self):
+        root = _xml(self.z, "word/styles.xml")
+        if root is None:
+            return
+        for s in root.findall(W + "style"):
+            sid = s.get(W + "styleId")
+            n = s.find(W + "name")
+            b = s.find(W + "basedOn")
+            ol = s.find(f"{W}pPr/{W}outlineLvl")
+            num = s.find(f"{W}pPr/{W}numPr/{W}numId")
+            self.styles[sid] = ((n.get(W + "val") if n is not None else "") or "", b.get(W + "val") if b is not None else None,
+                                int(ol.get(W + "val")) if ol is not None and (ol.get(W + "val") or "").isdigit() else None,
+                                num.get(W + "val") if num is not None else None)
+
+    def _load_numbering(self):
+        root = _xml(self.z, "word/numbering.xml")
+        if root is None:
+            return
+        absn = {}
+        for a in root.findall(W + "abstractNum"):
+            lv = {}
+            for l in a.findall(W + "lvl"):
+                f = l.find(W + "numFmt")
+                fmt = f.get(W + "val") if f is not None else "bullet"
+                lv[int(l.get(W + "ilvl", "0"))] = fmt not in ("bullet", "none")
+            absn[a.get(W + "abstractNumId")] = lv
+        for n in root.findall(W + "num"):
+            a = n.find(W + "abstractNumId")
+            if a is not None:
+                self.num[n.get(W + "numId")] = absn.get(a.get(W + "val"), {})
+
+    def style_chain(self, sid):
+        seen = 0
+        while sid and seen < 12:
+            info = self.styles.get(sid)
+            if not info:
+                return
+            yield info
+            sid = info[1]
+            seen += 1
+
+    # --- paragraphs
+    def heading_level(self, ppr):
+        sid = None
+        if ppr is not None:
+            e = ppr.find(W + "pStyle")
+            sid = e.get(W + "val") if e is not None else None
+            ol = ppr.find(W + "outlineLvl")
+            if ol is not None and (ol.get(W + "val") or "").isdigit() and int(ol.get(W + "val")) < 9:
+                return int(ol.get(W + "val")) + 1
+        for name, _b, outline, _n in self.style_chain(sid):
+            m = re.match(r"(?i)heading\s*(\d)", name or "")
+            if m:
+                return int(m.group(1))
+            if (name or "").lower() == "title":
+                return 1
+            if (name or "").lower() == "subtitle":
+                return 2
+            if outline is not None and outline < 9:
+                return outline + 1
+        return 0
+
+    def list_info(self, ppr):
+        """-> (is list item, ordered, level)"""
+        num_id, ilvl = None, 0
+        if ppr is not None:
+            n = ppr.find(f"{W}numPr/{W}numId")
+            if n is not None:
+                num_id = n.get(W + "val")
+            l = ppr.find(f"{W}numPr/{W}ilvl")
+            if l is not None and (l.get(W + "val") or "").isdigit():
+                ilvl = int(l.get(W + "val"))
+            e = ppr.find(W + "pStyle")
+            if num_id is None and e is not None:
+                for info in self.style_chain(e.get(W + "val")):
+                    if info[3]:
+                        num_id = info[3]
+                        break
+        if num_id in (None, "0"):
+            return False, False, 0
+        return True, bool(self.num.get(num_id, {}).get(ilvl, False)), ilvl
+
+    def run_style(self, rpr, base=None):
+        return dict(b=_flag(rpr, "b"), i=_flag(rpr, "i"), u=(rpr is not None and rpr.find(W + "u") is not None
+                    and rpr.find(W + "u").get(W + "val") not in (None, "none")), s=_flag(rpr, "strike"),
+                    sup=(rpr is not None and (rpr.find(W + "vertAlign") is not None) and
+                         rpr.find(W + "vertAlign").get(W + "val") == "superscript"),
+                    sub=(rpr is not None and (rpr.find(W + "vertAlign") is not None) and
+                         rpr.find(W + "vertAlign").get(W + "val") == "subscript"))
+
+    def inline(self, el, runs, blocks, link=""):
+        for ch in el:
+            t = ch.tag
+            if t == W + "r":
+                st = self.run_style(ch.find(W + "rPr"))
+                text = []
+
+                def flush():
+                    if text:
+                        runs.append(Run(clean("".join(text)), link=link, **st))
+                        text.clear()
+
+                for x in ch:
+                    if x.tag == W + "t":
+                        text.append(x.text or "")
+                    elif x.tag in (W + "tab", W + "ptab"):
+                        text.append("\t")
+                    elif x.tag in (W + "br", W + "cr"):
+                        if x.get(W + "type") == "page":
+                            flush()
+                            blocks.append("PAGEBREAK")
+                        else:
+                            text.append("\n")
+                    elif x.tag == W + "noBreakHyphen":
+                        text.append("\u2011")
+                    elif x.tag == W + "sym":
+                        pass
+                    elif x.tag in (W + "drawing", W + "pict", "{http://schemas.openxmlformats.org/markup-compatibility/2006}AlternateContent"):
+                        flush()
+                        self.picture(x, blocks)
+                flush()
+            elif t == W + "hyperlink":
+                rid = ch.get(R + "id")
+                target = self.rels.get(rid, ("", True, ""))[0] if rid else ("#" + (ch.get(W + "anchor") or ""))
+                self.inline(ch, runs, blocks, target if isinstance(target, str) else "")
+            elif t in (W + "ins", W + "smartTag", W + "fldSimple", W + "sdt", W + "sdtContent", W + "customXml"):
+                self.inline(ch, runs, blocks, link)
+            elif t == "{http://schemas.openxmlformats.org/markup-compatibility/2006}AlternateContent":
+                self.picture(ch, blocks)
+
+    def picture(self, el, blocks):
+        mc = "{http://schemas.openxmlformats.org/markup-compatibility/2006}"
+        if el.tag == mc + "AlternateContent":
+            choice = el.find(mc + "Choice")
+            el = choice if choice is not None else el
+        for tb in el.iter(W + "txbxContent"):                  # text boxes and shapes with words in them
+            self.body(tb, blocks)
+        for blip in el.iter(A + "blip"):
+            rid = blip.get(R + "embed") or blip.get(R + "link")
+            tgt = self.rels.get(rid)
+            if tgt and not tgt[1]:
+                im = _image_from(self.z, tgt[0])
+                if im:
+                    blocks.append(im)
+                else:
+                    self.skipped_images += 1
+            return
+        for im in el.iter("{urn:schemas-microsoft-com:vml}imagedata"):
+            tgt = self.rels.get(im.get(R + "id"))
+            if tgt and not tgt[1]:
+                img = _image_from(self.z, tgt[0])
+                if img:
+                    blocks.append(img)
+                else:
+                    self.skipped_images += 1
+            return
+
+    def paragraph(self, p, out):
+        ppr = p.find(W + "pPr")
+        runs, extra = [], []
+        self.inline(p, runs, extra)
+        runs = merge_runs(runs)
+        lvl = self.heading_level(ppr)
+        is_li, ordered, ilvl = self.list_info(ppr)
+        jc = ppr.find(W + "jc") if ppr is not None else None
+        align = {"center": "center", "right": "right", "both": "justify", "end": "right"}.get(jc.get(W + "val") if jc is not None else "", "")
+        text = "".join(r.text for r in runs)
+        if lvl and text.strip():
+            for r in runs:
+                r.b = r.i = False
+            out.append(Para(runs, "h", min(lvl, 6)))
+        elif is_li and text.strip():
+            out.append(Para(runs, "li", min(ilvl, 5), ordered))
+        elif text or not extra:
+            out.append(Para(runs, "p", 1, False, align))
+        for e in extra:
+            out.append(Rule(True) if e == "PAGEBREAK" else e)
+
+    def table(self, tbl):
+        rows = []
+        for tr in tbl.findall(W + "tr"):
+            cells = []
+            for tc in tr.findall(W + "tc"):
+                pr = tc.find(W + "tcPr")
+                span = 1
+                if pr is not None:
+                    gs = pr.find(W + "gridSpan")
+                    if gs is not None and (gs.get(W + "val") or "").isdigit():
+                        span = max(1, int(gs.get(W + "val")))
+                blocks = []
+                self.depth = getattr(self, "depth", 0) + 1
+                try:
+                    self.body(tc, blocks, self.depth) if self.depth < 30 else None
+                finally:
+                    self.depth -= 1
+                blocks = [b for b in blocks if not isinstance(b, Rule)]
+                while len(blocks) > 1 and isinstance(blocks[-1], Para) and not blocks[-1].text.strip():
+                    blocks.pop()
+                cells.append(Cell(blocks, span))
+            if cells:
+                rows.append(cells)
+        if rows:
+            if all(c.text for c in rows[0]) and len(rows) > 1:
+                for c in rows[0]:
+                    c.header = True
+            return Table(rows)
+
+    def body(self, el, out, depth=0):
+        if depth > 60:
+            return
+        for ch in el:
+            t = ch.tag
+            if t == W + "p":
+                self.paragraph(ch, out)
+            elif t == W + "tbl":
+                tb = self.table(ch)
+                if tb:
+                    out.append(tb)
+            elif t in (W + "sdt", W + "sdtContent", W + "customXml", W + "ins"):
+                self.body(ch, out, depth + 1)
+
+
+def read_docx(path):
+    z = _open_zip(path)
+    part = "word/document.xml"
+    if part not in z.namelist():
+        # the main part can be named differently (rare): follow the package relationship
+        root = _xml(z, "_rels/.rels")
+        found = None
+        if root is not None:
+            for r in root.findall(PKG + "Relationship"):
+                if r.get("Type", "").endswith("/officeDocument"):
+                    found = posixpath.normpath(r.get("Target", "").lstrip("/"))
+        if not found or found not in z.namelist():
+            raise MediaError("This does not look like a Word document.")
+        part = found
+    rd = _Docx(z)
+    rd.rels = _rels(z, part)
+    root = _xml(z, part)
+    body = root.find(W + "body")
+    if body is None:
+        raise MediaError("This Word document has no content.")
+    rd.body(body, rd.doc.blocks)
+    props = _xml(z, "docProps/core.xml")
+    if props is not None:
+        for e in props:
+            if e.tag.endswith("}title") and (e.text or "").strip():
+                rd.doc.title = e.text.strip()
+            elif e.tag.endswith("}creator") and (e.text or "").strip():
+                rd.doc.author = e.text.strip()
+    if rd.skipped_images:
+        rd.doc.notes.append(f"{rd.skipped_images} picture(s) in a format that can't be shown were left out.")
+    return rd.doc
+
+
+# ------------------------------------------------------------------ PPTX
+def _shape_paragraphs(txb, out, title_slot):
+    for p in txb.findall(A + "p"):
+        ppr = p.find(A + "pPr")
+        lvl = int(ppr.get("lvl", "0")) if ppr is not None and (ppr.get("lvl") or "0").isdigit() else 0
+        bullet = ppr is not None and (ppr.find(A + "buChar") is not None or ppr.find(A + "buAutoNum") is not None)
+        ordered = ppr is not None and ppr.find(A + "buAutoNum") is not None
+        no_bullet = ppr is not None and ppr.find(A + "buNone") is not None
+        runs = []
+        for x in p:
+            if x.tag in (A + "r", A + "fld"):
+                t = x.find(A + "t")
+                if t is None or not t.text:
+                    continue
+                rp = x.find(A + "rPr")
+                runs.append(Run(clean(t.text), b=rp is not None and rp.get("b") == "1", i=rp is not None and rp.get("i") == "1",
+                                u=rp is not None and rp.get("u") not in (None, "none"), s=rp is not None and rp.get("strike") not in (None, "noStrike")))
+            elif x.tag == A + "br":
+                runs.append(Run("\n"))
+        runs = merge_runs(runs)
+        if not "".join(r.text for r in runs).strip():
+            continue
+        out.append((runs, lvl, bullet and not no_bullet, ordered))
+
+
+def _walk_shapes(z, el, rels, slide, state):
+    for ch in el:
+        t = ch.tag
+        if t == P + "sp":
+            ph = ch.find(f"{P}nvSpPr/{P}nvPr/{P}ph")
+            kind = ph.get("type") if ph is not None else None
+            tx = ch.find(P + "txBody")
+            if tx is None:
+                continue
+            paras = []
+            _shape_paragraphs(tx, paras, None)
+            if not paras:
+                continue
+            if kind in ("title", "ctrTitle") and not state["title"]:
+                state["title"] = " ".join("".join(r.text for r in p[0]).strip() for p in paras).strip()
+                continue
+            if kind in ("sldNum", "dt", "ftr", "hdr"):
+                continue
+            if kind == "subTitle":
+                for runs, *_ in paras:
+                    state["blocks"].append(Para(runs, "p", 1, False, "center"))
+                continue
+            # several short bullet lines are a list; otherwise plain paragraphs
+            for runs, lvl, bullet, ordered in paras:
+                if bullet or (kind in ("body", "obj") and len(paras) > 1 and lvl >= 0):
+                    state["blocks"].append(Para(runs, "li", min(lvl, 5), ordered))
+                else:
+                    state["blocks"].append(Para(runs, "p"))
+        elif t == P + "pic":
+            blip = ch.find(f".//{A}blip")
+            rid = blip.get(R + "embed") if blip is not None else None
+            tgt = rels.get(rid)
+            if tgt and not tgt[1]:
+                im = _image_from(z, tgt[0])
+                if im:
+                    state["blocks"].append(im)
+        elif t == P + "graphicFrame":
+            tbl = ch.find(f".//{A}tbl")
+            if tbl is not None:
+                rows = []
+                for tr in tbl.findall(A + "tr"):
+                    cells = []
+                    for tc in tr.findall(A + "tc"):
+                        if tc.get("hMerge") == "1" or tc.get("vMerge") == "1":
+                            continue
+                        tx = tc.find(A + "txBody")
+                        ps = []
+                        if tx is not None:
+                            _shape_paragraphs(tx, ps, None)
+                        cells.append(Cell([Para(r, "p") for r, *_ in ps] or [Para([Run("")])],
+                                          int(tc.get("gridSpan", "1")) if (tc.get("gridSpan") or "1").isdigit() else 1))
+                    if cells:
+                        rows.append(cells)
+                if rows:
+                    for c in rows[0]:
+                        c.header = True
+                    state["blocks"].append(Table(rows))
+        elif t in (P + "grpSp", P + "spTree"):
+            _walk_shapes(z, ch, rels, slide, state)
+
+
+def read_pptx(path):
+    z = _open_zip(path)
+    names = z.namelist()
+    pres = "ppt/presentation.xml"
+    root = _xml(z, pres)
+    if root is None:
+        raise MediaError("This does not look like a PowerPoint file.")
+    prels = _rels(z, pres)
+    order = []
+    for sid in root.findall(f".//{P}sldId"):
+        tgt = prels.get(sid.get(R + "id"))
+        if tgt and tgt[0] in names:
+            order.append(tgt[0])
+    if not order:
+        order = sorted((n for n in names if re.fullmatch(r"ppt/slides/slide\d+\.xml", n)),
+                       key=lambda n: int(re.search(r"(\d+)\.xml", n).group(1)))
+    doc = Doc()
+    props = _xml(z, "docProps/core.xml")
+    if props is not None:
+        for e in props:
+            if e.tag.endswith("}title") and (e.text or "").strip():
+                doc.title = e.text.strip()
+    for n, part in enumerate(order, 1):
+        sl = _xml(z, part)
+        rels = _rels(z, part)
+        state = {"title": "", "blocks": []}
+        tree = sl.find(f"{P}cSld/{P}spTree")
+        if tree is not None:
+            _walk_shapes(z, tree, rels, sl, state)
+        doc.add(Rule(True))
+        title = state["title"]
+        doc.add(Para([Run(f"Slide {n}" + (f": {title}" if title else ""))], "h", 2))
+        for b in state["blocks"]:
+            doc.add(b)
+        for rid, (tgt, ext, typ) in rels.items():
+            if typ.endswith("/notesSlide") and tgt in names:
+                nroot = _xml(z, tgt)
+                texts = []
+                for sp in nroot.iter(P + "sp"):
+                    ph = sp.find(f"{P}nvSpPr/{P}nvPr/{P}ph")
+                    if ph is not None and ph.get("type") == "body" and sp.find(P + "txBody") is not None:
+                        ps = []
+                        _shape_paragraphs(sp.find(P + "txBody"), ps, None)
+                        texts += ["".join(r.text for r in p[0]).strip() for p in ps]
+                texts = [t for t in texts if t]
+                if texts:
+                    doc.add(Para([Run("Notes: " + " ".join(texts), i=True)], "quote"))
+    if not doc.blocks:
+        raise MediaError("This presentation has no slides.")
+    if doc.blocks and isinstance(doc.blocks[0], Rule):
+        doc.blocks.pop(0)
+    return doc
+
+
+# ------------------------------------------------------------------ spreadsheets
+def format_cell(v, fmt="General"):
+    if v is None:
+        return ""
+    if isinstance(v, bool):
+        return "TRUE" if v else "FALSE"
+    if isinstance(v, _dt.datetime):
+        if v.hour == v.minute == v.second == 0 and not v.microsecond:
+            return v.strftime("%Y-%m-%d")
+        return v.strftime("%Y-%m-%d %H:%M:%S")
+    if isinstance(v, _dt.date):
+        return v.strftime("%Y-%m-%d")
+    if isinstance(v, _dt.time):
+        return v.strftime("%H:%M:%S")
+    if isinstance(v, float):
+        f = str(fmt)
+        if "%" in f:
+            m = re.search(r"\.(0+)%", f)
+            return f"{v * 100:.{len(m.group(1)) if m else 0}f}%"
+        m = re.search(r"\.(0+)", f)
+        if m and f != "General" and not re.search(r"[ymdhs]", f.replace("\\", ""), re.I):
+            return f"{v:,.{len(m.group(1))}f}" if "," in f else f"{v:.{len(m.group(1))}f}"
+        if v != v or v in (float("inf"), float("-inf")):
+            return str(v)
+        if v == int(v) and abs(v) < 1e15:
+            return str(int(v))
+        return f"{v:.10g}"
+    return clean(str(v))
+
+
+def _sheet_table(rows, doc, title, truncated):
+    # drop empty trailing rows/columns
+    while rows and not any(c != "" for c in rows[-1]):
+        rows.pop()
+    width = max((max((i for i, c in enumerate(r) if c != ""), default=-1) + 1 for r in rows), default=0)
+    if not rows or not width:
+        return
+    doc.add(Para([Run(title)], "h", 2))
+    cells = []
+    for k, r in enumerate(rows):
+        r = (r + [""] * width)[:width]
+        cells.append([Cell([Para([Run(c, b=(k == 0 and bool(c)))])], 1, k == 0 and len(rows) > 1) for c in r])
+    doc.add(Table(cells))
+    if truncated:
+        doc.add(Para([Run(f"(Only the first {MAX_SHEET_ROWS:,} rows are shown.)", i=True)]))
+
+
+def read_xlsx(path):
+    z = _open_zip(path)
+    z.close()
+    try:
+        import openpyxl
+    except ImportError:
+        raise MediaError("The spreadsheet reader is missing from this install.")
+    try:
+        wb = openpyxl.load_workbook(path, read_only=True, data_only=True)
+    except Exception as e:  # noqa: BLE001
+        raise MediaError(f"This spreadsheet can't be read ({type(e).__name__}). It may be damaged.")
+    doc = Doc(title="")
+    try:
+        for ws in wb.worksheets:
+            if getattr(ws, "sheet_state", "visible") != "visible":
+                continue
+            rows, trunc = [], False
+            for k, row in enumerate(ws.iter_rows()):
+                if k >= MAX_SHEET_ROWS:
+                    trunc = True
+                    break
+                rows.append([format_cell(getattr(c, "value", None), getattr(c, "number_format", "General")) for c in row])
+            _sheet_table(rows, doc, ws.title, trunc)
+    finally:
+        wb.close()
+    if not doc.blocks:
+        raise MediaError("This spreadsheet has no data in it.")
+    return doc
