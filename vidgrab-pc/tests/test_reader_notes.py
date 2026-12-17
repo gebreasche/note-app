@@ -194,3 +194,27 @@ def test_export_docx_through_the_notes_tab(pdf, tmp_path):
     s.export_docx(out)                                           # nothing to list: still a valid, empty-ish file
     import zipfile
     assert zipfile.ZipFile(out).testzip() is None
+
+
+def test_export_into_the_pdf(pdf, tmp_path):
+    from types import SimpleNamespace
+    from vidgrab.reader_notes_gui import NotesController
+    s = rn.NoteStore(pdf, "Guide", folder=tmp_path / "N", persist=False)
+    doc = BookDoc(pdf)
+    w = doc.page_words(0)
+    text, rects, before, after = rn.make_selection(w, 0, 2)
+    a = s.add(0, text, rects, before, after, "Green", doc)
+    s.update(a.id, note="Key idea")
+    s.add(0, "word", [rects[0]], [], [], "Pink", doc, kind="sticky")
+    me = SimpleNamespace(widget=None, doc=doc, store=s)
+    me._can_embed = lambda: NotesController._can_embed(me)
+    out = tmp_path / "with.pdf"
+    assert NotesController._embed(me, str(out)) == str(out)
+    d = pymupdf.open(out)
+    kinds = sorted(x.type[1] for x in d[0].annots())
+    assert kinds == ["Highlight", "Text"]
+    assert any("Key idea" in x.info["content"] for x in d[0].annots())
+    # asking to overwrite the book itself writes a new name instead
+    again = NotesController._embed(me, str(pdf))
+    assert again != str(pdf) and again.endswith("(highlighted).pdf")
+    assert pymupdf.open(pdf)[0].first_annot is None

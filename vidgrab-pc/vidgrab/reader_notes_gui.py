@@ -1,4 +1,5 @@
 """Highlighting in the reader: the colour bar that appears over a selection, the note box, and the Highlights list."""
+import copy
 from pathlib import Path
 
 from PySide6.QtCore import QObject, Qt, Signal
@@ -397,6 +398,31 @@ class NotesController(QObject):
             self.store.delete(a.id)
             self.refresh()
 
+    def _can_embed(self):
+        return bool(self.doc and self.doc.is_pdf and not self.doc.reflowable)
+
+    def _embed(self, path):
+        """A copy of the PDF with the highlights and notes written into it as real PDF annotations."""
+        from . import pdfmarkup
+        from .media import MediaError
+        if not self._can_embed():
+            QMessageBox.information(self.widget, "Export", "Only PDF books can be saved with their highlights inside.")
+            return None
+        if Path(path).resolve() == Path(self.doc.path).resolve():
+            path = str(Path(path).with_name(Path(path).stem + " (highlighted).pdf"))
+        notes = []
+        for a in self.store.ordered():
+            for page, rects in rn.resolve(self.doc, a).items():
+                b = copy.copy(a)
+                b.page, b.rects = page, rects
+                notes.append(b)
+        try:
+            pdfmarkup.embed_notes(Path(self.doc.source).read_bytes(), notes, path)
+        except MediaError as e:
+            QMessageBox.warning(self.widget, "Export", str(e))
+            return None
+        return path
+
     def export(self, path=None):
         if not (self.store and self.store.items):
             QMessageBox.information(self.widget, "Export", "There are no highlights to export yet.")
@@ -404,10 +430,13 @@ class NotesController(QObject):
         if path is None:
             path, _ = QFileDialog.getSaveFileName(self.widget, "Export highlights and notes",
                                                   f"{self.doc.title} highlights.md",
-                                                  "Word document (*.docx);;Markdown (*.md);;Text (*.txt)")
+                                                  "Word document (*.docx);;Markdown (*.md);;Text (*.txt)" +
+                                                  (";;PDF with the highlights inside (*.pdf)" if self._can_embed() else ""))
         if not path:
             return None
         ext = Path(path).suffix.lower()
+        if ext == ".pdf":
+            return self._embed(path)
         if ext == ".docx":
             self.store.export_docx(path)
             return path

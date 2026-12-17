@@ -48,6 +48,12 @@ YouTube, Facebook, Instagram, TikTok, X/Twitter, Vimeo, Dailymotion, SoundCloud,
 - **Organise pages** (Tools): see every page as a thumbnail; rotate, delete, copy, reverse, add blank pages or pages from
   another file, drag pages into a new order, undo/redo, then save a new PDF (the original is never changed). Bookmarks of
   the surviving pages are kept.
+- **Mark up PDF** (Tools): highlight, underline, strike through, sticky notes, typed text (Amharic too), freehand pen,
+  boxes, ovals, lines, arrows, stamps (APPROVED, DRAFT… or your own words), and a signature you draw or take from a
+  picture. Select a mark to move, recolour, edit or delete it; undo/redo. **Fill form** fills PDF form fields. Marks are
+  saved as real PDF annotations (other programs show them), or burned in with “Make marks permanent”. The Reader's
+  Highlights tab can also export a PDF with your highlights inside. The signature is a picture of your signature, not a
+  certificate-based digital signature.
 - **Incognito mode (on by default): no history.** The download list and library are never saved to disk, nothing is
   remembered between sessions, and unfinished downloads are deleted when you quit. Your finished files stay in your folder.
 - Dark-green (default) or light theme, one-click **engine update** when a site changes
