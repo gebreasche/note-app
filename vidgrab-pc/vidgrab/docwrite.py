@@ -379,6 +379,10 @@ def write_pdf(doc, out, page="A5 (book)", fontsize=11, progress=None):
         d.set_metadata({"title": doc.title or "", "author": doc.author or ""})
     except Exception:  # noqa: BLE001
         pass
+    try:
+        d.subset_fonts()                                  # keeps files small (the Ethiopic font is big)
+    except Exception:  # noqa: BLE001
+        pass
     d.save(str(out), garbage=3, deflate=True)
     d.close()
     tmp.unlink(missing_ok=True)
