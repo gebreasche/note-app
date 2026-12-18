@@ -62,6 +62,11 @@ def _image_from(z, path):
     return make_image(z.read(path))
 
 
+HIGHLIGHTS = {"yellow": "#ffff00", "green": "#00ff00", "cyan": "#00ffff", "magenta": "#ff00ff", "blue": "#0000ff",
+              "red": "#ff0000", "darkBlue": "#000080", "darkCyan": "#008080", "darkGreen": "#008000", "darkMagenta": "#800080",
+              "darkRed": "#800000", "darkYellow": "#808000", "darkGray": "#808080", "lightGray": "#c0c0c0"}
+
+
 def _flag(el, tag):
     e = el.find(W + tag) if el is not None else None
     if e is None:
@@ -164,6 +169,31 @@ class _Docx:
         return True, bool(self.num.get(num_id, {}).get(ilvl, False)), ilvl
 
     def run_style(self, rpr, base=None):
+        d = self._run_basic(rpr)
+        if rpr is not None:
+            c = rpr.find(W + "color")
+            v = (c.get(W + "val") or "") if c is not None else ""
+            if re.fullmatch(r"[0-9A-Fa-f]{6}", v) and v.upper() not in ("000000",):
+                d["color"] = "#" + v.lower()
+            z = rpr.find(W + "sz")
+            if z is not None and (z.get(W + "val") or "").isdigit():
+                d["size"] = int(z.get(W + "val")) / 2
+            f = rpr.find(W + "rFonts")
+            if f is not None:
+                name = f.get(W + "ascii") or f.get(W + "hAnsi") or ""
+                if name:
+                    d["font"] = name
+            sh = rpr.find(W + "shd")
+            hv = (sh.get(W + "fill") or "") if sh is not None else ""
+            if re.fullmatch(r"[0-9A-Fa-f]{6}", hv):
+                d["hl"] = "#" + hv.lower()
+            else:
+                h = rpr.find(W + "highlight")
+                if h is not None and h.get(W + "val") in HIGHLIGHTS:
+                    d["hl"] = HIGHLIGHTS[h.get(W + "val")]
+        return d
+
+    def _run_basic(self, rpr):
         return dict(b=_flag(rpr, "b"), i=_flag(rpr, "i"), u=(rpr is not None and rpr.find(W + "u") is not None
                     and rpr.find(W + "u").get(W + "val") not in (None, "none")), s=_flag(rpr, "strike"),
                     sup=(rpr is not None and (rpr.find(W + "vertAlign") is not None) and

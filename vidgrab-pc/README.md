@@ -59,6 +59,13 @@ YouTube, Facebook, Instagram, TikTok, X/Twitter, Vimeo, Dailymotion, SoundCloud,
   attachments and file details. Set a password (AES-256) to open the file, lock printing, copying or editing (needs an
   owner password), edit title/author/subject/keywords, or open a password-protected PDF with its password and save a copy
   without it. Locks are honoured only by programs that respect them. No e-book DRM is built or removed.
+- **Write & edit** (Tools): a word processor for the everyday things. Open DOCX, DOC, ODT, RTF, EPUB, Markdown, text, HTML,
+  FB2, PDF (as editable text), slides or sheets (as text), or start a new document. Fonts, sizes, colours, highlight,
+  bold/italic/underline/strike, super/subscript, headings, quote, code, alignment, bullet and numbered lists (with levels),
+  tables (add or remove rows and columns, merge cells), pictures, links, page breaks, lines, find and replace, undo/redo,
+  word count. Saves DOCX, ODT, RTF, EPUB, PDF, Markdown, HTML, FB2 or text. "Save" rewrites the file with the formatting
+  VidGrab supports (and asks before replacing the original); comments, headers/footers, equations, charts and tracked
+  changes are not kept. The book converter also writes ODT now.
 - **Incognito mode (on by default): no history.** The download list and library are never saved to disk, nothing is
   remembered between sessions, and unfinished downloads are deleted when you quit. Your finished files stay in your folder.
 - Dark-green (default) or light theme, one-click **engine update** when a site changes

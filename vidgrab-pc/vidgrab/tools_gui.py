@@ -1175,6 +1175,7 @@ class ToolsPage(QWidget):
         head.addSpacing(16)
         self.stack = QStackedWidget()
         from .books_gui import BooksPage  # late imports: these pages build on this module
+        from .editor_gui import EditorPage
         from .pdfmarkup_gui import MarkupPage
         from .pdforganize_gui import OrganizePage
         from .pdfprotect_gui import ProtectPage
@@ -1182,11 +1183,11 @@ class ToolsPage(QWidget):
         from .pdftools_gui import MergePage as FileMergePage
         self.pages = {"convert": ConvertPage(win), "cut": CutPage(win), "merge": MergePage(win),
                       "chapters": ChaptersPage(win), "books": BooksPage(win), "bookcut": BookCutPage(win),
-                      "filemerge": FileMergePage(win), "organize": OrganizePage(win), "markup": MarkupPage(win), "protect": ProtectPage(win)}
+                      "filemerge": FileMergePage(win), "organize": OrganizePage(win), "markup": MarkupPage(win), "protect": ProtectPage(win), "editor": EditorPage(win)}
         self.btns = {}
         for key, text in (("convert", "🔄  Convert"), ("cut", "✂  Cut audio/video"), ("merge", "🔗  Merge audio/video"),
                           ("chapters", "📖  Audiobook chapters"), ("books", "📚  Books"), ("bookcut", "✂  Cut pages"),
-                          ("filemerge", "🧩  Merge files"), ("organize", "🗂  Organise pages"), ("markup", "🖊  Mark up PDF"), ("protect", "🔒  Protect & redact")):
+                          ("filemerge", "🧩  Merge files"), ("organize", "🗂  Organise pages"), ("markup", "🖊  Mark up PDF"), ("protect", "🔒  Protect & redact"), ("editor", "✍  Write & edit")):
             b = QPushButton(text)
             b.setObjectName("seg")
             b.setCheckable(True)

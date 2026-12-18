@@ -52,7 +52,7 @@ def write_epub(doc, out, lang="", progress=None):
     for k, (ct, blocks) in enumerate(chapters):
         sub = Doc(title=ct)
         sub.blocks = [b for b in blocks if not isinstance(b, Rule)]
-        body = to_html(sub, image_src=src, full=False)
+        body = to_html(sub, image_src=src, full=False, fmt=True)
         pages.append((f"ch{k + 1:04d}.xhtml", ct or title, body))
     css = ("body{font-family:serif;line-height:1.4;margin:0 1em;} h1,h2,h3{line-height:1.2;} p{margin:0.5em 0;text-align:justify;} "
            "table{border-collapse:collapse;margin:0.6em 0;} td,th{border:1px solid #999;padding:2px 5px;vertical-align:top;} "
@@ -116,10 +116,19 @@ def _docx_run(r):
     pr = ""
     if ETHIOPIC.search(t):
         pr += '<w:rFonts w:ascii="Nyala" w:hAnsi="Nyala" w:cs="Nyala" w:eastAsia="Nyala"/>'
+    if r.font:
+        pr = f'<w:rFonts w:ascii="{xesc(r.font)}" w:hAnsi="{xesc(r.font)}" w:cs="{xesc(r.font)}" w:eastAsia="{xesc(r.font)}"/>'
     if r.b:
         pr += "<w:b/><w:bCs/>"
     if r.i:
         pr += "<w:i/><w:iCs/>"
+    if r.color:
+        pr += f'<w:color w:val="{r.color.lstrip("#").upper()[:6]}"/>'
+    if r.size:
+        hp = max(2, int(round(r.size * 2)))
+        pr += f'<w:sz w:val="{hp}"/><w:szCs w:val="{hp}"/>'
+    if r.hl:
+        pr += f'<w:shd w:val="clear" w:color="auto" w:fill="{r.hl.lstrip("#").upper()[:6]}"/>'
     if r.u:
         pr += '<w:u w:val="single"/>'
     if r.s:
@@ -344,7 +353,7 @@ def write_pdf(doc, out, page="A5 (book)", fontsize=11, progress=None):
         images[name] = im.data
         return name
 
-    body = to_html(doc, image_src=src, full=True, css=False)
+    body = to_html(doc, image_src=src, full=True, css=False, fmt=True)
     css = (f"body{{font-family:serif;font-size:{fontsize}pt;line-height:1.35;}} h1{{font-size:{fontsize * 1.8:.1f}pt;margin:0.6em 0 0.3em;}} "
            f"h2{{font-size:{fontsize * 1.45:.1f}pt;margin:0.6em 0 0.3em;}} h3{{font-size:{fontsize * 1.2:.1f}pt;}} "
            "h4,h5,h6{font-size:1em;} p{margin:0 0 0.5em;} table{border-collapse:collapse;margin:0.5em 0;} "
@@ -556,9 +565,14 @@ def write_md(doc, out, progress=None):
 
 
 def write_html(doc, out, progress=None):
-    Path(out).write_text(to_html(doc), encoding="utf-8")
+    Path(out).write_text(to_html(doc, fmt=True), encoding="utf-8")
     return str(out)
 
 
-WRITERS = {"epub": write_epub, "docx": write_docx, "pdf": write_pdf, "fb2": write_fb2, "rtf": write_rtf, "txt": write_txt,
+def write_odt(doc, out, progress=None):
+    from .docwrite_odt import write_odt as _w
+    return _w(doc, out, progress)
+
+
+WRITERS = {"epub": write_epub, "docx": write_docx, "odt": write_odt, "pdf": write_pdf, "fb2": write_fb2, "rtf": write_rtf, "txt": write_txt,
            "md": write_md, "html": write_html}

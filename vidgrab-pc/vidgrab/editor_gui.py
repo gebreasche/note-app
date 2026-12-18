@@ -1,0 +1,839 @@
+"""Tools page "Write & edit": a word processor for the everyday things. Opens any document VidGrab can read and saves
+DOCX, ODT, RTF, EPUB, PDF, Markdown, HTML, FB2 or plain text."""
+from pathlib import Path
+
+from PySide6.QtCore import QRegularExpression, Qt, QTimer
+from PySide6.QtGui import (QAction, QColor, QFont, QFontDatabase, QIcon, QKeySequence, QPainter, QPixmap, QTextBlockFormat,
+                           QTextCharFormat, QTextCursor, QTextDocument, QTextFormat, QTextListFormat)
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFontComboBox, QFormLayout, QFrame,
+                               QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMenu, QMessageBox, QPushButton, QSpinBox, QTextEdit,
+                               QToolButton, QVBoxLayout, QWidget)
+
+from . import editor_bridge as eb
+from .books import BOOK_FILTER
+from .docmodel import Doc, Para, Run, make_image
+from .media import MediaError
+from .tools_gui import card, label
+from .widgets import ElidedLabel, reveal, run_bg
+
+SAVE_TYPES = {
+    "Word document (*.docx)": "docx", "OpenDocument text (*.odt)": "odt", "Rich text (*.rtf)": "rtf", "EPUB book (*.epub)": "epub",
+    "PDF (*.pdf)": "pdf", "Markdown (*.md)": "md", "Web page (*.html)": "html", "FictionBook (*.fb2)": "fb2", "Plain text (*.txt)": "txt",
+}
+DIRECT = {"docx", "odt", "rtf", "epub", "md", "html", "txt", "fb2"}       # formats a plain "Save" may write back to
+LOSSY = {"md": "Markdown and plain text keep the words, headings, lists, links and tables, but not colours, fonts or sizes.",
+         "txt": "Plain text keeps the words only.",
+         "fb2": "FB2 keeps the words, headings, lists and pictures, but not colours or fonts.",
+         "epub": "EPUB keeps the words, headings, lists, tables, pictures, colours and fonts."}
+STYLES = ["Normal", "Heading 1", "Heading 2", "Heading 3", "Heading 4", "Quote", "Code"]
+TEXT_COLOURS = {"Black": "#000000", "Dark red": "#b71c1c", "Red": "#e53935", "Orange": "#ef6c00", "Green": "#2e7d32",
+                "Blue": "#1565c0", "Purple": "#7b1fa2", "Grey": "#616161"}
+HIGHLIGHTS = {"Yellow": "#fff176", "Green": "#a5d6a7", "Blue": "#81d4fa", "Pink": "#f8bbd0", "Orange": "#ffcc80"}
+SIZES = [8, 9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 32, 36, 48, 72]
+
+
+def swatch(hexcolor):
+    pm = QPixmap(14, 14)
+    pm.fill(QColor(hexcolor))
+    return QIcon(pm)
+
+
+class TableDialog(QDialog):
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Insert table")
+        f = QFormLayout(self)
+        self.rows, self.cols = QSpinBox(), QSpinBox()
+        for s, v in ((self.rows, 3), (self.cols, 3)):
+            s.setRange(1, 50)
+            s.setValue(v)
+        self.header = QCheckBox("First row is a heading")
+        self.header.setChecked(True)
+        f.addRow("Rows", self.rows)
+        f.addRow("Columns", self.cols)
+        f.addRow(self.header)
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb.accepted.connect(self.accept)
+        bb.rejected.connect(self.reject)
+        f.addRow(bb)
+
+
+class EditorPage(QWidget):
+    def __init__(self, win):
+        super().__init__()
+        self.win = win
+        self.path, self.images = "", {}
+        self.title, self.author, self.lang = "", "", ""
+        self._choice = None            # "overwrite" | "new" once decided for the opened file
+        self._last = ""
+        self._busy = False
+        v = QVBoxLayout(self)
+        v.setContentsMargins(0, 8, 0, 0)
+        v.setSpacing(6)
+
+        # ---- toolbar row 1: file / edit
+        bar = card()
+        bv = QVBoxLayout(bar)
+        bv.setContentsMargins(10, 8, 10, 8)
+        bv.setSpacing(6)
+        r1 = QHBoxLayout()
+        self.buttons = {}
+        for key, text, tip, fn in (("new", "＋ New", "Start a new empty document", self.new_doc),
+                                   ("open", "📂 Open…", "Open a document (DOCX, DOC, ODT, RTF, EPUB, PDF, Markdown, text…)", self.open_dialog),
+                                   ("save", "💾 Save", "Save (Ctrl+S)", self.save),
+                                   ("saveas", "Save as…", "Save as DOCX, ODT, RTF, EPUB, PDF, Markdown, HTML, FB2 or text", self.save_as),
+                                   ("undo", "↶", "Undo (Ctrl+Z)", lambda: self.edit.undo()),
+                                   ("redo", "↷", "Redo (Ctrl+Y)", lambda: self.edit.redo()),
+                                   ("find", "🔎 Find / replace", "Find and replace (Ctrl+F)", self.toggle_find)):
+            b = QPushButton(text)
+            b.setToolTip(tip)
+            b.clicked.connect(lambda _=False, f=fn: f())
+            r1.addWidget(b)
+            self.buttons[key] = b
+            if key == "saveas":
+                r1.addSpacing(14)
+            if key == "redo":
+                r1.addSpacing(14)
+        r1.addStretch(1)
+        bv.addLayout(r1)
+
+        # ---- row 2: text formatting
+        r2 = QHBoxLayout()
+        self.style_box = QComboBox()
+        self.style_box.addItems(STYLES)
+        self.style_box.setToolTip("Paragraph style")
+        self.style_box.activated.connect(self.apply_style)
+        self.font_box = QFontComboBox()
+        self.font_box.setMaximumWidth(170)
+        self.font_box.setToolTip("Font")
+        self.font_box.activated.connect(lambda _=0: self.set_font(self.font_box.currentFont().family()))
+        self.size_box = QComboBox()
+        self.size_box.setEditable(True)
+        self.size_box.addItems([str(s) for s in SIZES])
+        self.size_box.setFixedWidth(64)
+        self.size_box.setToolTip("Font size")
+        self.size_box.activated.connect(lambda _=0: self.set_size(self.size_box.currentText()))
+        self.size_box.lineEdit().editingFinished.connect(lambda: self.set_size(self.size_box.currentText()))
+        for w in (self.style_box, self.font_box, self.size_box):
+            r2.addWidget(w)
+        r2.addSpacing(8)
+        self.fmt_btns = {}
+        for key, text, tip, fn in (("b", "B", "Bold (Ctrl+B)", lambda on: self.set_fmt(weight=QFont.Bold if on else QFont.Normal)),
+                                   ("i", "I", "Italic (Ctrl+I)", lambda on: self.set_fmt(italic=on)),
+                                   ("u", "U", "Underline (Ctrl+U)", lambda on: self.set_fmt(underline=on)),
+                                   ("s", "S", "Strike through", lambda on: self.set_fmt(strike=on)),
+                                   ("sup", "x²", "Superscript", lambda on: self.set_fmt(valign="sup" if on else "")),
+                                   ("sub", "x₂", "Subscript", lambda on: self.set_fmt(valign="sub" if on else ""))):
+            b = QPushButton(text)
+            b.setCheckable(True)
+            b.setToolTip(tip)
+            b.setFixedWidth(34)
+            f = b.font()
+            f.setBold(key == "b")
+            f.setItalic(key == "i")
+            f.setUnderline(key == "u")
+            f.setStrikeOut(key == "s")
+            b.setFont(f)
+            b.clicked.connect(lambda on, fn=fn: fn(on))
+            self.fmt_btns[key] = b
+            r2.addWidget(b)
+        r2.addSpacing(8)
+        self.colour_btn = self._menu_button("A▾", "Text colour", TEXT_COLOURS, self.set_colour, "Automatic")
+        self.hl_btn = self._menu_button("🖍▾", "Highlight", HIGHLIGHTS, self.set_highlight, "No highlight")
+        r2.addWidget(self.colour_btn)
+        r2.addWidget(self.hl_btn)
+        r2.addSpacing(8)
+        for key, text, tip, fn in (("left", "⯇", "Align left", lambda: self.align(Qt.AlignLeft)),
+                                   ("center", "☰", "Centre", lambda: self.align(Qt.AlignHCenter)),
+                                   ("right", "⯈", "Align right", lambda: self.align(Qt.AlignRight)),
+                                   ("just", "≣", "Justify", lambda: self.align(Qt.AlignJustify)),
+                                   ("bullets", "•≡", "Bulleted list", lambda: self.toggle_list(False)),
+                                   ("numbers", "1.≡", "Numbered list", lambda: self.toggle_list(True)),
+                                   ("outdent", "⇤", "Move list item out", lambda: self.indent(-1)),
+                                   ("indent", "⇥", "Move list item in", lambda: self.indent(1))):
+            b = QPushButton(text)
+            b.setToolTip(tip)
+            b.setFixedWidth(40)
+            b.clicked.connect(lambda _=False, f=fn: f())
+            self.fmt_btns[key] = b
+            r2.addWidget(b)
+        r2.addStretch(1)
+        bv.addLayout(r2)
+
+        # ---- row 3: insert
+        r3 = QHBoxLayout()
+        for text, tip, fn in (("🔗 Link", "Make the selected text a link (empty address removes it)", self.make_link),
+                              ("🖼 Picture", "Insert a picture", self.add_picture),
+                              ("▦ Table…", "Insert a table", self.add_table),
+                              ("⎘ Page break", "Start a new page here", lambda: eb.insert_page_break(self.edit.document(), self.edit.textCursor())),
+                              ("― Line", "Horizontal line", lambda: eb.insert_rule(self.edit.textCursor())),
+                              ("⌫ Clear formatting", "Remove fonts, colours and sizes from the selection", self.clear_format)):
+            b = QPushButton(text)
+            b.setToolTip(tip)
+            b.clicked.connect(lambda _=False, f=fn: f())
+            r3.addWidget(b)
+        self.table_btn = QPushButton("Table tools ▾")
+        m = QMenu(self)
+        for text, fn in (("Insert row above", lambda: self.table_op("row_above")), ("Insert row below", lambda: self.table_op("row_below")),
+                         ("Insert column left", lambda: self.table_op("col_left")), ("Insert column right", lambda: self.table_op("col_right")),
+                         ("Delete this row", lambda: self.table_op("del_row")), ("Delete this column", lambda: self.table_op("del_col")),
+                         ("Merge selected cells", lambda: self.table_op("merge")), ("Split cell", lambda: self.table_op("split"))):
+            m.addAction(text, fn)
+        self.table_btn.setMenu(m)
+        r3.addWidget(self.table_btn)
+        r3.addStretch(1)
+        bv.addLayout(r3)
+        v.addWidget(bar)
+
+        # ---- find bar
+        self.findbar = card()
+        fl = QHBoxLayout(self.findbar)
+        fl.setContentsMargins(10, 6, 10, 6)
+        self.find_edit = QLineEdit()
+        self.find_edit.setPlaceholderText("Find")
+        self.repl_edit = QLineEdit()
+        self.repl_edit.setPlaceholderText("Replace with")
+        self.case_box = QCheckBox("Match case")
+        self.find_msg = QLabel("")
+        fl.addWidget(self.find_edit, 2)
+        fl.addWidget(self.repl_edit, 2)
+        for text, fn in (("Previous", lambda: self.find_next(True)), ("Next", lambda: self.find_next(False)),
+                         ("Replace", self.replace_one), ("Replace all", self.replace_all)):
+            b = QPushButton(text)
+            b.clicked.connect(lambda _=False, f=fn: f())
+            fl.addWidget(b)
+        fl.addWidget(self.case_box)
+        fl.addWidget(self.find_msg)
+        close = QPushButton("✕")
+        close.setFixedWidth(30)
+        close.clicked.connect(lambda: (self.findbar.hide(), self.edit.setFocus()))
+        fl.addWidget(close)
+        self.find_edit.returnPressed.connect(lambda: self.find_next(False))
+        self.findbar.hide()
+        v.addWidget(self.findbar)
+
+        # ---- the page
+        self.edit = QTextEdit()
+        self.edit.setAcceptRichText(True)
+        self.edit.setTabStopDistance(40)
+        self.edit.setStyleSheet("QTextEdit { background: #ffffff; color: #111111; border: 1px solid #25382e; border-radius: 6px; "
+                                "selection-background-color: #9ccfa8; selection-color: #000000; }")
+        v.addWidget(self.edit, 1)
+        self.edit.cursorPositionChanged.connect(self._sync_toolbar)
+        self.edit.currentCharFormatChanged.connect(lambda *_: self._sync_toolbar())
+        self.edit.undoAvailable.connect(self.buttons["undo"].setEnabled)
+        self.edit.redoAvailable.connect(self.buttons["redo"].setEnabled)
+
+        row = QHBoxLayout()
+        self.info = ElidedLabel("New document")
+        self.info.setObjectName("sub")
+        self.count = QLabel("")
+        self.count.setObjectName("sub")
+        row.addWidget(self.info, 1)
+        row.addWidget(self.count)
+        v.addLayout(row)
+        self.result = QFrame()
+        rl = QHBoxLayout(self.result)
+        rl.setContentsMargins(0, 0, 0, 0)
+        self.result_text = ElidedLabel("")
+        self.result_text.setObjectName("sub")
+        show = QPushButton("Show in folder")
+        show.clicked.connect(lambda: reveal(self._last) if self._last else None)
+        rl.addWidget(self.result_text, 1)
+        rl.addWidget(show)
+        self.result.hide()
+        v.addWidget(self.result)
+
+        self._count_timer = QTimer(self)
+        self._count_timer.setSingleShot(True)
+        self._count_timer.setInterval(300)
+        self._count_timer.timeout.connect(self._update_count)
+        for seq, fn in (("Ctrl+S", self.save), ("Ctrl+F", self.toggle_find)):
+            a = QAction(self)
+            a.setShortcut(QKeySequence(seq))
+            a.setShortcutContext(Qt.WidgetWithChildrenShortcut)
+            a.triggered.connect(fn)
+            self.addAction(a)
+        self.new_doc(force=True)
+
+    # ------------------------------------------------------------------ helpers
+    def _menu_button(self, text, tip, colours, fn, none_label):
+        b = QToolButton()
+        b.setText(text)
+        b.setToolTip(tip)
+        b.setPopupMode(QToolButton.InstantPopup)
+        m = QMenu(b)
+        for name, hx in colours.items():
+            a = m.addAction(swatch(hx), name)
+            a.triggered.connect(lambda _=False, h=hx: fn(h))
+        m.addSeparator()
+        m.addAction("More colours…", lambda: self._pick(fn))
+        m.addAction(none_label, lambda: fn(""))
+        b.setMenu(m)
+        b.setStyleSheet("QToolButton { padding: 6px 10px; } QToolButton::menu-indicator { image: none; }")
+        return b
+
+    def _pick(self, fn):
+        from PySide6.QtWidgets import QColorDialog
+        c = QColorDialog.getColor(QColor("#000000"), self, "Choose a colour")
+        if c.isValid():
+            fn(c.name())
+
+    # ------------------------------------------------------------------ character formatting
+    def _merge(self, fmt):
+        self.edit.mergeCurrentCharFormat(fmt)        # the selection, or what you type next
+
+    def set_fmt(self, weight=None, italic=None, underline=None, strike=None, valign=None):
+        f = QTextCharFormat()
+        if weight is not None:
+            f.setFontWeight(weight)
+        if italic is not None:
+            f.setFontItalic(italic)
+        if underline is not None:
+            f.setFontUnderline(underline)
+        if strike is not None:
+            f.setFontStrikeOut(strike)
+        if valign is not None:
+            f.setVerticalAlignment({"sup": QTextCharFormat.AlignSuperScript, "sub": QTextCharFormat.AlignSubScript}.get(
+                valign, QTextCharFormat.AlignNormal))
+            if valign:
+                other = "sub" if valign == "sup" else "sup"
+                self.fmt_btns[other].setChecked(False)
+        self._merge(f)
+        self.edit.setFocus()
+
+    def set_font(self, family):
+        f = QTextCharFormat()
+        f.setFontFamilies([family])
+        self._merge(f)
+        self.edit.setFocus()
+
+    def set_size(self, text):
+        try:
+            pt = float(text)
+        except ValueError:
+            return
+        if 4 <= pt <= 400:
+            f = QTextCharFormat()
+            f.setFontPointSize(pt)
+            self._merge(f)
+            self.edit.setFocus()
+
+    def set_colour(self, hx):
+        f = QTextCharFormat()
+        if hx:
+            f.setForeground(QColor(hx))
+        else:
+            f.setForeground(QColor("#000000"))
+        self._merge(f)
+        self.edit.setFocus()
+
+    def set_highlight(self, hx):
+        f = QTextCharFormat()
+        f.setBackground(QColor(hx) if hx else QColor(Qt.transparent))
+        if not hx:
+            f.clearBackground()
+        if hx:
+            self._merge(f)
+        else:                                          # remove the shading property entirely
+            self._clear_property(QTextFormat.BackgroundBrush)
+        self.edit.setFocus()
+
+    def _clear_property(self, prop):
+        cur = self.edit.textCursor()
+        if not cur.hasSelection():
+            return
+        start, end = cur.selectionStart(), cur.selectionEnd()
+        doc = self.edit.document()
+        cur.beginEditBlock()
+        blk = doc.findBlock(start)
+        while blk.isValid() and blk.position() < end:
+            it = blk.begin()
+            while not it.atEnd():
+                fr = it.fragment()
+                a, b = max(start, fr.position()), min(end, fr.position() + fr.length())
+                if a < b:
+                    c2 = QTextCursor(doc)
+                    c2.setPosition(a)
+                    c2.setPosition(b, QTextCursor.KeepAnchor)
+                    cf = fr.charFormat()
+                    cf.clearProperty(prop)
+                    c2.setCharFormat(cf)
+                it += 1
+            blk = blk.next()
+        cur.endEditBlock()
+
+    def clear_format(self):
+        cur = self.edit.textCursor()
+        if not cur.hasSelection():
+            return
+        for prop in (QTextFormat.ForegroundBrush, QTextFormat.BackgroundBrush, QTextFormat.FontPointSize, QTextFormat.FontFamilies,
+                     QTextFormat.FontFamily):
+            self._clear_property(prop)
+        f = QTextCharFormat()
+        f.setFontWeight(QFont.Normal)
+        f.setFontItalic(False)
+        f.setFontUnderline(False)
+        f.setFontStrikeOut(False)
+        f.setVerticalAlignment(QTextCharFormat.AlignNormal)
+        cur.mergeCharFormat(f)
+        self.edit.setFocus()
+
+    # ------------------------------------------------------------------ paragraph formatting
+    def _blocks_in_selection(self):
+        cur = self.edit.textCursor()
+        doc = self.edit.document()
+        a, b = cur.selectionStart(), cur.selectionEnd()
+        blk = doc.findBlock(a)
+        out = []
+        while blk.isValid() and (blk.position() <= b):
+            out.append(blk)
+            if blk.position() + blk.length() > b:
+                break
+            blk = blk.next()
+        return out
+
+    def apply_style(self, idx):
+        name = STYLES[idx]
+        doc = self.edit.document()
+        cur = self.edit.textCursor()
+        cur.beginEditBlock()
+        for blk in self._blocks_in_selection():
+            c = QTextCursor(blk)
+            bf = c.blockFormat()
+            bf.setHeadingLevel(0)
+            bf.clearProperty(eb.KIND)
+            bf.setLeftMargin(0)
+            bf.clearBackground()
+            level = int(name[-1]) if name.startswith("Heading") else 0
+            if level:
+                bf.setHeadingLevel(level)
+                bf.setTopMargin(10)
+            elif name == "Quote":
+                bf.setProperty(eb.KIND, "quote")
+                bf.setLeftMargin(32)
+            elif name == "Code":
+                bf.setProperty(eb.KIND, "code")
+                bf.setBackground(QColor("#f0f0f0"))
+            c.setBlockFormat(bf)
+            it = blk.begin()
+            frags = []
+            while not it.atEnd():
+                frags.append(it.fragment())
+                it += 1
+            for fr in frags:
+                cf = fr.charFormat()
+                c2 = QTextCursor(doc)
+                c2.setPosition(fr.position())
+                c2.setPosition(fr.position() + fr.length(), QTextCursor.KeepAnchor)
+                if level:
+                    cf.setFontWeight(QFont.Bold)
+                    cf.setFontPointSize(eb.HEADING_PT[level])
+                elif name == "Code":
+                    cf.setFontFamilies([eb.CODE_FONT])
+                    cf.setFontPointSize(10.5)
+                else:
+                    cf.setFontWeight(QFont.Normal)
+                    cf.clearProperty(QTextFormat.FontPointSize)
+                    if cf.fontFamilies() and cf.fontFamilies()[0] == eb.CODE_FONT:
+                        cf.clearProperty(QTextFormat.FontFamilies)
+                c2.setCharFormat(cf)
+        cur.endEditBlock()
+        self.edit.setFocus()
+        self._sync_toolbar()
+
+    def align(self, flag):
+        self.edit.setAlignment(flag)
+        self.edit.setFocus()
+
+    def toggle_list(self, ordered):
+        cur = self.edit.textCursor()
+        lst = cur.currentList()
+        want = QTextListFormat.ListDecimal if ordered else QTextListFormat.ListDisc
+        cur.beginEditBlock()
+        if lst is not None and (lst.format().style() == want or (not ordered and lst.format().style() in (
+                QTextListFormat.ListDisc, QTextListFormat.ListCircle, QTextListFormat.ListSquare))):
+            for blk in self._blocks_in_selection():
+                if blk.textList():
+                    blk.textList().remove(blk)
+                    c = QTextCursor(blk)
+                    bf = c.blockFormat()
+                    bf.setIndent(0)
+                    c.setBlockFormat(bf)
+        else:
+            fmt = QTextListFormat()
+            fmt.setStyle(want)
+            fmt.setIndent(lst.format().indent() if lst is not None else 1)
+            cur.createList(fmt)
+        cur.endEditBlock()
+        self.edit.setFocus()
+
+    def indent(self, step):
+        cur = self.edit.textCursor()
+        lst = cur.currentList()
+        if lst is None:
+            self.info.setText("Indenting works on list items. Start a list first.")
+            return
+        f = lst.format()
+        level = max(1, min(6, f.indent() + step))
+        if level == f.indent():
+            return
+        nf = QTextListFormat()
+        ordered = f.style() in (QTextListFormat.ListDecimal, QTextListFormat.ListLowerAlpha, QTextListFormat.ListUpperAlpha)
+        nf.setStyle(QTextListFormat.ListDecimal if ordered else
+                    (QTextListFormat.ListDisc, QTextListFormat.ListCircle, QTextListFormat.ListSquare)[(level - 1) % 3])
+        nf.setIndent(level)
+        cur.createList(nf)
+
+    # ------------------------------------------------------------------ inserting
+    def make_link(self):
+        cur = self.edit.textCursor()
+        old = ""
+        cf = cur.charFormat()
+        if cf.isAnchor():
+            old = cf.anchorHref()
+        url, ok = QInputDialog.getText(self, "Link", "Web address (leave empty to remove the link):", text=old or "https://")
+        if not ok:
+            return
+        url = url.strip()
+        if url in ("https://", "http://"):
+            url = ""
+        if cur.hasSelection():
+            f = QTextCharFormat()
+            if url:
+                f.setAnchor(True)
+                f.setAnchorHref(url)
+                f.setForeground(QColor(eb.LINK_COLOR))
+                f.setFontUnderline(True)
+                cur.mergeCharFormat(f)
+            else:
+                self._clear_property(QTextFormat.AnchorHref)
+                self._clear_property(QTextFormat.IsAnchor)
+                self._clear_property(QTextFormat.ForegroundBrush)
+                f.setFontUnderline(False)
+                cur.mergeCharFormat(f)
+        elif url:
+            f = QTextCharFormat()
+            f.setAnchor(True)
+            f.setAnchorHref(url)
+            f.setForeground(QColor(eb.LINK_COLOR))
+            f.setFontUnderline(True)
+            cur.insertText(url, f)
+            cur.insertText(" ", QTextCharFormat())
+        self.edit.setFocus()
+
+    def add_picture(self):
+        f, _ = QFileDialog.getOpenFileName(self, "Insert a picture", "", "Pictures (*.png *.jpg *.jpeg *.gif *.bmp *.webp *.tif *.tiff)")
+        if not f:
+            return
+        try:
+            im = make_image(Path(f).read_bytes())
+        except Exception:  # noqa: BLE001
+            im = None
+        if not im:
+            self.info.setText("⚠ That picture can't be opened.")
+            return
+        doc = self.edit.document()
+        from PySide6.QtCore import QUrl
+        from PySide6.QtGui import QImage
+        n = len(self.images) + 1
+        before = set(self.images)
+        eb.insert_image(doc, self.images, self.edit.textCursor(), im)
+        for name in set(self.images) - before:
+            doc.addResource(QTextDocument.ImageResource, QUrl(name), QImage.fromData(im.data))
+        self.edit.setFocus()
+
+    def add_table(self):
+        d = TableDialog(self)
+        if not d.exec():
+            return
+        cur = self.edit.textCursor()
+        cur.beginEditBlock()
+        t = cur.insertTable(d.rows.value(), d.cols.value(), eb.table_format())
+        if d.header.isChecked():
+            for c in range(t.columns()):
+                cf = eb.QTextTableCellFormat()
+                cf.setBackground(QColor(eb.HEADER_BG))
+                t.cellAt(0, c).setFormat(cf)
+                tc = t.cellAt(0, c).firstCursorPosition()
+                tc.insertText("", QTextCharFormat())
+        cur.endEditBlock()
+        self.edit.setFocus()
+
+    def table_op(self, op):
+        cur = self.edit.textCursor()
+        t = cur.currentTable()
+        if t is None:
+            self.info.setText("Click inside a table first.")
+            return
+        cell = t.cellAt(cur)
+        r, c = cell.row(), cell.column()
+        if op == "row_above":
+            t.insertRows(r, 1)
+        elif op == "row_below":
+            t.insertRows(r + cell.rowSpan(), 1)
+        elif op == "col_left":
+            t.insertColumns(c, 1)
+        elif op == "col_right":
+            t.insertColumns(c + cell.columnSpan(), 1)
+        elif op == "del_row":
+            if t.rows() > 1:
+                t.removeRows(r, 1)
+            else:
+                self._delete_table(t)
+        elif op == "del_col":
+            if t.columns() > 1:
+                t.removeColumns(c, 1)
+            else:
+                self._delete_table(t)
+        elif op == "merge":
+            if cur.hasSelection():
+                t.mergeCells(cur)
+        elif op == "split":
+            if cell.columnSpan() > 1 or cell.rowSpan() > 1:
+                t.splitCell(r, c, 1, 1)
+
+    def _delete_table(self, t):
+        c = QTextCursor(self.edit.document())
+        c.setPosition(t.firstPosition() - 1)
+        c.setPosition(t.lastPosition() + 1, QTextCursor.KeepAnchor)
+        c.removeSelectedText()
+
+    # ------------------------------------------------------------------ toolbar state
+    def _sync_toolbar(self):
+        cf = self.edit.currentCharFormat()
+        self.fmt_btns["b"].setChecked(cf.fontWeight() >= QFont.Bold)
+        self.fmt_btns["i"].setChecked(cf.fontItalic())
+        self.fmt_btns["u"].setChecked(cf.fontUnderline())
+        self.fmt_btns["s"].setChecked(cf.fontStrikeOut())
+        va = cf.verticalAlignment()
+        self.fmt_btns["sup"].setChecked(va == QTextCharFormat.AlignSuperScript)
+        self.fmt_btns["sub"].setChecked(va == QTextCharFormat.AlignSubScript)
+        for w, fn in ((self.font_box, lambda: self.font_box.setCurrentFont(QFont(cf.fontFamilies()[0] if cf.fontFamilies() else
+                                                                                self.edit.document().defaultFont().family()))),):
+            w.blockSignals(True)
+            fn()
+            w.blockSignals(False)
+        pt = cf.fontPointSize() or self.edit.document().defaultFont().pointSizeF()
+        self.size_box.blockSignals(True)
+        self.size_box.setCurrentText(f"{pt:g}")
+        self.size_box.blockSignals(False)
+        bf = self.edit.textCursor().blockFormat()
+        kind = bf.property(eb.KIND) if bf.hasProperty(eb.KIND) else ""
+        h = bf.headingLevel()
+        idx = 0
+        if 1 <= h <= 4:
+            idx = h
+        elif kind == "quote":
+            idx = 5
+        elif kind == "code":
+            idx = 6
+        self.style_box.blockSignals(True)
+        self.style_box.setCurrentIndex(idx)
+        self.style_box.blockSignals(False)
+
+    def _update_count(self):
+        text = self.edit.toPlainText()
+        words = len(text.split())
+        self.count.setText(f"{words:,} word{'s' if words != 1 else ''} · {len(text):,} characters")
+
+    # ------------------------------------------------------------------ find / replace
+    def toggle_find(self):
+        if self.findbar.isVisible():
+            self.findbar.hide()
+        else:
+            self.findbar.show()
+            sel = self.edit.textCursor().selectedText()
+            if sel and "\u2029" not in sel:
+                self.find_edit.setText(sel)
+            self.find_edit.setFocus()
+            self.find_edit.selectAll()
+
+    def _flags(self, back=False):
+        fl = QTextDocument.FindFlag(0)
+        if self.case_box.isChecked():
+            fl |= QTextDocument.FindCaseSensitively
+        if back:
+            fl |= QTextDocument.FindBackward
+        return fl
+
+    def find_next(self, back=False):
+        t = self.find_edit.text()
+        if not t:
+            return False
+        if self.edit.find(t, self._flags(back)):
+            self.find_msg.setText("")
+            return True
+        cur = self.edit.textCursor()
+        cur.movePosition(QTextCursor.End if back else QTextCursor.Start)
+        self.edit.setTextCursor(cur)
+        ok = self.edit.find(t, self._flags(back))
+        self.find_msg.setText("" if ok else "Not found")
+        return ok
+
+    def replace_one(self):
+        t = self.find_edit.text()
+        cur = self.edit.textCursor()
+        sel = cur.selectedText()
+        if t and (sel == t or (not self.case_box.isChecked() and sel.lower() == t.lower())):
+            cur.insertText(self.repl_edit.text())
+        self.find_next(False)
+
+    def replace_all(self):
+        t = self.find_edit.text()
+        if not t:
+            return
+        doc = self.edit.document()
+        cur = QTextCursor(doc)
+        cur.beginEditBlock()
+        n = 0
+        pos = QTextCursor(doc)
+        while True:
+            found = doc.find(t, pos, self._flags())
+            if found.isNull():
+                break
+            found.insertText(self.repl_edit.text())
+            pos = found
+            n += 1
+        cur.endEditBlock()
+        self.find_msg.setText(f"Replaced {n}" if n else "Not found")
+
+    # ------------------------------------------------------------------ files
+    def has_unsaved(self):
+        return self.edit.document().isModified()
+
+    def _ask_discard(self):
+        if not self.has_unsaved():
+            return True
+        name = Path(self.path).name if self.path else "this document"
+        r = QMessageBox.question(self, "Unsaved changes", f"Save the changes to {name} first?",
+                                 QMessageBox.Save | QMessageBox.Discard | QMessageBox.Cancel, QMessageBox.Save)
+        if r == QMessageBox.Cancel:
+            return False
+        if r == QMessageBox.Save:
+            self.save()
+            return not self.has_unsaved()
+        return True
+
+    def new_doc(self, force=False):
+        if not force and not self._ask_discard():
+            return
+        self._load(Doc(), "")
+        self.info.setText("New document")
+
+    def open_dialog(self):
+        f, _ = QFileDialog.getOpenFileName(self, "Open a document", "", BOOK_FILTER)
+        if f:
+            self.add_files([f])
+
+    def add_files(self, paths):
+        if not paths or not self._ask_discard():
+            return
+        path = paths[0]
+        self.info.setText("Opening…")
+        self.result.hide()
+
+        def read():
+            from . import docread
+            return docread.read_any(path)
+
+        run_bg(read, lambda d: self._loaded(path, d), lambda e: self.info.setText("⚠ " + e))
+
+    def _loaded(self, path, doc):
+        self._load(doc, path)
+        note = f" · {doc.notes[0]}" if doc.notes else ""
+        ext = Path(path).suffix.lower().lstrip(".")
+        extra = "" if ext in DIRECT else " · Save as a new file in DOCX, ODT, PDF or another format"
+        self.info.setText(f"{Path(path).name}{note}{extra}")
+
+    def _load(self, doc, path):
+        qdoc, self.images = eb.doc_to_qt(doc)
+        self.edit.setDocument(qdoc)
+        qdoc.modificationChanged.connect(lambda _=False: self._title_changed())
+        qdoc.contentsChanged.connect(self._count_timer.start)
+        self.path = path
+        self._choice = None
+        self.title, self.author, self.lang = doc.title, doc.author, doc.lang
+        self._update_count()
+        self._sync_toolbar()
+        self.edit.moveCursor(QTextCursor.Start)
+        self.buttons["undo"].setEnabled(False)
+        self.buttons["redo"].setEnabled(False)
+
+    def _title_changed(self):
+        pass
+
+    def current_doc(self):
+        return eb.qt_to_doc(self.edit.document(), self.images, self.title or (Path(self.path).stem if self.path else ""),
+                            self.author, self.lang)
+
+    def save(self):
+        ext = Path(self.path).suffix.lower().lstrip(".") if self.path else ""
+        if not self.path or ext not in DIRECT:
+            return self.save_as()
+        if self._choice is None:
+            box = QMessageBox(self)
+            box.setWindowTitle("Save")
+            box.setText(f"Saving rewrites {Path(self.path).name} with the formatting VidGrab supports (text, headings, lists, tables, "
+                        "pictures, links, fonts, colours). Things it does not know, such as comments or headers and footers, are not kept.")
+            new = box.addButton("Save as a new file…", QMessageBox.AcceptRole)
+            over = box.addButton("Replace the original", QMessageBox.DestructiveRole)
+            box.addButton(QMessageBox.Cancel)
+            box.setDefaultButton(new)
+            box.exec()
+            if box.clickedButton() is new:
+                return self.save_as()
+            if box.clickedButton() is not over:
+                return
+            self._choice = "overwrite"
+        self.save_to(self.path)
+
+    def save_as(self):
+        start = self.path or str(Path.home() / "Untitled.docx")
+        if self.path:
+            p = Path(self.path)
+            ext = p.suffix.lower().lstrip(".")
+            start = str(p.with_name(p.stem + (" (edited)" if ext in DIRECT else "")).with_suffix("." + (ext if ext in DIRECT else "docx")))
+        sel = next((k for k, v in SAVE_TYPES.items() if start.lower().endswith("." + v)), "Word document (*.docx)")
+        dest, chosen = QFileDialog.getSaveFileName(self, "Save as", start, ";;".join(SAVE_TYPES), sel)
+        if not dest:
+            return
+        ext = SAVE_TYPES.get(chosen, "docx")
+        if Path(dest).suffix.lower().lstrip(".") not in SAVE_TYPES.values():
+            dest += "." + ext
+        self.save_to(dest)
+
+    def save_to(self, dest):
+        ext = Path(dest).suffix.lower().lstrip(".")
+        from . import docwrite
+        if ext not in docwrite.WRITERS:
+            self.info.setText(f"⚠ Can't save as .{ext}")
+            return
+        doc = self.current_doc()
+        if not doc.title:
+            doc.title = Path(dest).stem
+        self._busy = True
+        self.info.setText("Saving…")
+
+        def work():
+            tmp = Path(dest).with_name(Path(dest).name + ".part")
+            kw = {"page": "A4"} if ext == "pdf" else {}
+            docwrite.WRITERS[ext](doc, tmp, **kw) if kw else docwrite.WRITERS[ext](doc, tmp)
+            import os
+            os.replace(tmp, dest)
+            return dest
+
+        run_bg(work, lambda p: self._saved(p, ext), self._save_failed)
+
+    def _saved(self, path, ext):
+        self._busy = False
+        self.path = path
+        self.edit.document().setModified(False)
+        self._last = path
+        self.result_text.setText(f"✓ Saved {Path(path).name}" + (" — " + LOSSY[ext] if ext in LOSSY else ""))
+        self.result.show()
+        self.info.setText(Path(path).name)
+
+    def _save_failed(self, msg):
+        self._busy = False
+        self.info.setText("⚠ " + msg)

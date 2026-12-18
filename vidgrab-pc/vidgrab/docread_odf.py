@@ -44,7 +44,15 @@ def _load_styles(ctx, root):
         name = ctx.at(st, "style:name")
         tp = st.find(q("style:text-properties"))
         d = {"parent": ctx.at(st, "style:parent-style-name"), "b": False, "i": False, "u": False, "s": False, "sup": False,
-             "sub": False}
+             "sub": False, "color": "", "size": 0.0, "font": "", "hl": ""}
+        if tp is not None and ctx.at(st, "style:family") == "text":      # span styles only: paragraph styles set the page's look
+            c = ctx.at(tp, "fo:color") or ""
+            d["color"] = c.lower() if re.fullmatch(r"#[0-9a-fA-F]{6}", c) and c.lower() != "#000000" else ""
+            m = re.fullmatch(r"([\d.]+)pt", ctx.at(tp, "fo:font-size") or "")
+            d["size"] = float(m.group(1)) if m else 0.0
+            d["font"] = ctx.at(tp, "style:font-name") or ""
+            bg = ctx.at(tp, "fo:background-color") or ""
+            d["hl"] = bg.lower() if re.fullmatch(r"#[0-9a-fA-F]{6}", bg) else ""
         if tp is not None:
             fw = ctx.at(tp, "fo:font-weight") or ""
             d["b"] = fw == "bold" or (fw.isdigit() and int(fw) >= 600)
@@ -70,7 +78,7 @@ def _load_styles(ctx, root):
 
 
 def _style(ctx, name):
-    d = {"b": False, "i": False, "u": False, "s": False, "sup": False, "sub": False}
+    d = {"b": False, "i": False, "u": False, "s": False, "sup": False, "sub": False, "color": "", "size": 0.0, "font": "", "hl": ""}
     chain, seen = [], 0
     while name and name in ctx.styles and seen < 10:
         chain.append(ctx.styles[name])
@@ -78,7 +86,7 @@ def _style(ctx, name):
         seen += 1
     for c in reversed(chain):
         for k in d:
-            d[k] = d[k] or c[k]
+            d[k] = c[k] or d[k] if k in ("color", "size", "font", "hl") else (d[k] or c[k])
     return d
 
 
@@ -107,7 +115,7 @@ def _inline(ctx, el, runs, base, link=""):
             st = dict(base)
             sd = _style(ctx, ctx.at(ch, "text:style-name"))
             for k in st:
-                st[k] = st[k] or sd[k]
+                st[k] = (sd[k] or st[k]) if k in ("color", "size", "font", "hl") else (st[k] or sd[k])
             _inline(ctx, ch, runs, st, link)
         elif t == q("text:a"):
             _inline(ctx, ch, runs, base, ctx.at(ch, "xlink:href") or "")
@@ -118,7 +126,7 @@ def _inline(ctx, el, runs, base, link=""):
             runs.append(Run("\t", **base))
         elif t == q("text:line-break"):
             runs.append(Run("\n", **base))
-        elif t in (q("text:note"), q("office:annotation"), q("text:bookmark"), q("text:sequence-decls")):
+        elif t in (q("text:note"), q("office:annotation"), q("text:bookmark"), q("text:sequence-decls"), q("svg:desc"), q("svg:title")):
             pass
         else:
             _inline(ctx, ch, runs, base, link)
@@ -137,6 +145,7 @@ def _para_of(ctx, el, kind=None, level=1, ordered=False):
         lv = int(ol) if ol and ol.isdigit() else 1
         for r in runs:
             r.b = r.i = False
+            r.size = 0.0
         return Para(runs, "h", min(max(lv, 1), 6))
     lv = _heading_from_style(ctx, sname)
     text = "".join(r.text for r in runs)

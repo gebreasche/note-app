@@ -1,0 +1,494 @@
+"""Converts between the shared document model (docmodel.Doc) and Qt's rich-text document used by the editor.
+
+doc_to_qt  : Doc -> QTextDocument (headings, lists, tables, pictures, links, run styles, page breaks)
+qt_to_doc  : QTextDocument -> Doc (so any writer — DOCX, ODT, RTF, EPUB, PDF, Markdown… — can save it)
+"""
+from PySide6.QtCore import QBuffer, QIODevice, QUrl, Qt
+from PySide6.QtGui import (QColor, QFont, QImage, QTextBlockFormat, QTextCharFormat, QTextCursor, QTextDocument,
+                           QTextFormat, QTextImageFormat, QTextLength, QTextList, QTextListFormat, QTextTable, QTextTableCellFormat,
+                           QTextTableFormat)
+
+from .docmodel import Cell, Doc, Image, Para, Rule, Run, Table, make_image, merge_runs
+
+KIND = QTextFormat.UserProperty + 1          # block property: "quote" | "code" | "pagebreak"
+HEADER = QTextFormat.UserProperty + 2        # table cell property: header cell
+LINK_COLOR = "#1a5fb4"
+HEADER_BG = "#eceeed"        # header cells are recognised by this shading
+HEADING_PT = {1: 22, 2: 18, 3: 15, 4: 13, 5: 12, 6: 11}
+CODE_FONT = "Courier New"
+BODY_PT = 12
+LINE_SEP = "\u2028"
+OBJ = "\ufffc"
+BREAK_TEXT = "──────  page break  ──────"
+
+
+def default_font():
+    f = QFont("Georgia")
+    f.setStyleHint(QFont.Serif)
+    f.setPointSize(BODY_PT)
+    return f
+
+
+# ====================================================================== Doc -> Qt
+class _To:
+    def __init__(self, qdoc):
+        self.doc = qdoc
+        self.images = {}            # resource name -> Image (original bytes are kept for saving)
+        self.n = 0
+
+    def char_format(self, r, heading=0, code=False):
+        f = QTextCharFormat()
+        if r.b:
+            f.setFontWeight(QFont.Bold)
+        if r.i:
+            f.setFontItalic(True)
+        if r.u:
+            f.setFontUnderline(True)
+        if r.s:
+            f.setFontStrikeOut(True)
+        if r.sup:
+            f.setVerticalAlignment(QTextCharFormat.AlignSuperScript)
+        elif r.sub:
+            f.setVerticalAlignment(QTextCharFormat.AlignSubScript)
+        if r.color:
+            f.setForeground(QColor(r.color))
+        if r.hl:
+            f.setBackground(QColor(r.hl))
+        if r.font and not code:
+            f.setFontFamilies([r.font])
+        if r.size and not heading:
+            f.setFontPointSize(r.size)
+        if heading:
+            f.setFontWeight(QFont.Bold)
+            f.setFontPointSize(HEADING_PT.get(heading, 12))
+        if code:
+            f.setFontFamilies([CODE_FONT])
+            f.setFontPointSize(10.5)
+        if r.link:
+            f.setAnchor(True)
+            f.setAnchorHref(r.link)
+            if not r.color:
+                f.setForeground(QColor(LINK_COLOR))
+            f.setFontUnderline(True)
+        return f
+
+    def block_format(self, b, kind=""):
+        bf = QTextBlockFormat()
+        al = getattr(b, "align", "")
+        bf.setAlignment({"center": Qt.AlignHCenter, "right": Qt.AlignRight, "justify": Qt.AlignJustify}.get(al, Qt.AlignLeft))
+        bf.setBottomMargin(8)
+        if b.kind == "h":
+            bf.setHeadingLevel(max(1, min(6, b.level)))
+            bf.setTopMargin(10)
+        elif b.kind == "quote":
+            bf.setLeftMargin(32)
+            bf.setProperty(KIND, "quote")
+        elif b.kind == "code":
+            bf.setProperty(KIND, "code")
+            bf.setBackground(QColor("#f0f0f0"))
+            bf.setBottomMargin(0)
+        return bf
+
+    def fill_para(self, cur, p, first):
+        """Writes paragraph `p` at the cursor (a new block unless `first`)."""
+        bf = self.block_format(p)
+        heading = p.level if p.kind == "h" else 0
+        code = p.kind == "code"
+        if first:
+            cur.setBlockFormat(bf)
+        else:
+            cur.insertBlock(bf)
+        cur.setBlockCharFormat(QTextCharFormat())
+        runs = p.runs if p.runs else [Run("")]
+        for r in merge_runs(runs):
+            text = r.text.replace("\n", LINE_SEP)
+            if not text:
+                continue
+            cur.insertText(text, self.char_format(r, heading, code))
+        if heading:                                 # an empty heading still shows at heading size
+            cur.setBlockCharFormat(self.char_format(Run(""), heading))
+
+    def blocks(self, cur, blocks, first_block=True):
+        """Insert all blocks at `cur`; `first_block` = the cursor sits in an empty first block to reuse."""
+        first = first_block
+        lists = {}                   # level -> QTextList
+        last_li_ordered = {}
+        pending_break = False
+        for b in blocks:
+            if isinstance(b, Para) and b.kind == "li":
+                lv = max(0, min(b.level, 5))
+                for k in [k for k in lists if k > lv]:
+                    del lists[k]
+                lst = lists.get(lv)
+                if lst is None or last_li_ordered.get(lv) != b.ordered:
+                    self.fill_para(cur, b, first)
+                    fmt = QTextListFormat()
+                    fmt.setStyle(QTextListFormat.ListDecimal if b.ordered else
+                                 (QTextListFormat.ListDisc, QTextListFormat.ListCircle, QTextListFormat.ListSquare)[lv % 3])
+                    fmt.setIndent(lv + 1)
+                    lst = cur.createList(fmt)
+                    lists[lv] = lst
+                    last_li_ordered[lv] = b.ordered
+                else:
+                    self.fill_para(cur, b, first)
+                    lst.add(cur.block())
+                first = False
+                continue
+            lists.clear()
+            last_li_ordered.clear()
+            if isinstance(b, Para):
+                self.fill_para(cur, b, first)
+                if pending_break:
+                    bf = cur.blockFormat()
+                    bf.setPageBreakPolicy(QTextFormat.PageBreak_AlwaysBefore)
+                    cur.setBlockFormat(bf)
+                    pending_break = False
+                first = False
+            elif isinstance(b, Table):
+                self.table(cur, b, first)
+                first = False
+            elif isinstance(b, Image):
+                self.image(cur, b, first)
+                first = False
+            elif isinstance(b, Rule):
+                if b.page:
+                    self.page_break(cur, first)
+                else:
+                    bf = QTextBlockFormat()
+                    bf.setProperty(QTextFormat.BlockTrailingHorizontalRulerWidth, QTextLength(QTextLength.PercentageLength, 100))
+                    if first:
+                        cur.setBlockFormat(bf)
+                    else:
+                        cur.insertBlock(bf, QTextCharFormat())
+                    first = False
+
+    def page_break(self, cur, first):
+        bf = QTextBlockFormat()
+        bf.setAlignment(Qt.AlignHCenter)
+        bf.setProperty(KIND, "pagebreak")
+        bf.setPageBreakPolicy(QTextFormat.PageBreak_AlwaysBefore)
+        cf = QTextCharFormat()
+        cf.setForeground(QColor("#9aa5a0"))
+        cf.setFontPointSize(9)
+        if first:
+            cur.setBlockFormat(bf)
+        else:
+            cur.insertBlock(bf, cf)
+        cur.insertText(BREAK_TEXT, cf)
+
+    def image_fmt(self, im):
+        self.n += 1
+        name = f"vgimg{self.n}"
+        while name in self.images:
+            self.n += 1
+            name = f"vgimg{self.n}"
+        self.images[name] = im
+        q = QImage.fromData(im.data)
+        self.doc.addResource(QTextDocument.ImageResource, QUrl(name), q)
+        fmt = QTextImageFormat()
+        fmt.setName(name)
+        w = im.width or q.width()
+        h = im.height or q.height()
+        if w > 640:
+            h, w = h * 640 / w, 640
+        fmt.setWidth(w)
+        fmt.setHeight(h)
+        if im.alt:
+            fmt.setProperty(QTextFormat.ImageAltText, im.alt)
+        return fmt
+
+    def image(self, cur, im, first):
+        fmt = self.image_fmt(im)
+        bf = QTextBlockFormat()
+        bf.setBottomMargin(8)
+        if first:
+            cur.setBlockFormat(bf)
+        else:
+            cur.insertBlock(bf, QTextCharFormat())
+        cur.insertImage(fmt)
+
+    def table(self, cur, t, first):
+        rows = [r for r in t.rows if r]
+        if not rows:
+            return
+        ncols = max(sum(max(1, c.colspan) for c in r) for r in rows)
+        if not first:
+            cur.insertBlock(QTextBlockFormat(), QTextCharFormat())
+        fmt = QTextTableFormat()
+        fmt.setBorder(1)
+        fmt.setBorderBrush(QColor("#8a8f8c"))
+        fmt.setCellPadding(5)
+        fmt.setCellSpacing(0)
+        fmt.setBorderCollapse(True)
+        fmt.setWidth(QTextLength(QTextLength.PercentageLength, 100))
+        qt = cur.insertTable(len(rows), ncols, fmt)
+        merges = []                                  # merged last: setting a cell's format would wipe its span
+        for ri, row in enumerate(rows):
+            ci = 0
+            for c in row:
+                span = max(1, c.colspan)
+                if ci >= ncols:
+                    break
+                span = min(span, ncols - ci)
+                if span > 1:
+                    merges.append((ri, ci, span))
+                cell = qt.cellAt(ri, ci)
+                cc = cell.firstCursorPosition()
+                self.blocks(cc, c.blocks or [Para([Run("")])], True)
+                cf = QTextTableCellFormat()           # the shading is applied after the content, or it gets lost
+                if c.header:
+                    cf.setBackground(QColor(HEADER_BG))
+                cell.setFormat(cf)
+                ci += span
+        for ri, ci, span in merges:
+            qt.mergeCells(ri, ci, 1, span)
+        # leave the cursor after the table
+        cur.setPosition(qt.lastPosition() + 1) if qt.lastPosition() + 1 <= self.doc.characterCount() - 1 else cur.movePosition(QTextCursor.End)
+
+
+def insert_image(qdoc, images, cur, im, max_width=640):
+    """Puts a picture at the cursor (inline); remembers its original bytes in `images`."""
+    to = _To(qdoc)
+    to.images = images
+    to.n = len(images)
+    cur.insertImage(to.image_fmt(im))
+
+
+def insert_page_break(qdoc, cur):
+    to = _To(qdoc)
+    cur.beginEditBlock()
+    if cur.block().text():
+        cur.insertBlock(QTextBlockFormat(), QTextCharFormat())
+    to.page_break(cur, True)
+    cur.insertBlock(QTextBlockFormat(), QTextCharFormat())
+    cur.endEditBlock()
+
+
+def insert_rule(cur):
+    cur.beginEditBlock()
+    if cur.block().text():
+        cur.insertBlock(QTextBlockFormat(), QTextCharFormat())
+    bf = QTextBlockFormat()
+    bf.setProperty(QTextFormat.BlockTrailingHorizontalRulerWidth, QTextLength(QTextLength.PercentageLength, 100))
+    cur.setBlockFormat(bf)
+    cur.insertBlock(QTextBlockFormat(), QTextCharFormat())
+    cur.endEditBlock()
+
+
+def table_format():
+    fmt = QTextTableFormat()
+    fmt.setBorder(1)
+    fmt.setBorderBrush(QColor("#8a8f8c"))
+    fmt.setCellPadding(5)
+    fmt.setCellSpacing(0)
+    fmt.setBorderCollapse(True)
+    fmt.setWidth(QTextLength(QTextLength.PercentageLength, 100))
+    return fmt
+
+
+def doc_to_qt(doc, qdoc=None):
+    """Fills (or makes) a QTextDocument from `doc`. -> (QTextDocument, images dict)."""
+    qdoc = qdoc or QTextDocument()
+    qdoc.clear()
+    qdoc.setDefaultFont(default_font())
+    qdoc.setDocumentMargin(28)
+    qdoc.setUndoRedoEnabled(False)
+    cur = QTextCursor(qdoc)
+    to = _To(qdoc)
+    to.blocks(cur, doc.blocks or [Para([Run("")])], True)
+    qdoc.setUndoRedoEnabled(True)
+    qdoc.setModified(False)
+    return qdoc, to.images
+
+
+# ====================================================================== Qt -> Doc
+def _runs_of(block, images, out, heading, kind):
+    """Appends Para / Image blocks for this block's content to `out`; returns nothing."""
+    runs = []
+    pending = []
+
+    def flush_para():
+        if runs:
+            pending.append(list(runs))
+            runs.clear()
+
+    order = []                                   # ("runs", [Run]) / ("image", Image)
+    it = block.begin()
+    while not it.atEnd():
+        frag = it.fragment()
+        if frag.isValid():
+            cf = frag.charFormat()
+            text = frag.text()
+            if cf.isImageFormat():
+                if runs:
+                    order.append(("runs", list(runs)))
+                    runs.clear()
+                im = _image_of(cf.toImageFormat(), block.document(), images)
+                if im:
+                    order.append(("image", im))
+            elif text:
+                for piece in _split_pieces(text):
+                    if piece == LINE_SEP:
+                        runs.append(_run(cf, "\n", heading, kind))
+                    elif piece:
+                        runs.append(_run(cf, piece, heading, kind))
+        it += 1
+    order.append(("runs", list(runs)))
+    if any(w == "image" for w, _ in order):            # a picture on its own line is just the picture
+        order = [(w, v) for w, v in order if w == "image" or "".join(r.text for r in v).strip()]
+    return order
+
+
+def _split_pieces(text):
+    out, cur = [], ""
+    for ch in text:
+        if ch == LINE_SEP:
+            if cur:
+                out.append(cur)
+            out.append(LINE_SEP)
+            cur = ""
+        else:
+            cur += ch
+    if cur:
+        out.append(cur)
+    return out
+
+
+def _run(cf, text, heading, kind):
+    anchor = cf.isAnchor()
+    fam = cf.fontFamilies()
+    font = fam[0] if fam else ""
+    color = cf.foreground().color().name() if cf.foreground().style() != Qt.NoBrush else ""
+    if color.lower() in ("#000000", LINK_COLOR) or (anchor and color.lower() == LINK_COLOR):
+        color = ""
+    hl = cf.background().color().name() if cf.background().style() != Qt.NoBrush else ""
+    size = cf.fontPointSize() if cf.hasProperty(QTextFormat.FontPointSize) else 0.0
+    va = cf.verticalAlignment()
+    u = cf.fontUnderline() and not anchor
+    r = Run(text, b=cf.fontWeight() >= QFont.Bold, i=cf.fontItalic(), u=u, s=cf.fontStrikeOut(),
+            sup=va == QTextCharFormat.AlignSuperScript, sub=va == QTextCharFormat.AlignSubScript,
+            link=cf.anchorHref() if anchor else "", color=color, size=round(size, 1), font=font, hl=hl)
+    if heading:
+        r.b, r.size = False, 0.0                # the heading level carries these
+    if kind == "code":
+        r.font, r.size = "", 0.0
+    if kind == "pagebreak":
+        r.color, r.size = "", 0.0
+    if size and abs(size - BODY_PT) < 0.05 and not heading:
+        r.size = 0.0                            # the editor's own default size is "no size set"
+    if font and font.lower() == "georgia":
+        r.font = ""
+    return r
+
+
+def _image_of(fmt, qdoc, images):
+    name = fmt.name()
+    src = images.get(name)
+    w, h = int(round(fmt.width())), int(round(fmt.height()))
+    if src is not None:
+        return Image(src.data, src.ext, w or src.width, h or src.height, fmt.property(QTextFormat.ImageAltText) or src.alt)
+    q = qdoc.resource(QTextDocument.ImageResource, QUrl(name))
+    if isinstance(q, QImage) and not q.isNull():
+        buf = QBuffer()
+        buf.open(QIODevice.WriteOnly)
+        q.save(buf, "PNG")
+        return make_image(bytes(buf.data()), fmt.property(QTextFormat.ImageAltText) or "")
+    return None
+
+
+def _para_of(block, images, out, list_cache):
+    bf = block.blockFormat()
+    kind_prop = bf.property(KIND) if bf.hasProperty(KIND) else ""
+    if kind_prop == "pagebreak":
+        out.append(Rule(True))
+        return
+    if bf.hasProperty(QTextFormat.BlockTrailingHorizontalRulerWidth):
+        out.append(Rule(False))
+        return
+    heading = bf.headingLevel()
+    lst = block.textList()
+    kind = "p"
+    level, ordered = 1, False
+    if heading:
+        kind, level = "h", heading
+    elif lst is not None:
+        f = lst.format()
+        kind, level = "li", max(0, f.indent() - 1)
+        ordered = f.style() in (QTextListFormat.ListDecimal, QTextListFormat.ListLowerAlpha, QTextListFormat.ListUpperAlpha,
+                                QTextListFormat.ListLowerRoman, QTextListFormat.ListUpperRoman)
+    elif kind_prop == "quote":
+        kind = "quote"
+    elif kind_prop == "code":
+        kind = "code"
+    al = {Qt.AlignHCenter: "center", Qt.AlignRight: "right", Qt.AlignJustify: "justify"}.get(
+        bf.alignment() & (Qt.AlignHCenter | Qt.AlignRight | Qt.AlignJustify), "")
+    prev_break = bf.pageBreakPolicy() & QTextFormat.PageBreak_AlwaysBefore
+    order = _runs_of(block, images, out, heading, kind_prop)
+    first_para = True
+    for what, val in order:
+        if what == "image":
+            out.append(val)
+            continue
+        runs = merge_runs(val) if val else []
+        text = "".join(r.text for r in runs)
+        if not runs and not first_para:
+            continue
+        if prev_break and first_para:
+            out.append(Rule(True))
+        if kind == "code":
+            out.append(Para([Run(text)], "code"))
+        else:
+            out.append(Para(runs or [Run("")], kind, level, ordered, al))
+        first_para = False
+    if prev_break and first_para:
+        out.append(Rule(True))
+
+
+def _walk(it, images, out):
+    while not it.atEnd():
+        blk = it.currentBlock()
+        if blk.isValid():
+            _para_of(blk, images, out, None)
+        else:
+            fr = it.currentFrame()
+            if isinstance(fr, QTextTable):
+                out.append(_table_of(fr, images))
+        it += 1
+
+
+def _table_of(qt, images):
+    rows = []
+    for r in range(qt.rows()):
+        row, c = [], 0
+        while c < qt.columns():
+            cell = qt.cellAt(r, c)
+            if cell.row() != r:                  # covered by a cell spanning down: skip
+                c += 1
+                continue
+            blocks = []
+            _walk(cell.begin(), images, blocks)
+            row.append(Cell(blocks or [Para([Run("")])], max(1, cell.columnSpan()),
+                            cell.format().background().color().name() == HEADER_BG
+                            and cell.format().background().style() != Qt.NoBrush))
+            c += max(1, cell.columnSpan())
+        rows.append(row)
+    return Table(rows)
+
+
+def qt_to_doc(qdoc, images=None, title="", author="", lang=""):
+    out = []
+    _walk(qdoc.rootFrame().begin(), images or {}, out)
+    while out and isinstance(out[-1], Para) and not out[-1].text.strip() and out[-1].kind == "p":
+        out.pop()                                # trailing blank lines are just the cursor's resting place
+    clean = []
+    for k, b in enumerate(out):                  # Qt always keeps a blank line next to a table; that is not content
+        blank = isinstance(b, Para) and b.kind == "p" and not b.text.strip()
+        near_table = (k > 0 and isinstance(out[k - 1], Table)) or (k + 1 < len(out) and isinstance(out[k + 1], Table))
+        if blank and near_table:
+            continue
+        clean.append(b)
+    out = clean
+    d = Doc(title, author, lang)
+    for b in out:
+        d.add(b)
+    return d

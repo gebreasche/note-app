@@ -1,0 +1,297 @@
+"""Writes a Doc as an OpenDocument text file (.odt), by hand: paragraphs, headings, lists, tables, pictures, links, and
+the run styles (bold, italic, underline, strike, super/subscript, colour, size, font, highlight)."""
+import re
+import zipfile
+from xml.sax.saxutils import escape, quoteattr
+
+from .docmodel import ETHIOPIC, Image, Para, Rule, Run, Table, merge_runs
+
+_BAD = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f]")
+NS = ('xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" '
+      'xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" '
+      'xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0" xmlns:fo="urn:oasis:names:tc:opendocument:xmlns:xsl-fo-compatible:1.0" '
+      'xmlns:xlink="http://www.w3.org/1999/xlink" xmlns:svg="urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0" '
+      'xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:meta="urn:oasis:names:tc:opendocument:xmlns:meta:1.0"')
+LEVELS = 6
+
+
+def _x(t):
+    return escape(_BAD.sub("", t))
+
+
+class _Builder:
+    def __init__(self):
+        self.styles = {}            # run-style key -> name
+        self.style_xml = []
+        self.pstyles = {}           # paragraph-style key -> name
+        self.pstyle_xml = []
+        self.media = []             # (name, bytes, mime)
+        self.ordered_lists = 0
+        self.list_names = []        # one numbered-list style per separate ordered list (so numbering restarts)
+
+    # ---------------------------------------------------------- run styles
+    def run_style(self, r):
+        key = (r.b, r.i, r.u, r.s, r.sup, r.sub, r.color, r.size, r.font, r.hl)
+        if not any(key):
+            return None
+        if key in self.styles:
+            return self.styles[key]
+        name = f"T{len(self.styles) + 1}"
+        self.styles[key] = name
+        p = []
+        if r.b:
+            p.append('fo:font-weight="bold" style:font-weight-asian="bold" style:font-weight-complex="bold"')
+        if r.i:
+            p.append('fo:font-style="italic" style:font-style-asian="italic" style:font-style-complex="italic"')
+        if r.u:
+            p.append('style:text-underline-style="solid" style:text-underline-width="auto" style:text-underline-color="font-color"')
+        if r.s:
+            p.append('style:text-line-through-style="solid"')
+        if r.sup:
+            p.append('style:text-position="super 58%"')
+        elif r.sub:
+            p.append('style:text-position="sub 58%"')
+        if r.color:
+            p.append(f'fo:color="{r.color[:7]}"')
+        if r.hl:
+            p.append(f'fo:background-color="{r.hl[:7]}"')
+        if r.size:
+            p.append(f'fo:font-size="{r.size:g}pt" style:font-size-asian="{r.size:g}pt" style:font-size-complex="{r.size:g}pt"')
+        if r.font:
+            f = quoteattr(r.font)
+            p.append(f'style:font-name={f} style:font-name-asian={f} style:font-name-complex={f}')
+        self.style_xml.append(f'<style:style style:name="{name}" style:family="text"><style:text-properties {" ".join(p)}/></style:style>')
+        return name
+
+    def pstyle(self, base, align="", page_break=False):
+        key = (base, align, page_break)
+        if key == ("Standard", "", False):
+            return "Standard"
+        if key in self.pstyles:
+            return self.pstyles[key]
+        name = f"P{len(self.pstyles) + 1}"
+        self.pstyles[key] = name
+        props = ""
+        if align in ("center", "right", "justify", "left"):
+            props += f' fo:text-align="{"end" if align == "right" else ("start" if align == "left" else align)}"'
+        if page_break:
+            props += ' fo:break-before="page"'
+        parent = f' style:parent-style-name="{base}"' if base != "Standard" else ""
+        self.pstyle_xml.append(f'<style:style style:name="{name}" style:family="paragraph"{parent}>'
+                               f'<style:paragraph-properties{props}/></style:style>')
+        return name
+
+    # ---------------------------------------------------------- inline
+    def runs(self, runs):
+        out = []
+        for r in merge_runs(runs):
+            t = _BAD.sub("", r.text)
+            if not t:
+                continue
+            parts = re.split(r"(\n|\t| {2,})", t)
+            body = ""
+            for p in parts:
+                if p == "\n":
+                    body += "<text:line-break/>"
+                elif p == "\t":
+                    body += "<text:tab/>"
+                elif p and p.strip(" ") == "" and len(p) >= 2:
+                    body += f'<text:s text:c="{len(p)}"/>'
+                elif p:
+                    body += escape(p)
+            if ETHIOPIC.search(t) and not r.font:
+                r = Run(r.text, r.b, r.i, r.u, r.s, r.sup, r.sub, r.link, r.color, r.size, "Nyala", r.hl)
+            st = self.run_style(r)
+            if st:
+                body = f'<text:span text:style-name="{st}">{body}</text:span>'
+            if r.link and re.match(r"(https?:|mailto:|#)", r.link):
+                body = f'<text:a xlink:type="simple" xlink:href={quoteattr(r.link)}>{body}</text:a>'
+            out.append(body)
+        return "".join(out)
+
+    # ---------------------------------------------------------- blocks
+    def blocks(self, bl, out, in_cell=False):
+        stack = []          # open lists, deepest last: (ordered, depth, list_style)
+        pending_break = False
+
+        def close_to(depth):
+            while stack and stack[-1][1] > depth:
+                out.append("</text:list-item></text:list>")
+                stack.pop()
+
+        for b in bl:
+            if isinstance(b, Para) and b.kind == "li":
+                d = max(0, min(b.level, LEVELS - 1))
+                close_to(d)
+                if stack and stack[-1][1] == d and stack[-1][0] != b.ordered:
+                    close_to(d - 1)
+                if stack and stack[-1][1] == d:
+                    out.append("</text:list-item>")
+                else:
+                    if not stack:
+                        if b.ordered:
+                            self.ordered_lists += 1
+                            ls = f"LN{self.ordered_lists}"
+                            self.list_names.append(ls)
+                        else:
+                            ls = "LB"
+                        out.append(f'<text:list text:style-name="{ls}">')
+                    else:
+                        ls = stack[-1][2]
+                        out.append(f"<text:list>")
+                    stack.append((b.ordered, d, ls))
+                    # a sublist sits inside the previous item, so the item stays open until it closes
+                out.append(f'<text:list-item><text:p text:style-name="{self.pstyle("Standard", b.align)}">{self.runs(b.runs)}</text:p>')
+                continue
+            close_to(-1)
+            if isinstance(b, Para):
+                body = self.runs(b.runs)
+                if b.kind == "h":
+                    lv = max(1, min(6, b.level))
+                    out.append(f'<text:h text:style-name="{self.pstyle(f"Heading_20_{lv}", b.align, pending_break)}" '
+                               f'text:outline-level="{lv}">{body}</text:h>')
+                elif b.kind == "quote":
+                    out.append(f'<text:p text:style-name="{self.pstyle("Quotations", b.align, pending_break)}">{body}</text:p>')
+                elif b.kind == "code":
+                    lines = "<text:line-break/>".join(escape(_BAD.sub("", l)) or "" for l in b.text.split("\n"))
+                    out.append(f'<text:p text:style-name="{self.pstyle("Preformatted_20_Text", "", pending_break)}">{lines}</text:p>')
+                else:
+                    out.append(f'<text:p text:style-name="{self.pstyle("Standard", b.align, pending_break)}">{body}</text:p>')
+                pending_break = False
+            elif isinstance(b, Table):
+                self.table(b, out)
+            elif isinstance(b, Image):
+                self.image(b, out)
+            elif isinstance(b, Rule):
+                if b.page:
+                    pending_break = True
+                else:
+                    out.append(f'<text:p text:style-name="Horizontal_20_Line"/>')
+        close_to(-1)
+        if pending_break and not in_cell:
+            out.append(f'<text:p text:style-name="{self.pstyle("Standard", "", True)}"/>')
+
+    def image(self, im, out, inline=False):
+        n = len(self.media) + 1
+        name = f"Pictures/img{n}.{im.ext}"
+        mime = {"png": "image/png", "jpg": "image/jpeg", "gif": "image/gif"}.get(im.ext, "image/png")
+        self.media.append((name, im.data, mime))
+        w = max(1, im.width or 300) / 96 * 2.54
+        h = max(1, im.height or 200) / 96 * 2.54
+        if w > 16:                       # keep inside the page
+            h, w = h * 16 / w, 16
+        out.append(f'<text:p text:style-name="Standard"><draw:frame draw:name="Image{n}" text:anchor-type="as-char" '
+                   f'svg:width="{w:.2f}cm" svg:height="{h:.2f}cm"><draw:image xlink:href="{name}" xlink:type="simple" '
+                   f'xlink:show="embed" xlink:actuate="onLoad"/><svg:desc>{escape(im.alt or "")}</svg:desc></draw:frame></text:p>')
+
+    def table(self, t, out):
+        ncols = max((sum(c.colspan for c in r) for r in t.rows), default=1) or 1
+        out.append(f'<table:table table:style-name="Tbl"><table:table-column table:style-name="TblCol" table:number-columns-repeated="{ncols}"/>')
+        for r in t.rows:
+            out.append("<table:table-row>")
+            used = 0
+            for c in r:
+                span = max(1, c.colspan)
+                sty = "TblHead" if c.header else "TblCell"
+                out.append(f'<table:table-cell table:style-name="{sty}" office:value-type="string"'
+                           + (f' table:number-columns-spanned="{span}"' if span > 1 else "") + ">")
+                inner = []
+                self.blocks(c.blocks, inner, in_cell=True)
+                out.append("".join(inner) or '<text:p text:style-name="Standard"/>')
+                out.append("</table:table-cell>")
+                out.extend("<table:covered-table-cell/>" for _ in range(span - 1))
+                used += span
+            out.extend('<table:table-cell office:value-type="string"><text:p text:style-name="Standard"/></table:table-cell>'
+                       for _ in range(ncols - used))
+            out.append("</table:table-row>")
+        out.append("</table:table>")
+
+
+def _list_styles(names):
+    bullets = ""
+    for k in range(1, LEVELS + 1):
+        bullets += (f'<text:list-level-style-bullet text:level="{k}" text:bullet-char="{"•◦▪"[(k - 1) % 3]}">'
+                    f'<style:list-level-properties text:list-level-position-and-space-mode="label-alignment">'
+                    f'<style:list-level-label-alignment text:label-followed-by="listtab" text:list-tab-stop-position="{k * 0.63 + 0.0:.2f}cm" '
+                    f'fo:text-indent="-0.63cm" fo:margin-left="{k * 0.63:.2f}cm"/></style:list-level-properties></text:list-level-style-bullet>')
+    out = f'<text:list-style style:name="LB">{bullets}</text:list-style>'
+    for n in names:
+        lv = ""
+        for k in range(1, LEVELS + 1):
+            lv += (f'<text:list-level-style-number text:level="{k}" style:num-suffix="." style:num-format="{"1ai"[(k - 1) % 3]}">'
+                   f'<style:list-level-properties text:list-level-position-and-space-mode="label-alignment">'
+                   f'<style:list-level-label-alignment text:label-followed-by="listtab" text:list-tab-stop-position="{k * 0.8:.2f}cm" '
+                   f'fo:text-indent="-0.8cm" fo:margin-left="{k * 0.8:.2f}cm"/></style:list-level-properties></text:list-level-style-number>')
+        out += f'<text:list-style style:name="{n}">{lv}</text:list-style>'
+    return out
+
+
+STYLES = ('<?xml version="1.0" encoding="UTF-8"?>\n<office:document-styles ' + NS + ' office:version="1.2">'
+          '<office:font-face-decls><style:font-face style:name="Liberation Serif" svg:font-family="\'Liberation Serif\'" style:font-family-generic="roman"/>'
+          '<style:font-face style:name="Nyala" svg:font-family="Nyala"/></office:font-face-decls>'
+          '<office:styles>'
+          '<style:default-style style:family="paragraph"><style:paragraph-properties fo:orphans="2" fo:widows="2"/>'
+          '<style:text-properties style:font-name="Liberation Serif" fo:font-size="12pt" fo:language="en" fo:country="US" '
+          'style:font-name-complex="Nyala" style:font-size-complex="12pt"/></style:default-style>'
+          '<style:style style:name="Standard" style:family="paragraph" style:class="text">'
+          '<style:paragraph-properties fo:margin-top="0cm" fo:margin-bottom="0.21cm"/></style:style>'
+          + "".join(f'<style:style style:name="Heading_20_{k}" style:display-name="Heading {k}" style:family="paragraph" '
+                    f'style:parent-style-name="Standard" style:next-style-name="Standard" style:default-outline-level="{k}" style:class="text">'
+                    f'<style:paragraph-properties fo:margin-top="{0.5 - k * 0.04:.2f}cm" fo:margin-bottom="0.2cm" fo:keep-with-next="always"/>'
+                    f'<style:text-properties fo:font-size="{[22, 18, 15, 13, 12, 11][k - 1]}pt" fo:font-weight="bold" '
+                    f'style:font-size-asian="{[22, 18, 15, 13, 12, 11][k - 1]}pt" style:font-size-complex="{[22, 18, 15, 13, 12, 11][k - 1]}pt" '
+                    f'style:font-weight-asian="bold" style:font-weight-complex="bold"/></style:style>' for k in range(1, 7)) +
+          '<style:style style:name="Quotations" style:display-name="Quotations" style:family="paragraph" style:parent-style-name="Standard">'
+          '<style:paragraph-properties fo:margin-left="1cm" fo:margin-right="0.5cm"/><style:text-properties fo:font-style="italic"/></style:style>'
+          '<style:style style:name="Preformatted_20_Text" style:display-name="Preformatted Text" style:family="paragraph" style:parent-style-name="Standard">'
+          '<style:text-properties style:font-name="Courier New" fo:font-size="10pt"/></style:style>'
+          '<style:style style:name="Horizontal_20_Line" style:display-name="Horizontal Line" style:family="paragraph" style:parent-style-name="Standard">'
+          '<style:paragraph-properties fo:border-bottom="0.5pt solid #808080" fo:padding="0cm"/></style:style>'
+          '</office:styles>'
+          '<office:automatic-styles><style:page-layout style:name="pm1"><style:page-layout-properties fo:page-width="21cm" '
+          'fo:page-height="29.7cm" fo:margin-top="2cm" fo:margin-bottom="2cm" fo:margin-left="2.2cm" fo:margin-right="2.2cm"/>'
+          '</style:page-layout></office:automatic-styles>'
+          '<office:master-styles><style:master-page style:name="Standard" style:page-layout-name="pm1"/></office:master-styles>'
+          '</office:document-styles>')
+
+
+def write_odt(doc, out, progress=None):
+    b = _Builder()
+    body = []
+    b.blocks(doc.blocks, body)
+    if progress:
+        progress(0.8, "Packing…")
+    auto = ("".join(b.style_xml) + "".join(b.pstyle_xml) +
+            '<style:style style:name="Tbl" style:family="table"><style:table-properties style:width="17.5cm" table:align="margins"/></style:style>'
+            '<style:style style:name="TblCol" style:family="table-column"/>'
+            '<style:style style:name="TblCell" style:family="table-cell"><style:table-cell-properties fo:padding="0.1cm" '
+            'fo:border="0.5pt solid #808080"/></style:style>'
+            '<style:style style:name="TblHead" style:family="table-cell"><style:table-cell-properties fo:padding="0.1cm" '
+            'fo:border="0.5pt solid #808080" fo:background-color="#eeeeee"/></style:style>')
+    content = ('<?xml version="1.0" encoding="UTF-8"?>\n<office:document-content ' + NS + ' office:version="1.2">'
+               '<office:font-face-decls><style:font-face style:name="Nyala" svg:font-family="Nyala"/></office:font-face-decls>'
+               f'<office:automatic-styles>{auto}</office:automatic-styles><office:body><office:text>'
+               + "".join(body) + "</office:text></office:body></office:document-content>")
+    # list styles live in the styles file so every list can refer to them
+    styles = STYLES.replace("</office:styles>", _list_styles(b.list_names) + "</office:styles>")
+    meta = ('<?xml version="1.0" encoding="UTF-8"?>\n<office:document-meta ' + NS + ' office:version="1.2"><office:meta>'
+            f'<dc:title>{escape(doc.title or "")}</dc:title><meta:initial-creator>{escape(doc.author or "")}</meta:initial-creator>'
+            f'<dc:creator>{escape(doc.author or "")}</dc:creator>'
+            f'{"<dc:language>" + escape(doc.lang) + "</dc:language>" if doc.lang else ""}</office:meta></office:document-meta>')
+    manifest = ('<?xml version="1.0" encoding="UTF-8"?>\n<manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" '
+                'manifest:version="1.2"><manifest:file-entry manifest:full-path="/" manifest:version="1.2" '
+                'manifest:media-type="application/vnd.oasis.opendocument.text"/>'
+                '<manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/>'
+                '<manifest:file-entry manifest:full-path="styles.xml" manifest:media-type="text/xml"/>'
+                '<manifest:file-entry manifest:full-path="meta.xml" manifest:media-type="text/xml"/>'
+                + "".join(f'<manifest:file-entry manifest:full-path="{n}" manifest:media-type="{m}"/>' for n, _d, m in b.media) +
+                "</manifest:manifest>")
+    with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr(zipfile.ZipInfo("mimetype"), "application/vnd.oasis.opendocument.text")     # first and stored, as the format requires
+        z.writestr("META-INF/manifest.xml", manifest)
+        z.writestr("content.xml", content)
+        z.writestr("styles.xml", styles)
+        z.writestr("meta.xml", meta)
+        for n, data, _m in b.media:
+            z.writestr(n, data)
+    return str(out)

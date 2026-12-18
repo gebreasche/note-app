@@ -25,7 +25,7 @@ BOOK_EXTS = {".epub", ".mobi", ".fb2", ".fbz", ".pdf", ".txt", ".md", ".rtf", ".
 BOOK_FILTER = "Books and documents (" + " ".join("*" + e for e in sorted(BOOK_EXTS)) + ");;All files (*)"
 
 TARGETS = {  # label -> file extension
-    "EPUB": "epub", "PDF": "pdf", "Word (DOCX)": "docx", "Plain text (TXT)": "txt", "Markdown (MD)": "md",
+    "EPUB": "epub", "PDF": "pdf", "Word (DOCX)": "docx", "OpenDocument (ODT)": "odt", "Plain text (TXT)": "txt", "Markdown (MD)": "md",
     "Web page (HTML)": "html", "FictionBook (FB2)": "fb2", "Rich text (RTF)": "rtf", "Comic (CBZ)": "cbz",
 }
 BUILTIN_READ = {".pdf", ".epub", ".mobi", ".fb2", ".cbz", ".xps", ".txt", ".html", ".htm", ".xhtml"}

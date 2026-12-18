@@ -970,7 +970,7 @@ class MainWindow(QMainWindow):
                 page = self.tools.stack.currentWidget()
                 key = next(k for k, w in self.tools.pages.items() if w is page)
                 on_tools = self.tabs.stack.currentIndex() == self.TOOLS_INDEX
-                self.open_tool(key if on_tools and key in ("bookcut", "filemerge", "books", "organize", "markup", "protect") else "books", files)
+                self.open_tool(key if on_tools and key in ("bookcut", "filemerge", "books", "organize", "markup", "protect", "editor") else "books", files)
                 return
         urls = engine.extract_urls(e.mimeData().text())
         if urls:
@@ -1029,6 +1029,14 @@ class MainWindow(QMainWindow):
                 row.update_from(it)
 
     def closeEvent(self, e):  # noqa: N802
+        ed = self.tools.pages.get("editor")
+        if ed is not None and ed.has_unsaved():
+            self.tabs.setCurrentIndex(self.TOOLS_INDEX)
+            self.tools.open_files("editor", [])
+            r = QMessageBox.question(self, "Unsaved document", "The document in Write & edit has unsaved changes. Quit without saving?")
+            if r != QMessageBox.Yes:
+                e.ignore()
+                return
         active = [i for i in self.manager.items if i.status in ("downloading", "processing")]
         if active:
             r = QMessageBox.question(

@@ -28,9 +28,14 @@ class Run:
     sup: bool = False
     sub: bool = False
     link: str = ""
+    color: str = ""            # text colour "#rrggbb"
+    size: float = 0.0          # points; 0 = the document's own size
+    font: str = ""             # font family; "" = the document's own
+    hl: str = ""               # background / highlight colour "#rrggbb"
 
     def same_style(self, o):
-        return (self.b, self.i, self.u, self.s, self.sup, self.sub, self.link) == (o.b, o.i, o.u, o.s, o.sup, o.sub, o.link)
+        return ((self.b, self.i, self.u, self.s, self.sup, self.sub, self.link, self.color, self.size, self.font, self.hl) ==
+                (o.b, o.i, o.u, o.s, o.sup, o.sub, o.link, o.color, o.size, o.font, o.hl))
 
 
 @dataclass
@@ -113,7 +118,7 @@ def merge_runs(runs):
         if out and out[-1].same_style(r):
             out[-1].text += r.text
         else:
-            out.append(Run(r.text, r.b, r.i, r.u, r.s, r.sup, r.sub, r.link))
+            out.append(Run(r.text, r.b, r.i, r.u, r.s, r.sup, r.sub, r.link, r.color, r.size, r.font, r.hl))
     return out
 
 
@@ -156,7 +161,7 @@ def esc(s):
     return _html.escape(s, quote=False)
 
 
-def run_html(r):
+def run_html(r, fmt=False):
     t = esc(r.text).replace("\n", "<br/>").replace("\t", "&#160;&#160;&#160;&#160;")
     t = re.sub(r"  +", lambda m: " " + "&#160;" * (len(m.group(0)) - 1), t)
     if r.b:
@@ -171,17 +176,29 @@ def run_html(r):
         t = f"<sup>{t}</sup>"
     if r.sub:
         t = f"<sub>{t}</sub>"
+    css = []
+    if fmt and r.color:
+        css.append(f"color:{r.color}")
+    if fmt and r.hl:
+        css.append(f"background-color:{r.hl}")
+    if fmt and r.size:
+        css.append(f"font-size:{r.size:g}pt")
+    if fmt and r.font:
+        css.append("font-family:'" + _html.escape(r.font.replace("'", ""), quote=True) + "'")
+    if css:
+        t = f'<span style="{";".join(css)}">{t}</span>'
     if r.link and re.match(r"(https?:|mailto:|#)", r.link):
         t = f'<a href="{_html.escape(r.link, quote=True)}">{t}</a>'
     return t
 
 
-def runs_html(runs):
-    return "".join(run_html(r) for r in merge_runs(runs))
+def runs_html(runs, fmt=False):
+    return "".join(run_html(r, fmt) for r in merge_runs(runs))
 
 
-def to_html(doc, image_src=None, full=True, css=True, title=None):
-    """-> XHTML text.  image_src(index, Image) -> the src to use (default: the picture inline as a data: address)."""
+def to_html(doc, image_src=None, full=True, css=True, title=None, fmt=False):
+    """-> XHTML text.  image_src(index, Image) -> the src to use (default: the picture inline as a data: address).
+    fmt=True also writes text colours, sizes, fonts and highlights (the reader leaves those to its own theme)."""
     out = []
     state = {"img": 0}
 
@@ -217,11 +234,11 @@ def to_html(doc, image_src=None, full=True, css=True, title=None):
                 else:
                     out.append(f"<{tag}>")
                     stack.append((tag, d))
-                out.append("<li>" + runs_html(b.runs) or " ")
+                out.append("<li>" + runs_html(b.runs, fmt) or " ")
                 continue
             close_all()
             if isinstance(b, Para):
-                body = runs_html(b.runs)
+                body = runs_html(b.runs, fmt)
                 al = f' style="text-align:{b.align}"' if b.align in ("center", "right", "justify") else ""
                 if b.kind == "h":
                     lv = max(1, min(6, b.level))
