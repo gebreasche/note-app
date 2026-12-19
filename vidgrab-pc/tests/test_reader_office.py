@@ -86,15 +86,15 @@ def test_conversion_is_cached_and_redone_when_the_file_changes(tmp_path):
     rtf.write_text(r"{\rtf1\ansi Dear reader, this is a plain RTF letter about gravity.\par Second paragraph.}")
     doc = BookDoc(rtf)
     assert "gravity" in doc.page_text(0) and doc.path == str(rtf) and doc.title == "letter"
-    cached = list(rc.cache_dir().glob("*.html"))
+    cached = list(rc.cache_dir().glob("*.pdf"))
     assert len(cached) == 1
     t0 = cached[0].stat().st_mtime_ns
     BookDoc(rtf)                                                        # second time: nothing is redone
-    assert list(rc.cache_dir().glob("*.html"))[0].stat().st_mtime_ns == t0
+    assert list(rc.cache_dir().glob("*.pdf"))[0].stat().st_mtime_ns == t0
     rtf.write_text(rtf.read_text()[:-1] + r" More text added.}")      # changed file -> read again
     os.utime(rtf, (time.time() + 5, time.time() + 5))
     assert "More text" in BookDoc(rtf).page_text(0)
-    assert len(list(rc.cache_dir().glob("*.html"))) == 2
+    assert len(list(rc.cache_dir().glob("*.pdf"))) == 2
 
 
 def test_notes_belong_to_the_original_file(app, tmp_path):
