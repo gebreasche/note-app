@@ -456,6 +456,61 @@ _CODEPAGES = {0: "cp1252", 77: "mac_roman", 128: "cp932", 129: "cp949", 134: "cp
               177: "cp1255", 178: "cp1256", 186: "cp1257", 204: "cp1251", 238: "cp1250", 222: "cp874"}
 
 
+def _rtf_fonts(text):
+    """{font number: family name} from the \\fonttbl group."""
+    out = {}
+    m = re.search(r"\{\\fonttbl", text)
+    if not m:
+        return out
+    depth, i = 0, m.start()
+    j = i
+    while j < len(text):
+        if text[j] == "{":
+            depth += 1
+        elif text[j] == "}":
+            depth -= 1
+            if depth == 0:
+                break
+        j += 1
+    block = text[i:j]
+    for mm in re.finditer(r"\\f(\d+)((?:\\[a-z]+-?\d*\s?|\{[^{}]*\}|\s)*)([^;{}\\]+);", block):
+        name = mm.group(3).strip()
+        if name:
+            out[int(mm.group(1))] = name
+    return out
+
+
+def _rtf_colors(text):
+    """[colour] from the \\colortbl group; index 0 is 'automatic' (the table starts with an empty entry)."""
+    m = re.search(r"\{\\colortbl([^}]*)\}", text)
+    if not m:
+        return [""]
+    ents = m.group(1).split(";")
+    if ents and not ents[-1].strip():
+        ents.pop()
+    out = []
+    for ent in ents:
+        r = re.search(r"\\red(\d+)", ent)
+        g = re.search(r"\\green(\d+)", ent)
+        bl = re.search(r"\\blue(\d+)", ent)
+        out.append("#%02x%02x%02x" % (int(r.group(1)) & 255, int(g.group(1)) & 255, int(bl.group(1)) & 255) if (r and g and bl) else "")
+    return out or [""]
+
+
+def _rtf_page(text):
+    head = text[:6000]
+    def g(name, default):
+        mm = re.search(r"\\" + name + r"(-?\d+)", head)
+        return int(mm.group(1)) if mm else default
+    w, h = g("paperw", 12240), g("paperh", 15840)
+    if "\\landscape" in head and w < h:
+        w, h = h, w
+    if not (1000 < w < 100000 and 1000 < h < 100000):
+        w, h = 12240, 15840
+    return {"w": w / 20, "h": h / 20, "ml": g("margl", 1800) / 20, "mr": g("margr", 1800) / 20,
+            "mt": g("margt", 1440) / 20, "mb": g("margb", 1440) / 20}
+
+
 def read_rtf(path, data=None):
     if data is None:
         with open(path, "rb") as f:
@@ -468,17 +523,24 @@ def read_rtf(path, data=None):
     m = re.search(r"\\ansicpg(\d+)", text[:2000])
     if m:
         codepage = "cp" + m.group(1)
+    fonts, colors = _rtf_fonts(text), _rtf_colors(text)
+    deff = re.search(r"\\deff(\d+)", text[:4000])
+    default_font = fonts.get(int(deff.group(1)), "") if deff else ""
+    doc.page = _rtf_page(text)
+    if default_font:
+        doc.page["font"] = default_font
     stylenames = {}                                              # \sN -> name
     # pass 1: paragraph style names (\s1 ... heading 1;)
     for mm in re.finditer(r"\{\\s(\d+)[^{}]*?\s([A-Za-z][A-Za-z0-9 ]*);\}", text):
         stylenames[int(mm.group(1))] = mm.group(2).strip().lower()
     stack = []
-    state = {"b": False, "i": False, "u": False, "s": False, "sup": False, "sub": False, "skip": False, "uc": 1, "pict": None}
+    state = {"b": False, "i": False, "u": False, "s": False, "sup": False, "sub": False, "skip": False, "uc": 1, "pict": None,
+             "font": default_font, "size": 0.0, "color": "", "hl": ""}
     runs, cur_blocks = [], []
     row_cells, rows = [], []
     cell_blocks = []
     in_table = False
-    para = {"style": None, "li": False, "outline": None, "align": "", "intbl": False}
+    para = {"style": None, "li": False, "outline": None, "align": "", "intbl": False, "fmt": {}}
     pend_bytes = bytearray()
     ucskip = 0
     pos, n = 0, len(text)
@@ -491,7 +553,8 @@ def read_rtf(path, data=None):
             return
         if state["pict"] is not None:
             return
-        runs.append(Run(clean(t), state["b"], state["i"], state["u"], state["s"], state["sup"], state["sub"]))
+        runs.append(Run(clean(t), state["b"], state["i"], state["u"], state["s"], state["sup"], state["sub"],
+                        color=state["color"], size=state["size"], font=state["font"], hl=state["hl"]))
 
     def flush_bytes():
         nonlocal pend_bytes
@@ -522,11 +585,11 @@ def read_rtf(path, data=None):
             if lv:
                 for r in rs:
                     r.b = r.i = False
-                p = Para(rs, "h", min(lv, 6))
+                p = Para(rs, "h", min(lv, 6), fmt=dict(para["fmt"]))
             elif para["li"]:
-                p = Para(rs, "li", 0, False)
+                p = Para(rs, "li", 0, False, fmt=dict(para["fmt"]))
             else:
-                p = Para(rs, "p", 1, False, para["align"])
+                p = Para(rs, "p", 1, False, para["align"], fmt=dict(para["fmt"]))
         elif cell:
             p = Para([Run("")])
         else:
@@ -639,10 +702,25 @@ def read_rtf(path, data=None):
                     flush_table()
                 finish_paragraph()
         elif word == "pard":
-            para = {"style": None, "li": False, "outline": None, "align": "", "intbl": False}
+            para = {"style": None, "li": False, "outline": None, "align": "", "intbl": False, "fmt": {}}
         elif word == "plain":
             for kk in ("b", "i", "u", "s", "sup", "sub"):
                 state[kk] = False
+            state["color"], state["hl"], state["size"], state["font"] = "", "", 0.0, default_font
+        elif word == "f" and k is not None:
+            state["font"] = fonts.get(k, state["font"])
+        elif word == "fs" and k:
+            state["size"] = k / 2
+        elif word == "cf" and k is not None:
+            state["color"] = colors[k] if 0 < k < len(colors) else ""
+        elif word in ("highlight", "chcbpat") and k is not None:
+            state["hl"] = colors[k] if 0 < k < len(colors) else ""
+        elif word in ("li", "fi", "ri", "sb", "sa") and k is not None:
+            para["fmt"][{"li": "left", "fi": "first", "ri": "right", "sb": "before", "sa": "after"}[word]] = k / 20
+        elif word == "sl" and k:
+            para["fmt"]["line"] = abs(k) / 240 if k > 0 else 1.0
+        elif word == "slmult" and k == 0 and "line" in para["fmt"]:
+            para["fmt"].pop("line")
         elif word == "sect" or word == "page":
             flush_bytes()
             if runs:

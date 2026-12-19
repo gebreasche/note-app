@@ -46,6 +46,7 @@ class Para:
     level: int = 1                 # heading level 1-6, or list depth 0-5
     ordered: bool = False
     align: str = ""
+    fmt: dict = field(default_factory=dict)   # exact spacing from the file: left, first, right, before, after (pt), line (multiple)
 
     @property
     def text(self):
@@ -90,6 +91,7 @@ class Doc:
     lang: str = ""
     blocks: list = field(default_factory=list)
     notes: list = field(default_factory=list)          # things the reader could not carry over ("pictures were skipped")
+    page: dict = field(default_factory=dict)           # the file's own page: w, h, ml, mt, mr, mb (pt), font, size
 
     def add(self, b):
         if b is not None:
@@ -197,6 +199,20 @@ def runs_html(runs, fmt=False):
     return "".join(run_html(r, fmt) for r in merge_runs(runs))
 
 
+def _para_style(b, fmt):
+    css = []
+    if b.align in ("center", "right", "justify"):
+        css.append(f"text-align:{b.align}")
+    f = b.fmt if fmt else {}
+    if f:
+        css.append("margin:%.1fpt %.1fpt %.1fpt %.1fpt" % (f.get("before", 0), f.get("right", 0), f.get("after", 0), f.get("left", 0)))
+        if f.get("first"):
+            css.append("text-indent:%.1fpt" % f["first"])
+        if f.get("line") and abs(f["line"] - 1) > 0.03:
+            css.append("line-height:%.2f" % (f["line"] * 1.2))
+    return f' style="{";".join(css)}"' if css else ""
+
+
 def to_html(doc, image_src=None, full=True, css=True, title=None, fmt=False):
     """-> XHTML text.  image_src(index, Image) -> the src to use (default: the picture inline as a data: address).
     fmt=True also writes text colours, sizes, fonts and highlights (the reader leaves those to its own theme)."""
@@ -240,7 +256,7 @@ def to_html(doc, image_src=None, full=True, css=True, title=None, fmt=False):
             close_all()
             if isinstance(b, Para):
                 body = runs_html(b.runs, fmt)
-                al = f' style="text-align:{b.align}"' if b.align in ("center", "right", "justify") else ""
+                al = _para_style(b, fmt)
                 if b.kind == "h":
                     lv = max(1, min(6, b.level))
                     out.append(f"<h{lv}{al}>{body}</h{lv}>")

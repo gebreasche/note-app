@@ -42,7 +42,7 @@ def cache_dir():
 
 def _key(path):
     st = os.stat(path)
-    return hashlib.sha1(f"{Path(path).resolve()}|{st.st_size}|{int(st.st_mtime)}|v2".encode("utf-8")).hexdigest()[:20]
+    return hashlib.sha1(f"{Path(path).resolve()}|{st.st_size}|{int(st.st_mtime)}|v3".encode("utf-8")).hexdigest()[:20]
 
 
 def convert_for_reading(path):
@@ -68,9 +68,44 @@ def convert_for_reading(path):
     if ext in UNSUPPORTED_BOOKS:
         raise MediaError(f"{ext.upper().lstrip('.')} books (an old or Kindle-style format) can't be opened here. If it is not "
                          "copy-protected, convert it to EPUB or PDF with another program first.")
+    if ext in FAITHFUL_EXTS:
+        try:
+            return _docx_to_pdf(path, key)
+        except Exception:  # noqa: BLE001 - if the page-true view fails for any reason, show the reflowable text instead
+            pass
+    if ext == ".rtf":
+        try:
+            return _rtf_to_pdf(path, key)
+        except Exception:  # noqa: BLE001
+            pass
     if ext in OFFICE_EXTS:
         return _office_to_html(path, key)
     raise MediaError("This kind of file can't be opened here.")
+
+
+FAITHFUL_EXTS = {".docx", ".docm", ".dotx", ".dotm"}
+
+
+def _docx_to_pdf(path, key):
+    """Word files open as real pages (page size, fonts, colours, tables, headers…) so they look as in Word."""
+    from .docx_render import render_docx
+    dest = cache_dir() / (key + ".pdf")
+    part = dest.with_suffix(".part")
+    render_docx(path, part)
+    part.replace(dest)
+    return str(dest)
+
+
+def _rtf_to_pdf(path, key):
+    """RTF files open as real pages too (the file's own page size, fonts, colours, indents and spacing)."""
+    from .docmodel_render import render_model
+    from .docread import read_document
+    doc = read_document(path)
+    dest = cache_dir() / (key + ".pdf")
+    part = dest.with_suffix(".part")
+    render_model(doc, part)
+    part.replace(dest)
+    return str(dest)
 
 
 def _office_to_html(path, key):

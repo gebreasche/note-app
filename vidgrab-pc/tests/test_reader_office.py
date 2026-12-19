@@ -47,7 +47,7 @@ def make_docx(path, n=60):
 
 def test_docx_xlsx_pptx_open_in_the_reader(tmp_path):
     doc = BookDoc(make_docx(tmp_path / "a.docx"))
-    assert doc.reflowable and doc.page_count > 1
+    assert not doc.reflowable and doc.page_count >= 1        # Word files open as real pages
     words = " ".join(w[4] for w in doc.page_words(0))
     assert "Chapter" in words and "ሰላም" in words
 
@@ -61,7 +61,7 @@ def test_filter_lists_every_readable_type():
                                   "sample.ods", "sample.pptx", "sample.ppt", "sample.odp"])
 def test_every_office_format_opens_with_no_helper(name):
     doc = BookDoc(DATA / name)
-    assert doc.reflowable and doc.page_count >= 1
+    assert doc.reflowable == (not name.endswith((".docx", ".rtf"))) and doc.page_count >= 1
     text = " ".join(doc.page_text(i) for i in range(doc.page_count))
     assert any(w in text for w in ("Quarterly", "Month", "Welcome"))
     assert doc.path == str(DATA / name) and doc.title == "sample"

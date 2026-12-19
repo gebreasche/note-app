@@ -1,0 +1,180 @@
+import io
+
+import pymupdf
+import pytest
+
+docx = pytest.importorskip("docx")
+from docx.enum.section import WD_ORIENT, WD_SECTION
+from docx.enum.text import WD_ALIGN_PARAGRAPH
+from docx.oxml import OxmlElement
+from docx.oxml.ns import qn
+from docx.shared import Inches, Pt, RGBColor
+from PIL import Image
+
+from vidgrab import fonts
+from vidgrab.docx_render import fmt_number, render_docx
+from vidgrab.media import MediaError
+
+
+def page_field(par):
+    r = par.add_run()
+    for typ, txt in (("begin", None), ("instr", " PAGE "), ("end", None)):
+        if typ == "instr":
+            it = OxmlElement("w:instrText")
+            it.text = txt
+            r._r.append(it)
+        else:
+            fc = OxmlElement("w:fldChar")
+            fc.set(qn("w:fldCharType"), typ)
+            r._r.append(fc)
+
+
+@pytest.fixture()
+def rich(tmp_path):
+    d = docx.Document()
+    d.core_properties.title = "Rich test"
+    d.styles["Normal"].font.name = "Times New Roman"
+    d.styles["Normal"].font.size = Pt(12)
+    s = d.sections[0]
+    s.left_margin = s.right_margin = Inches(1.5)
+    hp = s.header.paragraphs[0]
+    hp.text = "Header text, page "
+    page_field(hp)
+    d.add_heading("Main Title", 1)
+    p = d.add_paragraph("Plain ")
+    r = p.add_run("RED")
+    r.font.color.rgb = RGBColor(200, 0, 0)
+    r.font.size = Pt(20)
+    p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+    d.add_paragraph("alpha", style="List Number")
+    d.add_paragraph("beta", style="List Number")
+    d.add_paragraph("dot", style="List Bullet")
+    t = d.add_table(rows=2, cols=2)
+    t.style = "Table Grid"
+    for i in range(2):
+        for j in range(2):
+            t.cell(i, j).text = f"c{i}{j}"
+    tc = t.cell(0, 0)._tc.get_or_add_tcPr()
+    sh = OxmlElement("w:shd")
+    sh.set(qn("w:val"), "clear")
+    sh.set(qn("w:fill"), "FFE699")
+    tc.append(sh)
+    b = io.BytesIO()
+    Image.new("RGB", (200, 100), (10, 100, 200)).save(b, "PNG")
+    b.seek(0)
+    d.add_picture(b, width=Inches(2))
+    d.add_page_break()
+    d.add_heading("Second", 1)
+    ns = d.add_section(WD_SECTION.NEW_PAGE)
+    ns.orientation = WD_ORIENT.LANDSCAPE
+    ns.page_width, ns.page_height = ns.page_height, ns.page_width
+    d.add_paragraph("Landscape")
+    path = tmp_path / "rich.docx"
+    d.save(str(path))
+    return path
+
+
+def test_pages_look_like_the_word_file(rich, tmp_path):
+    out = tmp_path / "o.pdf"
+    render_docx(rich, out)
+    d = pymupdf.open(str(out))
+    try:
+        assert d.page_count == 3
+        assert tuple(round(x) for x in d[0].rect) == (0, 0, 612, 792)           # Letter, as the file says
+        assert tuple(round(x) for x in d[2].rect) == (0, 0, 792, 612)           # the landscape section
+        assert d.metadata["title"] == "Rich test"
+        assert [t[1] for t in d.get_toc()] == ["Main Title", "Second"]
+        first = d[0].get_text("dict")
+        spans = [s for b in first["blocks"] for l in b.get("lines", []) for s in l["spans"]]
+        red = [s for s in spans if s["text"].strip() == "RED"][0]
+        assert red["color"] == 0xC80000 and round(red["size"]) == 20            # colour and size kept
+        text = d[0].get_text()
+        assert "Header text, page 1" in text and "Header text, page 2" in d[1].get_text()   # page number field
+        assert "1." in text and "2." in text and "•" in text                    # list markers
+        assert "c00" in text and "c11" in text
+        assert d[0].get_images()                                                # the picture
+        left = min(s["bbox"][0] for s in spans if s["text"].strip().startswith("Main"))
+        assert round(left) == 108                                               # 1.5 inch margin
+        shaded = [dr for dr in d[0].get_drawings() if dr.get("fill") and abs(dr["fill"][0] - 1.0) < 0.01 and abs(dr["fill"][2] - 0.6) < 0.05]
+        assert shaded                                                           # the table cell's yellow fill
+    finally:
+        d.close()
+
+
+def test_reader_opens_word_files_as_pages(rich, tmp_path, monkeypatch):
+    monkeypatch.setenv("VIDGRAB_STATE_DIR", str(tmp_path / "st"))
+    from vidgrab.reader_doc import BookDoc
+    doc = BookDoc(str(rich))
+    assert not doc.reflowable and doc.page_count == 3
+    assert "Second" in doc.page_text(1) or "Second" in doc.page_text(2)
+    assert doc.title == "rich" or doc.title
+
+
+def test_numbers_and_fonts():
+    assert [fmt_number(n, "lowerRoman") for n in (1, 4, 9)] == ["i", "iv", "ix"]
+    assert fmt_number(28, "upperLetter") == "AB" and fmt_number(3, "decimalZero") == "03" and fmt_number(2, "ordinal") == "2nd"
+    assert fonts.resolve("Calibri") in ("calibri", "carlito", None)
+    assert fonts.generic_for("Cambria") == "serif" and fonts.generic_for("Consolas") == "monospace"
+
+
+def test_broken_files_raise_a_clear_error(tmp_path):
+    bad = tmp_path / "bad.docx"
+    bad.write_bytes(b"not a zip")
+    with pytest.raises(MediaError):
+        render_docx(bad, tmp_path / "x.pdf")
+    import zipfile
+    z = tmp_path / "empty.docx"
+    with zipfile.ZipFile(z, "w") as zf:
+        zf.writestr("hello.txt", "x")
+    with pytest.raises(MediaError):
+        render_docx(z, tmp_path / "y.pdf")
+
+
+def test_two_columns_and_footnote_free_empty_document(tmp_path):
+    d = docx.Document()
+    d.add_paragraph("")
+    p = tmp_path / "blank.docx"
+    d.save(str(p))
+    render_docx(p, tmp_path / "blank.pdf")
+    assert pymupdf.open(str(tmp_path / "blank.pdf")).page_count == 1
+
+
+def test_rtf_opens_as_pages_with_its_own_look(tmp_path, monkeypatch):
+    from pathlib import Path
+    monkeypatch.setenv("VIDGRAB_STATE_DIR", str(tmp_path / "st"))
+    from vidgrab import docread
+    from vidgrab.docmodel_render import render_model
+    sample = Path(__file__).parent / "data" / "sample.rtf"
+    doc = docread.read_any(str(sample))
+    assert doc.page["w"] == 612 and doc.page["ml"] == 90                   # the file's own page
+    colours = {r.color for b in doc.blocks for r in getattr(b, "runs", []) if r.color}
+    assert "#365f91" in colours
+    out = tmp_path / "r.pdf"
+    render_model(doc, out)
+    d = pymupdf.open(str(out))
+    try:
+        assert [t[1] for t in d.get_toc()] == ["Quarterly Report", "Details"]
+        spans = [s for b in d[0].get_text("dict")["blocks"] for l in b.get("lines", []) for s in l["spans"]]
+        title = [s for s in spans if s["text"].startswith("Quarterly")][0]
+        assert title["color"] == 0x365F91 and round(title["bbox"][0]) == 90
+    finally:
+        d.close()
+    from vidgrab.reader_doc import BookDoc
+    bd = BookDoc(str(sample))
+    assert not bd.reflowable and "Quarterly" in bd.page_text(0)
+
+
+def test_tab_stops_make_aligned_columns(tmp_path):
+    from docx.enum.text import WD_TAB_ALIGNMENT, WD_TAB_LEADER
+    d = docx.Document()
+    p = d.add_paragraph()
+    p.paragraph_format.tab_stops.add_tab_stop(Inches(6), WD_TAB_ALIGNMENT.RIGHT, WD_TAB_LEADER.DOTS)
+    p.add_run("Chapter one\t12")
+    path = tmp_path / "tab.docx"
+    d.save(str(path))
+    out = tmp_path / "tab.pdf"
+    render_docx(path, out)
+    pg = pymupdf.open(str(out))[0]
+    words = {w[4]: w for w in pg.get_text("words")}
+    assert abs(words["12"][2] - (90 + 432)) < 6                           # the page number ends at the 6-inch tab stop
+    assert "...." in pg.get_text()                                         # dotted leader
