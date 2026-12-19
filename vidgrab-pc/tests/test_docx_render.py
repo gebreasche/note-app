@@ -178,3 +178,32 @@ def test_tab_stops_make_aligned_columns(tmp_path):
     words = {w[4]: w for w in pg.get_text("words")}
     assert abs(words["12"][2] - (90 + 432)) < 6                           # the page number ends at the 6-inch tab stop
     assert "...." in pg.get_text()                                         # dotted leader
+
+
+def test_font_cleaning_keeps_spaces_and_bullets_searchable():
+    """Windows fonts map space and no-break space (and private-use bullets) to one glyph: the PDF then stored every
+    space as a no-break space. The cleaned font must give back plain spaces."""
+    import glob
+    from fontTools.ttLib import TTFont
+    paths = [p for p in glob.glob("/usr/share/fonts/**/*.ttf", recursive=True) + glob.glob("C:/Windows/Fonts/times.ttf")
+             if p.endswith(("LiberationSerif-Regular.ttf", "times.ttf"))]
+    if not paths:
+        pytest.skip("no serif font to test with")
+    t = TTFont(paths[0])
+    for tb in t["cmap"].tables:
+        if tb.isUnicode():
+            tb.cmap[0xA0] = tb.cmap[0x20]
+            tb.cmap[0xF0B7] = tb.cmap[0x2022]
+    buf = io.BytesIO()
+    t.save(buf)
+
+    def text_of(data):
+        arch = pymupdf.Archive()
+        arch.add(data, "f.ttf")
+        st = pymupdf.Story(html="<p>Hello world \u2022 bullet</p>", user_css="@font-face{font-family:X;src:url(f.ttf)} p{font-family:X}", archive=arch)
+        out = io.BytesIO()
+        w = pymupdf.DocumentWriter(out)
+        st.write(w, lambda n, f: (pymupdf.paper_rect("a5"), pymupdf.Rect(20, 20, 300, 300), None))
+        w.close()
+        return pymupdf.open("pdf", out.getvalue())[0].get_text()
+    assert text_of(fonts.sanitize(buf.getvalue())).strip() == "Hello world \u2022 bullet"

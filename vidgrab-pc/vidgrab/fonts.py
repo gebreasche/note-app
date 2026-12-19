@@ -1,5 +1,6 @@
 """Finds the fonts installed on this computer so documents can be drawn with the fonts they ask for (Calibri, Cambria,
 Times New Roman…). Used by the faithful DOCX view. Nothing is copied except the few fonts a document actually uses."""
+import io
 import json
 import os
 from pathlib import Path
@@ -117,6 +118,40 @@ def generic_for(name):
     return "sans-serif"
 
 
+def sanitize(data):
+    """A copy of the font in which every glyph has ONE Unicode value. Fonts such as Times New Roman map both a normal space
+    and a no-break space (and private-use symbol codes) to the same glyph; the PDF would then record every space as a no-break
+    space and search/selection/read-aloud would see words glued together. Drawing is not affected."""
+    try:
+        from fontTools.ttLib import TTFont
+        f = TTFont(io.BytesIO(data), fontNumber=0, lazy=True)
+        changed = False
+        for t in f["cmap"].tables:
+            if not t.isUnicode():
+                continue
+            cm = t.cmap
+            by_glyph = {}
+            for cp, g in cm.items():
+                by_glyph.setdefault(g, []).append(cp)
+            for g, cps in by_glyph.items():
+                if len(cps) < 2:
+                    continue
+                keep = 0x20 if 0x20 in cps else min((c for c in cps if not (0xE000 <= c <= 0xF8FF or c == 0xA0)), default=None)
+                if keep is None:
+                    continue
+                for c in cps:
+                    if c != keep and (c == 0xA0 or 0xE000 <= c <= 0xF8FF):
+                        del cm[c]
+                        changed = True
+        if not changed:
+            return data
+        out = io.BytesIO()
+        f.save(out)
+        return out.getvalue()
+    except Exception:  # noqa: BLE001
+        return data
+
+
 class FontBook:
     """Collects the @font-face rules (and font files) for the families a document uses."""
 
@@ -138,7 +173,7 @@ class FontBook:
             if real:
                 for style, path in installed()[real].items():
                     try:
-                        data = Path(path).read_bytes()
+                        data = sanitize(Path(path).read_bytes())
                     except OSError:
                         continue
                     fname = f"font{self._n}{Path(path).suffix.lower()}"

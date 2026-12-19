@@ -404,8 +404,7 @@ class Section:
 
 
 def _esc(t):
-    t = _html.escape(t, quote=False)
-    t = re.sub(r"  +", lambda m: " " + "&#160;" * (len(m.group()) - 1), t)
+    t = _html.escape(t.replace("\u00a0", " "), quote=False)
     return t.replace("\t", "\x01").replace("\n", "<br/>")
 
 
@@ -763,7 +762,7 @@ class Renderer:
             body = body.replace("\x01", "&#8195;&#8195;")
         if not plain and not has_img and not marker:
             height = max(size, 4) * (line / 240 * 1.15 if line and pp.get("rule", "auto") == "auto" else 1.15)
-            out.append(f'<p style="{";".join(css)}">&#160;</p>')
+            out.append(f'<p style="{";".join(css)}"> </p>')
         else:
             tag = "p"
             if lvl and plain:
@@ -829,7 +828,7 @@ class Renderer:
                     gap = width - width_of(pieces[i]) - (first + left if i == 0 else 0) - 6
                     cnt = int(gap / (size * (0.25 if ch in ".·" else 0.5)))
                     if cnt > 2:
-                        content += (" " + ch * (cnt - 2)).replace(" ", "&#160;", 1) if ch != "_" else ch * cnt
+                        content += (" " + ch * (cnt - 2))if ch != "_" else ch * cnt
             cells.append((width, align, content))
         pad = max(0.0, left + first)
         tdcss = ";".join(x for x in css if not x.startswith(("margin", "text-indent", "text-align", "background", "border")))
@@ -838,7 +837,7 @@ class Renderer:
             padl = pad if i == 0 else 0
             wd = max(4.0, w - padl)
             row.append(f'<td style="width:{wd:.1f}pt;padding:0 0 0 {padl:.1f}pt;border:none;text-align:{al};vertical-align:top;{tdcss}">'
-                       f'{(marker if i == 0 else "") + content or "&#160;"}</td>')
+                       f'{(marker if i == 0 else "") + content or " "}</td>')
         total = sum(c[0] for c in cells)
         return (f'<table style="border-collapse:collapse;margin:{before:.1f}pt 0 {after:.1f}pt 0;width:{total:.1f}pt">'
                 f'<tr>{"".join(row)}</tr></table>')
@@ -996,9 +995,9 @@ class Renderer:
                     attrs += f' colspan="{c["span"]}"'
                 if c["rowspan"] > 1:
                     attrs += f' rowspan="{c["rowspan"]}"'
-                out.append(f'<td{attrs} style="{";".join(css)}">{inner or "&#160;"}</td>')
+                out.append(f'<td{attrs} style="{";".join(css)}">{inner or " "}</td>')
             out.append("</tr>")
-        out.append("</table><p style=\"margin:0;font-size:2pt\">&#160;</p>")
+        out.append("</table><p style=\"margin:0;font-size:2pt\"> </p>")
         return "".join(out)
 
     # ---------------------------------------------------------- blocks
@@ -1057,7 +1056,7 @@ def _sections(body):
 
 BASE_CSS = ("body{margin:0;} p{margin:0;} h1,h2,h3,h4,h5,h6{margin:0;font-size:1em;font-weight:normal;} "
             "sup{font-size:0.7em;} sub{font-size:0.7em;} a{text-decoration:underline;} "
-            "td{margin:0;} hr.slide{page-break-before:always;border:0;height:0;margin:0;}")
+            "td{margin:0;} p,h1,h2,h3,h4,h5,h6,td,li{white-space:pre-wrap;} hr.slide{page-break-before:always;border:0;height:0;margin:0;}")
 
 
 def render_docx(path, out, progress=None):
@@ -1091,7 +1090,7 @@ def render_docx(path, out, progress=None):
             html += '<p style="margin:12pt 0 4pt;font-size:9pt">________________</p>' + notes
         css = BASE_CSS + "\n" + rd.fonts.stylesheet()
         arch = rd.fonts.archive(rd.images)
-        story = pymupdf.Story(html=html or "<p>&#160;</p>", user_css=css, archive=arch)
+        story = pymupdf.Story(html=html or "<p> </p>", user_css=css, archive=arch)
         mediabox = pymupdf.Rect(0, 0, sec.w, sec.h)
         content = pymupdf.Rect(sec.ml, sec.mt, sec.w - sec.mr, sec.h - sec.mb)
         if content.width < 36 or content.height < 36:

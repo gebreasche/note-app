@@ -7,7 +7,7 @@ from .docmodel import to_html
 from .fonts import FontBook
 from .media import MediaError
 
-CSS = ("body{margin:0;line-height:1.18;} p{margin:0;} h1,h2,h3,h4,h5,h6{margin:0.5em 0 0.25em;line-height:1.2;} "
+CSS = ("p,h1,h2,h3,h4,h5,h6,td,th,li{white-space:pre-wrap;} body{margin:0;line-height:1.18;} p{margin:0;} h1,h2,h3,h4,h5,h6{margin:0.5em 0 0.25em;line-height:1.2;} "
        "h1{font-size:1.6em;} h2{font-size:1.35em;} h3{font-size:1.15em;} h4,h5,h6{font-size:1em;} "
        "table{border-collapse:collapse;margin:3pt 0;} td,th{border:0.5pt solid #777777;padding:2pt 4pt;vertical-align:top;} "
        "th{font-weight:normal;} ul,ol{margin:0 0 0 18pt;} li{margin:0;} sup,sub{font-size:0.7em;} hr.slide{page-break-before:always;"
@@ -35,6 +35,7 @@ def render_model(doc, out, progress=None):
 
     def fam(m):
         return "font-family:" + book.family_css(m.group(1).replace("&#x27;", "'")) 
+    body = body.replace("&#160;", " ").replace("\u00a0", " ")
     body = re.sub(r"font-family:'([^']*)'", fam, body)
     css = f"body{{font-size:{pg.get('size', 11)}pt;" + (f"font-family:{book.family_css(base_font)};" if base_font else "font-family:serif;") + "}\n" + CSS
     css += "\n" + book.stylesheet()
