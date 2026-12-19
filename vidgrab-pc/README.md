@@ -42,7 +42,9 @@ YouTube, Facebook, Instagram, TikTok, X/Twitter, Vimeo, Dailymotion, SoundCloud,
   is not offered. DRM-protected books are not supported.
 - **Cut pages** (Tools): keep or remove page ranges like `1-5, 8, 12-20`, make one file per range, split every N pages, or
   split at each chapter bookmark. Bookmarks that point at kept pages are kept. Works on PDFs, and on other books after
-  converting them to PDF.
+  converting them to PDF. A page preview (like Word's print preview) shows thumbnails and a large view of the page: click
+  pages (Ctrl/Shift for several, or Odd/Even) and the page list fills in; type a list and the pages get selected. Preview
+  works for PDF and formats MuPDF opens (EPUB, FB2, MOBI, XPS, CBZ, text); other formats can still be cut by typing pages.
 - **Merge files** (Tools): join PDFs, pictures and any readable file into one PDF (each file's own bookmarks are kept, plus
   the file name as a bookmark), EPUB, Word or TXT, in the order you set with ▲ ▼.
 - **Organise pages** (Tools): see every page as a thumbnail; rotate, delete, copy, reverse, add blank pages or pages from

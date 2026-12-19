@@ -6,6 +6,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QFrame, QHBoxL
                                QSpinBox, QVBoxLayout, QWidget)
 
 from . import books, pdftools
+from .cutpreview import PagePreview
 from .tools_gui import FolderField, ProgressBlock, Worker, card, label
 from .widgets import ElidedLabel, fmt_size, reveal, run_bg
 
@@ -42,6 +43,11 @@ class BookCutPage(QWidget):
         bl.addWidget(self.title)
         bl.addWidget(self.info)
         v.addWidget(self.box)
+
+        self.preview = PagePreview()
+        self.preview.setMinimumHeight(250)
+        v.addWidget(self.preview, 1)
+        self.preview.selection_changed.connect(self._from_preview)
 
         opt = card()
         g = QVBoxLayout(opt)
@@ -95,8 +101,8 @@ class BookCutPage(QWidget):
         self.result.hide()
         self._last = ""
         v.addWidget(self.result)
-        v.addStretch(1)
         self.mode.currentTextChanged.connect(self._refresh)
+        self.ranges.textChanged.connect(self.preview.select_from_text)
         self._refresh()
 
     def _refresh(self, *_):
@@ -112,6 +118,11 @@ class BookCutPage(QWidget):
         }
         self.hint.setText(texts[m] + " Your original is never changed. Results are PDF files; for EPUB, Word and other "
                                      "books the pages are counted as laid out after conversion.")
+
+    def _from_preview(self, text):
+        self.ranges.blockSignals(True)
+        self.ranges.setText(text)
+        self.ranges.blockSignals(False)
 
     # --- file
     def choose(self):
@@ -129,6 +140,10 @@ class BookCutPage(QWidget):
         self.title.setText(p.name)
         self.info.setText(f"{p.suffix.upper().lstrip('.')} · {fmt_size(p.stat().st_size)} · counting pages…")
         self.result.hide()
+        self.ranges.blockSignals(True)
+        self.ranges.clear()
+        self.ranges.blockSignals(False)
+        self.preview.load(self.path)
         run_bg(lambda: pdftools.page_count(self.path), self._counted, lambda e: self.info.setText("⚠ " + e))
 
     def _counted(self, n):

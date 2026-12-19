@@ -189,3 +189,55 @@ def test_merge_page_order_and_run(app, book, tmp_path):
     out = tmp_path / "Both.pdf"
     assert out.exists() and "Second book" in pymupdf.open(out)[0].get_text()
     assert "Saved as Both.pdf" in pg.result_text.text()
+
+
+def test_cut_preview_select_and_text_stay_in_step(app, book, tmp_path):
+    from PySide6.QtCore import QItemSelectionModel
+    from vidgrab.cutpreview import ranges_text
+    from vidgrab.pdftools_gui import BookCutPage
+    assert ranges_text([0, 1, 2, 4, 7, 8]) == "1-3, 5, 8-9" and ranges_text([]) == ""
+    pg = BookCutPage(None)
+    pg.resize(1000, 800)
+    pg.show()
+    pg.add_files([str(book)])
+    spin(app, 300)
+    pv = pg.preview
+    assert pv.doc and pv.list.count() == 12 and pv.split.isVisible()
+    assert not pv.list.item(0).icon().isNull()                      # thumbnails were drawn
+    pv.list.item(1).setSelected(True)
+    pv.list.item(2).setSelected(True)
+    pv.list.item(5).setSelected(True)
+    assert pg.ranges.text() == "2-3, 6"                              # clicking pages fills in the list
+    pg.ranges.setText("4-5, 9")                                      # typing selects the pages
+    assert pv.selected_rows() == [3, 4, 8]
+    pg.ranges.setText("4-")                                          # open-ended range
+    assert pv.selected_rows() == list(range(3, 12))
+    pg.ranges.setText("zzz")                                         # nonsense leaves the selection alone
+    assert pv.selected_rows() == list(range(3, 12))
+    pv._pick(lambda i: i % 2 == 0)
+    assert pg.ranges.text() == "1, 3, 5, 7, 9, 11"
+    pv.list.blockSignals(True)
+    pv.list.setCurrentRow(4, QItemSelectionModel.NoUpdate)
+    pv.list.blockSignals(False)
+    pv._show_row(4)
+    assert pv.caption.text() == "Page 5 of 12" and pv.big.pixmap() and not pv.big.pixmap().isNull()
+    pv._step(+1)
+    assert pv.caption.text() == "Page 6 of 12" and pv.selected_rows() == [0, 2, 4, 6, 8, 10]
+    pg.ranges.setText("2-3")
+    pg.start()
+    for _ in range(200):
+        spin(app, 50)
+        if pg.worker is None:
+            break
+    assert (tmp_path / "book (pages 2-3).pdf").exists()
+
+
+def test_cut_preview_for_other_formats(app, tmp_path):
+    from vidgrab.cutpreview import PagePreview
+    pv = PagePreview()
+    f = tmp_path / "x.xyz"
+    f.write_bytes(b"nothing")
+    assert pv.load(str(f)) is False and "No page preview" in pv.msg.text() and not pv.split.isVisible()
+    txt = tmp_path / "a.txt"
+    txt.write_text("hello world " * 400)
+    assert pv.load(str(txt)) is True and pv.list.count() >= 1
