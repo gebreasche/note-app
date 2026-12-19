@@ -72,6 +72,10 @@ YouTube, Facebook, Instagram, TikTok, X/Twitter, Vimeo, Dailymotion, SoundCloud,
   DOCX and ODT files and shown with a dashed underline. **Check accessibility** lists problems (missing picture
   descriptions, table headers, heading order, link wording, low contrast, scanned PDF pages, missing title/language) with fixes;
   for PDFs it can set the title and language. It is a helper, not a certification; PDF tagging is not added.
+- **Read aloud** (Reader, 🔊): reads from the selected text or the page in view, sentence by sentence, with the voices
+  installed on your Windows (nothing goes online). The sentence being read is highlighted and pages turn by themselves.
+  Pause/resume, previous/next sentence, speed and voice choice (remembered). Languages without an installed voice are
+  skipped with a note (Windows has no Amharic voice by default). Scanned books need text recognition first.
 - **Incognito mode (on by default): no history.** The download list and library are never saved to disk, nothing is
   remembered between sessions, and unfinished downloads are deleted when you quit. Your finished files stay in your folder.
 - Dark-green (default) or light theme, one-click **engine update** when a site changes

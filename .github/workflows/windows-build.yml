@@ -124,6 +124,7 @@ jobs:
           python -c "from vidgrab import helpers; from vidgrab.media import Job; print(helpers.install_tesseract(Job()))"
           if (-not (Test-Path dist/VidGrab/helpers/tesseract/tesseract.exe)) { throw "Tesseract was not put inside the app" }
           if (-not (Test-Path dist/VidGrab/helpers/tesseract/tessdata/amh.traineddata)) { throw "Amharic language data missing" }
+          if (-not (Get-ChildItem dist/VidGrab -Recurse -Filter "qtexttospeech*.dll")) { throw "Speech voices (read aloud) were not bundled" }
           Copy-Item bin dist/VidGrab/bin -Recurse
           Copy-Item assets dist/VidGrab/assets -Recurse
           Compress-Archive -Path dist/VidGrab -DestinationPath VidGrab-windows.zip

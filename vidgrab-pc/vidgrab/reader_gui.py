@@ -58,6 +58,10 @@ class BookTab(QWidget):
         self.review_btn.setToolTip("Check the words the text recognition was unsure about, and correct them")
         self.review_btn.setVisible(False)
         self.review_btn.clicked.connect(self.review_requested.emit)
+        self.speak_btn = QPushButton("🔊")
+        self.speak_btn.setFixedWidth(44)
+        self.speak_btn.setToolTip("Read aloud from the selected text or the page in view (uses the voices installed on this computer)")
+        self.speak_btn.clicked.connect(self.toggle_speak)
         self.mark_btn = QPushButton("🔖")
         self.mark_btn.setCheckable(True)
         self.mark_btn.setFixedWidth(44)
@@ -85,6 +89,7 @@ class BookTab(QWidget):
         bar.addSpacing(10)
         bar.addWidget(self.title, 1)
         bar.addWidget(self.review_btn)
+        bar.addWidget(self.speak_btn)
         bar.addWidget(self.mark_btn)
         bar.addWidget(_label("Page"))
         bar.addWidget(self.page_spin)
@@ -113,6 +118,7 @@ class BookTab(QWidget):
         self.scan_bar.setVisible(False)
         v.addWidget(self.scan_bar)
 
+        self.speak_bar = None                      # made the first time Read aloud is used
         self.view = PageView()
         body = QHBoxLayout()
         body.setSpacing(8)
@@ -161,6 +167,23 @@ class BookTab(QWidget):
         sc.setContext(Qt.WidgetWithChildrenShortcut)
         sc.activated.connect(self.focus_search)
         self._set_controls(False)
+
+    # --- read aloud
+    def toggle_speak(self):
+        if not self.doc:
+            return
+        if self.speak_bar is None:
+            from .speech_read_gui import SpeakBar
+            self.speak_bar = SpeakBar(self)
+            self.layout().insertWidget(2, self.speak_bar)
+        if self.speak_bar.isVisible() and self.speak_bar.reader.state != "stopped":
+            self.speak_bar.close_bar()
+        else:
+            self.speak_bar.begin()
+
+    def stop_speaking(self):
+        if self.speak_bar is not None:
+            self.speak_bar.close_bar()
 
     # --- side panel
     def _build_panel(self):
@@ -477,6 +500,7 @@ class BookTab(QWidget):
         old = self.doc
         if old.css == self.style.css():
             return
+        self.stop_speaking()
         page, frac = self.view.current_anchor()
         gfrac, tokens = rn.book_position(old, page, frac), rn.page_tokens(old, page)
         try:
@@ -576,7 +600,7 @@ class BookTab(QWidget):
         self.tab_notes.setText(f"Notes ({n})" if n else "Notes")
 
     def _set_controls(self, on):
-        for w in (self.page_spin, self.zoom_box, self.mark_btn):
+        for w in (self.page_spin, self.zoom_box, self.mark_btn, self.speak_btn):
             w.setEnabled(on)
         reflow = bool(on and self.doc and self.doc.reflowable)
         self.smaller_text.setVisible(reflow)
@@ -614,6 +638,7 @@ class BookTab(QWidget):
         progress = self.view.progress()
         again = self.find_edit.text().strip() if self.hits else ""
         self.clear_search()
+        self.stop_speaking()
         self.doc.set_font_size(size)
         self._guessed = None
         self.fill_toc()
@@ -894,6 +919,7 @@ class ReaderPage(QWidget):
         if tab is None:
             return
         tab.flush()
+        tab.stop_speaking()
         tab.search.cancel()
         doc = tab.doc
         self._drop_tab(tab)

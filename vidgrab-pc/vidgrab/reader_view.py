@@ -39,6 +39,7 @@ class PageView(QAbstractScrollArea):
         self.marks = {}          # page -> [(x0, y0, x1, y1)] search matches, in points
         self.active = None       # (page, index into marks[page]) of the current match
         self.ann_marks = {}      # page -> [(x0, y0, x1, y1, "#rrggbb", annotation id)] the user's highlights
+        self.speaking = None     # (page, [(x0, y0, x1, y1)]): the sentence being read aloud
         self.sel = None          # (page, first word, last word): the selection, or its first page when it spans pages
         self._multi = None       # (first page, first word, last page, last word) when the selection spans pages
         self._drag_pos = None    # last mouse position while dragging (for auto-scroll)
@@ -240,11 +241,28 @@ class PageView(QAbstractScrollArea):
                 p.drawPixmap(r, pm, QRectF(pm.rect()))
             self._paint_user_marks(p, i, r)
             self._paint_marks(p, i, r)
+            self._paint_speaking(p, i, r)
             p.setPen(QPen(QColor(0, 0, 0, 90), 1))
             p.drawRect(r.adjusted(-0.5, -0.5, 0.5, 0.5))
         p.end()
         if missing:
             self._timer.start()
+
+    def set_speaking(self, page, rects):
+        self.speaking = (page, rects) if page is not None and rects else None
+        self.viewport().update()
+
+    def _paint_speaking(self, p, i, page_rect):
+        if not self.speaking or self.speaking[0] != i:
+            return
+        z = self.zoom
+        p.save()
+        for x0, y0, x1, y1 in self.speaking[1]:
+            r = QRectF(page_rect.x() + x0 * z, page_rect.y() + y0 * z, (x1 - x0) * z, (y1 - y0) * z)
+            p.fillRect(r, QColor(64, 156, 255, 90))
+            p.setPen(QPen(QColor(30, 110, 220), 2))
+            p.drawLine(r.bottomLeft(), r.bottomRight())
+        p.restore()
 
     def _paint_marks(self, p, i, page_rect):
         rects = self.marks.get(i)
