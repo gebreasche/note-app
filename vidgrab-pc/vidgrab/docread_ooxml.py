@@ -83,8 +83,23 @@ class _Docx:
         self.styles = {}                       # id -> (name, basedOn, outline)
         self.num = {}                          # numId -> {ilvl: ordered?}
         self.skipped_images = 0
+        self.comments = self._load_comments()
+        self.open_comments = []                # ids of comment ranges currently open while reading
         self._load_styles()
         self._load_numbering()
+
+    def _load_comments(self):
+        root = _xml(self.z, "word/comments.xml")
+        out = {}
+        if root is not None:
+            for c in root.findall(W + "comment"):
+                text = " ".join("".join(t.text or "" for t in p.iter(W + "t")) for p in c.findall(W + "p")).strip()
+                if text and c.get(W + "id") is not None:
+                    out[c.get(W + "id")] = text
+        return out
+
+    def _note(self):
+        return " | ".join(self.comments[i] for i in self.open_comments if i in self.comments)
 
     def _load_styles(self):
         root = _xml(self.z, "word/styles.xml")
@@ -210,7 +225,7 @@ class _Docx:
 
                 def flush():
                     if text:
-                        runs.append(Run(clean("".join(text)), link=link, **st))
+                        runs.append(Run(clean("".join(text)), link=link, note=self._note(), **st))
                         text.clear()
 
                 for x in ch:
@@ -232,6 +247,11 @@ class _Docx:
                         flush()
                         self.picture(x, blocks)
                 flush()
+            elif t == W + "commentRangeStart":
+                self.open_comments.append(ch.get(W + "id"))
+            elif t == W + "commentRangeEnd":
+                if ch.get(W + "id") in self.open_comments:
+                    self.open_comments.remove(ch.get(W + "id"))
             elif t == W + "hyperlink":
                 rid = ch.get(R + "id")
                 target = self.rels.get(rid, ("", True, ""))[0] if rid else ("#" + (ch.get(W + "anchor") or ""))

@@ -14,6 +14,7 @@ from .books import BOOK_FILTER
 from .docmodel import Doc, Para, Run, make_image
 from .media import MediaError
 from .tools_gui import card, label
+from .versions import VersionStore
 from .widgets import ElidedLabel, reveal, run_bg
 
 SAVE_TYPES = {
@@ -67,6 +68,7 @@ class EditorPage(QWidget):
         self._choice = None            # "overwrite" | "new" once decided for the opened file
         self._last = ""
         self._busy = False
+        self.versions = VersionStore(self._versions_dir(), lambda: self._persist_versions())
         v = QVBoxLayout(self)
         v.setContentsMargins(0, 8, 0, 0)
         v.setSpacing(6)
@@ -84,7 +86,8 @@ class EditorPage(QWidget):
                                    ("saveas", "Save as…", "Save as DOCX, ODT, RTF, EPUB, PDF, Markdown, HTML, FB2 or text", self.save_as),
                                    ("undo", "↶", "Undo (Ctrl+Z)", lambda: self.edit.undo()),
                                    ("redo", "↷", "Redo (Ctrl+Y)", lambda: self.edit.redo()),
-                                   ("find", "🔎 Find / replace", "Find and replace (Ctrl+F)", self.toggle_find)):
+                                   ("find", "🔎 Find / replace", "Find and replace (Ctrl+F)", self.toggle_find),
+                                   ("versions", "🕘 Versions", "Earlier saved copies of this document", self.show_versions)):
             b = QPushButton(text)
             b.setToolTip(tip)
             b.clicked.connect(lambda _=False, f=fn: f())
@@ -167,6 +170,9 @@ class EditorPage(QWidget):
                               ("▦ Table…", "Insert a table", self.add_table),
                               ("⎘ Page break", "Start a new page here", lambda: eb.insert_page_break(self.edit.document(), self.edit.textCursor())),
                               ("― Line", "Horizontal line", lambda: eb.insert_rule(self.edit.textCursor())),
+                              ("💬 Comment", "Add a comment to the selected text, or edit the one under the cursor", self.comment_here),
+                              ("💬 All comments", "List, jump to or delete the comments", self.show_comments),
+                              ("♿ Accessibility", "Check the document for problems for screen-reader users", self.check_access),
                               ("⌫ Clear formatting", "Remove fonts, colours and sizes from the selection", self.clear_format)):
             b = QPushButton(text)
             b.setToolTip(tip)
@@ -255,6 +261,40 @@ class EditorPage(QWidget):
             a.triggered.connect(fn)
             self.addAction(a)
         self.new_doc(force=True)
+
+    # ------------------------------------------------------------------ versions
+    @staticmethod
+    def _versions_dir():
+        from .paths import data_dir
+        return data_dir() / "versions"
+
+    def _persist_versions(self):
+        if self.win is None:                       # no window: tests and scripts keep nothing on disk
+            return False
+        return not getattr(getattr(self.win, "settings", None), "incognito", False)
+
+    def snapshot(self, label, force=True):
+        """Stores the text as it is now as a version of this file (needs a saved file)."""
+        if not self.path:
+            return None
+        import tempfile
+        from . import docwrite
+        with tempfile.TemporaryDirectory(prefix="vg-snap-", ignore_cleanup_errors=True) as td:
+            f = Path(td) / "v.docx"
+            docwrite.WRITERS["docx"](self.current_doc(), f)
+            return self.versions.add(self.path, f.read_bytes(), "docx", label, force=force)
+
+    def show_versions(self):
+        if not self.path:
+            self.info.setText("Save the document first: versions are kept for each saved file.")
+            return
+        from .versions_gui import VersionsDialog
+        VersionsDialog(self).exec()
+
+    def replace_content(self, doc):
+        self._load(doc, self.path)
+        self.edit.document().setModified(True)
+        self.info.setText("Restored an earlier version. Save to keep it.")
 
     # ------------------------------------------------------------------ helpers
     def _menu_button(self, text, tip, colours, fn, none_label):
@@ -486,6 +526,66 @@ class EditorPage(QWidget):
         cur.createList(nf)
 
     # ------------------------------------------------------------------ inserting
+    # ------------------------------------------------------------------ comments
+    def _comment_at(self, pos):
+        for a, e, note in eb.comment_ranges(self.edit.document()):
+            if a <= pos < e or (pos == e and pos > a):
+                return a, e, note
+        return None
+
+    def _set_comment(self, a, e, note):
+        doc = self.edit.document()
+        cur = QTextCursor(doc)
+        cur.beginEditBlock()
+        blk = doc.findBlock(a)
+        while blk.isValid() and blk.position() < e:
+            it = blk.begin()
+            while not it.atEnd():
+                fr = it.fragment()
+                x, y = max(a, fr.position()), min(e, fr.position() + fr.length())
+                if x < y:
+                    c2 = QTextCursor(doc)
+                    c2.setPosition(x)
+                    c2.setPosition(y, QTextCursor.KeepAnchor)
+                    cf = fr.charFormat()
+                    if note:
+                        eb.mark_comment(cf, note)
+                    else:
+                        for prop in (eb.COMMENT, QTextFormat.TextToolTip, QTextFormat.TextUnderlineStyle,
+                                     QTextFormat.TextUnderlineColor):
+                            cf.clearProperty(prop)
+                    c2.setCharFormat(cf)
+                it += 1
+            blk = blk.next()
+        cur.endEditBlock()
+        doc.setModified(True)
+
+    def comment_here(self):
+        cur = self.edit.textCursor()
+        if cur.hasSelection():
+            a, e = cur.selectionStart(), cur.selectionEnd()
+            hit = self._comment_at(a)
+            old = hit[2] if hit and hit[0] <= a and hit[1] >= e else ""
+        else:
+            hit = self._comment_at(cur.position())
+            if not hit:
+                self.info.setText("Select some text first, then press Comment.")
+                return
+            a, e, old = hit
+        text, ok = QInputDialog.getMultiLineText(self, "Comment", "Comment (leave empty to delete it):", old)
+        if not ok:
+            return
+        self._set_comment(a, e, text.strip())
+        self.info.setText("Comment saved." if text.strip() else "Comment deleted.")
+
+    def show_comments(self):
+        from .editor_comments_gui import CommentsDialog
+        CommentsDialog(self).exec()
+
+    def check_access(self):
+        from .a11y_gui import AccessDialog
+        AccessDialog(self.current_doc(), self).exec()
+
     def make_link(self):
         cur = self.edit.textCursor()
         old = ""
@@ -812,6 +912,11 @@ class EditorPage(QWidget):
         doc = self.current_doc()
         if not doc.title:
             doc.title = Path(dest).stem
+        try:
+            if Path(dest).is_file():                  # keep what is about to be replaced
+                self.versions.add(dest, Path(dest).read_bytes(), ext, "Before saving")
+        except OSError:
+            pass
         self._busy = True
         self.info.setText("Saving…")
 
@@ -829,6 +934,10 @@ class EditorPage(QWidget):
         self._busy = False
         self.path = path
         self.edit.document().setModified(False)
+        try:
+            self.versions.add(path, Path(path).read_bytes(), ext, "Saved")
+        except OSError:
+            pass
         self._last = path
         self.result_text.setText(f"✓ Saved {Path(path).name}" + (" — " + LOSSY[ext] if ext in LOSSY else ""))
         self.result.show()

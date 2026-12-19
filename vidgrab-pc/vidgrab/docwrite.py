@@ -159,6 +159,8 @@ class _DocxBuilder:
         self.rid = 10
         self.img_id = 0
         self.num_state = None
+        self.comments = []              # (id, text)
+        self.author = ""
 
     def rel(self, typ, target, ext=False):
         self.rid += 1
@@ -168,13 +170,29 @@ class _DocxBuilder:
 
     def runs(self, runs):
         out = ""
+        open_note, cid = "", None
         for r in merge_runs(runs):
+            if open_note and r.note != open_note:
+                out += self._close_comment(cid)
+                open_note = ""
+            if r.note and not open_note:
+                cid = len(self.comments)
+                self.comments.append((cid, r.note))
+                out += f'<w:commentRangeStart w:id="{cid}"/>'
+                open_note = r.note
             x = _docx_run(r)
             if r.link and re.match(r"(https?:|mailto:)", r.link):
                 rid = self.rel("http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink", r.link, True)
                 x = f'<w:hyperlink r:id="{rid}">{x}</w:hyperlink>'
             out += x
+        if open_note:
+            out += self._close_comment(cid)
         return out
+
+    @staticmethod
+    def _close_comment(cid):
+        return (f'<w:commentRangeEnd w:id="{cid}"/><w:r><w:rPr><w:rStyle w:val="CommentReference"/></w:rPr>'
+                f'<w:commentReference w:id="{cid}"/></w:r>')
 
     def image(self, im, max_w_in=6.0):
         self.img_id += 1
@@ -308,6 +326,8 @@ def write_docx(doc, out, progress=None):
                    for i, t, tg, ext in b.rels)
     rels += ('<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>'
              '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering" Target="numbering.xml"/>')
+    if b.comments:
+        rels += ('<Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments" Target="comments.xml"/>')
     exts = {n.rsplit(".", 1)[1] for n, _d in b.media}
     ctypes = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
               '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
@@ -316,6 +336,8 @@ def write_docx(doc, out, progress=None):
               '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>'
               '<Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>'
               '<Override PartName="/word/numbering.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml"/>'
+              + ('<Override PartName="/word/comments.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.comments+xml"/>'
+                 if b.comments else "") +
               '<Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/></Types>')
     now = _dt.datetime.now(_dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     core = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?><cp:coreProperties '
@@ -332,6 +354,13 @@ def write_docx(doc, out, progress=None):
         z.writestr("word/document.xml", document)
         z.writestr("word/styles.xml", _docx_styles())
         z.writestr("word/numbering.xml", _numbering(b.nums))
+        if b.comments:
+            author = xesc(doc.author or "Author")
+            now_c = _dt.datetime.now(_dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+            z.writestr("word/comments.xml", '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>'
+                       f'<w:comments {W_NS}>' + "".join(
+                           f'<w:comment w:id="{i}" w:author="{author}" w:date="{now_c}" w:initials="{author[:2]}"><w:p><w:r>'
+                           f'<w:t xml:space="preserve">{xesc(t)}</w:t></w:r></w:p></w:comment>' for i, t in b.comments) + "</w:comments>")
         z.writestr("word/_rels/document.xml.rels", '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships '
                    f'xmlns="http://schemas.openxmlformats.org/package/2006/relationships">{rels}</Relationships>')
         for name, data in b.media:

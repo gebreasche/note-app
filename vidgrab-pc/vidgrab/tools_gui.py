@@ -1175,6 +1175,8 @@ class ToolsPage(QWidget):
         head.addSpacing(16)
         self.stack = QStackedWidget()
         from .books_gui import BooksPage  # late imports: these pages build on this module
+        from .compare_gui import ComparePage
+        from .a11y_gui import AccessPage
         from .editor_gui import EditorPage
         from .pdfmarkup_gui import MarkupPage
         from .pdforganize_gui import OrganizePage
@@ -1183,11 +1185,11 @@ class ToolsPage(QWidget):
         from .pdftools_gui import MergePage as FileMergePage
         self.pages = {"convert": ConvertPage(win), "cut": CutPage(win), "merge": MergePage(win),
                       "chapters": ChaptersPage(win), "books": BooksPage(win), "bookcut": BookCutPage(win),
-                      "filemerge": FileMergePage(win), "organize": OrganizePage(win), "markup": MarkupPage(win), "protect": ProtectPage(win), "editor": EditorPage(win)}
+                      "filemerge": FileMergePage(win), "organize": OrganizePage(win), "markup": MarkupPage(win), "protect": ProtectPage(win), "editor": EditorPage(win), "compare": ComparePage(win), "access": AccessPage(win)}
         self.btns = {}
         for key, text in (("convert", "🔄  Convert"), ("cut", "✂  Cut audio/video"), ("merge", "🔗  Merge audio/video"),
                           ("chapters", "📖  Audiobook chapters"), ("books", "📚  Books"), ("bookcut", "✂  Cut pages"),
-                          ("filemerge", "🧩  Merge files"), ("organize", "🗂  Organise pages"), ("markup", "🖊  Mark up PDF"), ("protect", "🔒  Protect & redact"), ("editor", "✍  Write & edit")):
+                          ("filemerge", "🧩  Merge files"), ("organize", "🗂  Organise pages"), ("markup", "🖊  Mark up PDF"), ("protect", "🔒  Protect & redact"), ("editor", "✍  Write & edit"), ("compare", "🔍  Compare files"), ("access", "♿  Check accessibility")):
             b = QPushButton(text)
             b.setObjectName("seg")
             b.setCheckable(True)

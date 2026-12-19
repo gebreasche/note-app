@@ -11,6 +11,7 @@ from PySide6.QtGui import (QColor, QFont, QImage, QTextBlockFormat, QTextCharFor
 from .docmodel import Cell, Doc, Image, Para, Rule, Run, Table, make_image, merge_runs
 
 KIND = QTextFormat.UserProperty + 1          # block property: "quote" | "code" | "pagebreak"
+COMMENT = QTextFormat.UserProperty + 3       # char property: the comment text
 HEADER = QTextFormat.UserProperty + 2        # table cell property: header cell
 LINK_COLOR = "#1a5fb4"
 HEADER_BG = "#eceeed"        # header cells are recognised by this shading
@@ -54,6 +55,8 @@ class _To:
             f.setForeground(QColor(r.color))
         if r.hl:
             f.setBackground(QColor(r.hl))
+        if r.note:
+            mark_comment(f, r.note)
         if r.font and not code:
             f.setFontFamilies([r.font])
         if r.size and not heading:
@@ -354,6 +357,34 @@ def _split_pieces(text):
     return out
 
 
+def mark_comment(f, note):
+    f.setProperty(COMMENT, note)
+    f.setToolTip("💬 " + note)
+    f.setUnderlineStyle(QTextCharFormat.DashUnderline)
+    f.setUnderlineColor(QColor("#e08a00"))
+
+
+def comment_ranges(qdoc):
+    """[(start, end, note)] for every commented stretch, adjacent equal comments joined."""
+    out = []
+    b = qdoc.begin()
+    while b.isValid():
+        it = b.begin()
+        while not it.atEnd():
+            fr = it.fragment()
+            cf = fr.charFormat()
+            if fr.isValid() and cf.hasProperty(COMMENT):
+                note = cf.property(COMMENT)
+                a, e = fr.position(), fr.position() + fr.length()
+                if out and out[-1][1] == a and out[-1][2] == note:
+                    out[-1] = (out[-1][0], e, note)
+                else:
+                    out.append((a, e, note))
+            it += 1
+        b = b.next()
+    return out
+
+
 def _run(cf, text, heading, kind):
     anchor = cf.isAnchor()
     fam = cf.fontFamilies()
@@ -367,7 +398,8 @@ def _run(cf, text, heading, kind):
     u = cf.fontUnderline() and not anchor
     r = Run(text, b=cf.fontWeight() >= QFont.Bold, i=cf.fontItalic(), u=u, s=cf.fontStrikeOut(),
             sup=va == QTextCharFormat.AlignSuperScript, sub=va == QTextCharFormat.AlignSubScript,
-            link=cf.anchorHref() if anchor else "", color=color, size=round(size, 1), font=font, hl=hl)
+            link=cf.anchorHref() if anchor else "", color=color, size=round(size, 1), font=font, hl=hl,
+            note=cf.property(COMMENT) if cf.hasProperty(COMMENT) else "")
     if heading:
         r.b, r.size = False, 0.0                # the heading level carries these
     if kind == "code":

@@ -29,6 +29,9 @@ class _Ctx:
         self.styles = {}              # name -> dict(b,i,u,s,sup,sub,parent,heading)
         self.list_ordered = {}        # list style name -> {level: ordered}
         self.skipped = 0
+        self.end_names = set()        # names of office:annotation-end elements
+        self.open_notes = {}          # name -> comment text, while its range is open
+        self.point = []               # comments without an end: apply to the next text
 
     def q(self, name):
         p, l = name.split(":")
@@ -126,7 +129,14 @@ def _inline(ctx, el, runs, base, link=""):
             runs.append(Run("\t", **base))
         elif t == q("text:line-break"):
             runs.append(Run("\n", **base))
-        elif t in (q("text:note"), q("office:annotation"), q("text:bookmark"), q("text:sequence-decls"), q("svg:desc"), q("svg:title")):
+        elif t == q("office:annotation"):
+            parts = []
+            for p in ch.iter(q("text:p")):
+                parts.append("".join(p.itertext()).strip())
+            runs.append(Run("", note="\x00S" + (ctx.at(ch, "office:name") or "") + "\x00" + "\n".join(x for x in parts if x)))
+        elif t == q("office:annotation-end"):
+            runs.append(Run("", note="\x00E" + (ctx.at(ch, "office:name") or "") + "\x00"))
+        elif t in (q("text:note"), q("text:bookmark"), q("text:sequence-decls"), q("svg:desc"), q("svg:title")):
             pass
         else:
             _inline(ctx, ch, runs, base, link)
@@ -134,11 +144,35 @@ def _inline(ctx, el, runs, base, link=""):
             runs.append(Run(clean(ch.tail), link=link, **base))
 
 
+def _resolve_notes(ctx, runs):
+    out = []
+    for r in runs:
+        n = r.note
+        if n.startswith("\x00"):
+            kind, name, text = n[1], n[2:].split("\x00")[0], n.split("\x00", 2)[2]
+            if kind == "S":
+                if name and name in ctx.end_names:
+                    ctx.open_notes[name] = text
+                elif text:
+                    ctx.point.append(text)
+            else:
+                ctx.open_notes.pop(name, None)
+            continue
+        if r.text:
+            texts = list(ctx.open_notes.values()) + ctx.point
+            ctx.point = []
+            if texts:
+                r.note = "\n".join(t for t in texts if t)
+        out.append(r)
+    return out
+
+
 def _para_of(ctx, el, kind=None, level=1, ordered=False):
     q = ctx.q
     sname = ctx.at(el, "text:style-name")
     runs = []
     _inline(ctx, el, runs, _style(ctx, sname))
+    runs = _resolve_notes(ctx, runs)
     runs = merge_runs(runs)
     if el.tag == q("text:h"):
         ol = ctx.at(el, "text:outline-level")
@@ -306,6 +340,8 @@ def read_odf(path):
         raise MediaError("This file is damaged (its content can't be read).")
     ns = NS if root.tag.startswith("{" + NS["office"]) else OLD
     ctx = _Ctx(z, ns)
+    for e in root.iter("{%s}annotation-end" % ns["office"]):
+        ctx.end_names.add(e.get("{%s}name" % ns["office"]) or "")
     _load_styles(ctx, root)
     if "styles.xml" in names:
         try:

@@ -32,10 +32,11 @@ class Run:
     size: float = 0.0          # points; 0 = the document's own size
     font: str = ""             # font family; "" = the document's own
     hl: str = ""               # background / highlight colour "#rrggbb"
+    note: str = ""             # a comment attached to this text
 
     def same_style(self, o):
-        return ((self.b, self.i, self.u, self.s, self.sup, self.sub, self.link, self.color, self.size, self.font, self.hl) ==
-                (o.b, o.i, o.u, o.s, o.sup, o.sub, o.link, o.color, o.size, o.font, o.hl))
+        return ((self.b, self.i, self.u, self.s, self.sup, self.sub, self.link, self.color, self.size, self.font, self.hl, self.note) ==
+                (o.b, o.i, o.u, o.s, o.sup, o.sub, o.link, o.color, o.size, o.font, o.hl, o.note))
 
 
 @dataclass
@@ -118,7 +119,7 @@ def merge_runs(runs):
         if out and out[-1].same_style(r):
             out[-1].text += r.text
         else:
-            out.append(Run(r.text, r.b, r.i, r.u, r.s, r.sup, r.sub, r.link, r.color, r.size, r.font, r.hl))
+            out.append(Run(r.text, r.b, r.i, r.u, r.s, r.sup, r.sub, r.link, r.color, r.size, r.font, r.hl, r.note))
     return out
 
 

@@ -64,8 +64,14 @@ YouTube, Facebook, Instagram, TikTok, X/Twitter, Vimeo, Dailymotion, SoundCloud,
   bold/italic/underline/strike, super/subscript, headings, quote, code, alignment, bullet and numbered lists (with levels),
   tables (add or remove rows and columns, merge cells), pictures, links, page breaks, lines, find and replace, undo/redo,
   word count. Saves DOCX, ODT, RTF, EPUB, PDF, Markdown, HTML, FB2 or text. "Save" rewrites the file with the formatting
-  VidGrab supports (and asks before replacing the original); comments, headers/footers, equations, charts and tracked
+  VidGrab supports (and asks before replacing the original); headers/footers, equations, charts and tracked
   changes are not kept. The book converter also writes ODT now.
+- **Review tools** (Tools + editor): **Compare files** shows what was added, removed or changed between two documents of any
+  format (saveable report). **Versions** keeps earlier copies of each file you save in the editor (restore, compare with the
+  current text, delete); in Incognito they live only in memory. **Comments**: select text, press 💬 Comment; they are kept in
+  DOCX and ODT files and shown with a dashed underline. **Check accessibility** lists problems (missing picture
+  descriptions, table headers, heading order, link wording, low contrast, scanned PDF pages, missing title/language) with fixes;
+  for PDFs it can set the title and language. It is a helper, not a certification; PDF tagging is not added.
 - **Incognito mode (on by default): no history.** The download list and library are never saved to disk, nothing is
   remembered between sessions, and unfinished downloads are deleted when you quit. Your finished files stay in your folder.
 - Dark-green (default) or light theme, one-click **engine update** when a site changes

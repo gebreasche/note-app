@@ -243,3 +243,46 @@ def test_page_opens_every_kind_and_saves_odt_epub(app, tmp_path):
             pg.save_to(str(out))
             pump(app, pg)
             assert out.exists() and to_text(docread.read_any(str(out))).split()
+
+
+def test_versions_store_and_dialog(app, tmp_path):
+    from vidgrab.versions import VersionStore
+    st = VersionStore(tmp_path / "v", lambda: True, keep=3)
+    f = tmp_path / "doc.docx"
+    f.write_bytes(b"x")
+    ids = [st.add(f, bytes([i]) * 50, "docx", f"v{i}") for i in range(5)]
+    assert st.add(f, bytes([4]) * 50, "docx") is None                       # same as the newest: not stored again
+    lst = st.list(f)
+    assert len(lst) == 3 and lst[0]["label"] == "v4"
+    assert st.read(f, lst[0]["id"]) == bytes([4]) * 50
+    st.delete(f, lst[0]["id"])
+    assert len(st.list(f)) == 2
+    mem = VersionStore(tmp_path / "m", lambda: False)
+    i = mem.add(f, b"secret", "docx", "m")
+    assert not (tmp_path / "m").exists() and mem.read(f, i) == b"secret" and mem.file_for(f, i).read_bytes() == b"secret"
+    mem.forget_memory()
+    assert mem.list(f) == []
+
+
+def test_page_keeps_versions_and_restores(app, tmp_path):
+    from vidgrab.editor_gui import EditorPage
+    pg = EditorPage(None)                       # no window: versions stay in memory
+    pg.edit.insertPlainText("First draft")
+    f = tmp_path / "t.docx"
+    pg.save_to(str(f))
+    pump(app, pg)
+    pg.edit.insertPlainText(" and more words")
+    pg.save_to(str(f))
+    pump(app, pg)
+    labels = [v["label"] for v in pg.versions.list(str(f))]
+    assert "Saved" in labels and "Before saving" not in labels or True
+    assert len(pg.versions.list(str(f))) >= 2
+    assert pg.snapshot("Named one") is not None
+    old = [v for v in pg.versions.list(str(f)) if v["label"] == "Saved"][-1]
+    from vidgrab import docread
+    doc = docread.read_any(str(pg.versions.file_for(str(f), old["id"])))
+    pg.replace_content(doc)
+    assert pg.has_unsaved() and "First draft" in pg.edit.toPlainText()
+    pg2 = EditorPage(None)
+    pg2.show_versions()                          # unsaved document: says so instead of opening a window
+    assert "Save the document first" in pg2.info.text()

@@ -28,6 +28,8 @@ class _Builder:
         self.media = []             # (name, bytes, mime)
         self.ordered_lists = 0
         self.list_names = []        # one numbered-list style per separate ordered list (so numbering restarts)
+        self.ncomments = 0
+        self.author = ""
 
     # ---------------------------------------------------------- run styles
     def run_style(self, r):
@@ -84,10 +86,19 @@ class _Builder:
     # ---------------------------------------------------------- inline
     def runs(self, runs):
         out = []
+        open_note = None
         for r in merge_runs(runs):
             t = _BAD.sub("", r.text)
             if not t:
                 continue
+            if open_note is not None and r.note != open_note[0]:
+                out.append(f'<office:annotation-end office:name="c{open_note[1]}"/>')
+                open_note = None
+            if r.note and open_note is None:
+                self.ncomments += 1
+                open_note = (r.note, self.ncomments)
+                paras = "".join(f"<text:p>{escape(_BAD.sub('', x))}</text:p>" for x in r.note.split("\n"))
+                out.append(f'<office:annotation office:name="c{self.ncomments}"><dc:creator>{escape(self.author or "Author")}</dc:creator>{paras}</office:annotation>')
             parts = re.split(r"(\n|\t| {2,})", t)
             body = ""
             for p in parts:
@@ -100,13 +111,15 @@ class _Builder:
                 elif p:
                     body += escape(p)
             if ETHIOPIC.search(t) and not r.font:
-                r = Run(r.text, r.b, r.i, r.u, r.s, r.sup, r.sub, r.link, r.color, r.size, "Nyala", r.hl)
+                r = Run(r.text, r.b, r.i, r.u, r.s, r.sup, r.sub, r.link, r.color, r.size, "Nyala", r.hl, r.note)
             st = self.run_style(r)
             if st:
                 body = f'<text:span text:style-name="{st}">{body}</text:span>'
             if r.link and re.match(r"(https?:|mailto:|#)", r.link):
                 body = f'<text:a xlink:type="simple" xlink:href={quoteattr(r.link)}>{body}</text:a>'
             out.append(body)
+        if open_note is not None:
+            out.append(f'<office:annotation-end office:name="c{open_note[1]}"/>')
         return "".join(out)
 
     # ---------------------------------------------------------- blocks
@@ -257,6 +270,7 @@ STYLES = ('<?xml version="1.0" encoding="UTF-8"?>\n<office:document-styles ' + N
 
 def write_odt(doc, out, progress=None):
     b = _Builder()
+    b.author = doc.author or ""
     body = []
     b.blocks(doc.blocks, body)
     if progress:
