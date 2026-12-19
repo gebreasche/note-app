@@ -34,9 +34,32 @@ def helpers_dir():
 
 
 def bundled_dir():
-    """Helpers that ship inside the app's own folder (the 'full' build)."""
-    d = Path(os.environ["VIDGRAB_BUNDLED_DIR"]) if os.environ.get("VIDGRAB_BUNDLED_DIR") else app_dir() / "helpers"
-    return d
+    """Helpers that ship inside the app's own folder (the 'full' build). Looks beside the program and, in case the
+    folder was moved by an unzip tool, one level inside/outside it."""
+    if os.environ.get("VIDGRAB_BUNDLED_DIR"):
+        return Path(os.environ["VIDGRAB_BUNDLED_DIR"])
+    base = app_dir()
+    cands = [base / "helpers", base / "_internal" / "helpers", base.parent / "helpers"]
+    for c in cands:
+        if (c / "djvulibre").is_dir() or (c / "tesseract").is_dir():
+            return c
+    return cands[0]
+
+
+def build_id():
+    try:
+        return (app_dir() / "build.txt").read_text(encoding="utf-8").strip()[:40]
+    except OSError:
+        return ""
+
+
+def where_looked():
+    """One line for the download prompt, so a missing bundled helper can be traced."""
+    d = bundled_dir()
+    have = [n for n in ("djvulibre", "tesseract") if (d / n).is_dir()]
+    b = build_id()
+    return (f"(Looked in {d}; found: {', '.join(have) if have else 'nothing'}" + (f"; build {b}" if b else "; no build stamp, "
+            "this may be an older or incomplete copy") + ")")
 
 
 def _find_in(base, name):
