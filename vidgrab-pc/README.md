@@ -76,6 +76,11 @@ YouTube, Facebook, Instagram, TikTok, X/Twitter, Vimeo, Dailymotion, SoundCloud,
   installed on your Windows (nothing goes online). The sentence being read is highlighted and pages turn by themselves.
   Pause/resume, previous/next sentence, speed and voice choice (remembered). Languages without an installed voice are
   skipped with a note (Windows has no Amharic voice by default). Scanned books need text recognition first.
+- **Sync reading data** (Tools): keeps where you stopped in each book, bookmarks, highlights, notes and reader/voice settings
+  the same on all your computers, through a folder your cloud app syncs (Dropbox, OneDrive, Google Drive, USB, network drive)
+  or a WebDAV server (Nextcloud, ownCloud…). Books are not copied; the same book is recognised on each computer. Highlights
+  and bookmarks are merged item by item (deletions carry over; a conflicting edit keeps the version of the computer that
+  syncs last). Sync on start is optional. Off while Incognito is on.
 - **Incognito mode (on by default): no history.** The download list and library are never saved to disk, nothing is
   remembered between sessions, and unfinished downloads are deleted when you quit. Your finished files stay in your folder.
 - Dark-green (default) or light theme, one-click **engine update** when a site changes

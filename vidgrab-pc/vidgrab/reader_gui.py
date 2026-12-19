@@ -168,6 +168,16 @@ class BookTab(QWidget):
         sc.activated.connect(self.focus_search)
         self._set_controls(False)
 
+    def reload_notes(self):
+        """Pick up highlights and bookmarks that a sync changed on disk."""
+        for st in {id(x): x for x in (self.notes.store, self.marks.store) if x}.values():
+            st.items, st.bookmarks, st.warning = [], [], ""
+            st._load()
+        if self.doc:
+            self.notes.refresh()
+            self.marks.refresh()
+            self._notes_changed()
+
     # --- read aloud
     def toggle_speak(self):
         if not self.doc:

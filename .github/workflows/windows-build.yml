@@ -107,7 +107,7 @@ jobs:
         shell: pwsh
         continue-on-error: true
         run: |
-          pip install pytest yt-dlp python-docx python-pptx
+          pip install pytest yt-dlp python-docx python-pptx wsgidav cheroot
           $env:PATH = "$PWD\bin;$env:PATH"
           python -m pytest -q tests --ignore=tests/live_check.py
 

@@ -530,6 +530,7 @@ class MainWindow(QMainWindow):
         self.tabs.addTab(self.tools, "🛠   Tools")
         self.reader = ReaderPage(self)
         self.tabs.addTab(self.reader, "📖   Reader")
+        QTimer.singleShot(4000, self.tools.pages["sync"].auto_start)
         self._build_settings_tab()
         self.tabs.on_change = self._page_changed
         self._kind_changed(self.kind.currentText())

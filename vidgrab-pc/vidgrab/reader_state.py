@@ -21,6 +21,7 @@ def state_file():
 class ReaderState:
     def __init__(self, path=None):
         self.path = Path(path) if path else state_file()
+        self.prefs_time = 0.0        # when the look/voice settings last changed (for syncing)
         self.prefs = {}              # reader look (theme, e-book font…): kept even in Incognito, it is not reading history
         self.books = {}              # fingerprint -> {path, title, page, frac, progress, bm, layout, opened}
         self._load()
@@ -30,6 +31,7 @@ class ReaderState:
             data = json.loads(self.path.read_text(encoding="utf-8"))
             if isinstance(data.get("prefs"), dict):
                 self.prefs = data["prefs"]
+            self.prefs_time = float(data.get("prefs_time", 0) or 0)
             books = data.get("books", {})
             if isinstance(books, dict):
                 self.books = {k: v for k, v in books.items() if isinstance(v, dict)}
@@ -43,7 +45,7 @@ class ReaderState:
                 keep = sorted(self.books.items(), key=lambda kv: kv[1].get("opened", 0), reverse=True)[:MAX_BOOKS]
                 self.books = dict(keep)
             tmp = self.path.with_suffix(".tmp")
-            tmp.write_text(json.dumps({"books": self.books, "prefs": self.prefs}, ensure_ascii=False), encoding="utf-8")
+            tmp.write_text(json.dumps({"books": self.books, "prefs": self.prefs, "prefs_time": self.prefs_time}, ensure_ascii=False), encoding="utf-8")
             tmp.replace(self.path)
             return True
         except OSError:
@@ -75,10 +77,12 @@ class ReaderState:
 
     def set_pref(self, key, value):
         self.prefs[key] = value
+        self.prefs_time = time.time()
         return self.save()
 
     def set_prefs(self, prefs):
         self.prefs = dict(prefs)
+        self.prefs_time = time.time()
         return self.save()
 
     # --- recent books
