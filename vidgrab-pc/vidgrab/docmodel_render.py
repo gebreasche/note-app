@@ -3,7 +3,8 @@ colours, sizes, indents and spacing, and draws real pages in a PDF."""
 import io
 import re
 
-from .docmodel import to_html
+from .docmodel import footnotes_of, to_html
+from .pagednotes import draw_paged
 from .fonts import FontBook
 from .media import MediaError
 
@@ -39,17 +40,11 @@ def render_model(doc, out, progress=None):
     body = re.sub(r"font-family:'([^']*)'", fam, body)
     css = f"body{{font-size:{pg.get('size', 11)}pt;" + (f"font-family:{book.family_css(base_font)};" if base_font else "font-family:serif;") + "}\n" + CSS
     css += "\n" + book.stylesheet()
-    story = pymupdf.Story(html=body, user_css=css, archive=book.archive(images))
-    marks = []
-
-    def pos(p):
-        if p.heading and p.open_close & 1 and p.text:
-            marks.append((p.heading, p.text.strip(), p.page_num))
     buf = io.BytesIO()
     wr = pymupdf.DocumentWriter(buf)
-    story.write(wr, lambda n, f: (media, where, None), pos)
+    marks = draw_paged(pymupdf, body, css, book.archive(images), where, media, wr, footnotes_of(doc))
     wr.close()
-    del wr, story
+    del wr
     d = pymupdf.open("pdf", buf.getvalue())
     toc, last = [], 0
     for lvl, text, pno in marks:

@@ -33,10 +33,11 @@ class Run:
     font: str = ""             # font family; "" = the document's own
     hl: str = ""               # background / highlight colour "#rrggbb"
     note: str = ""             # a comment attached to this text
+    foot: str = ""             # a footnote: this run is its number, `foot` its text
 
     def same_style(self, o):
-        return ((self.b, self.i, self.u, self.s, self.sup, self.sub, self.link, self.color, self.size, self.font, self.hl, self.note) ==
-                (o.b, o.i, o.u, o.s, o.sup, o.sub, o.link, o.color, o.size, o.font, o.hl, o.note))
+        return ((self.b, self.i, self.u, self.s, self.sup, self.sub, self.link, self.color, self.size, self.font, self.hl, self.note, self.foot) ==
+                (o.b, o.i, o.u, o.s, o.sup, o.sub, o.link, o.color, o.size, o.font, o.hl, o.note, o.foot))
 
 
 @dataclass
@@ -121,7 +122,7 @@ def merge_runs(runs):
         if out and out[-1].same_style(r):
             out[-1].text += r.text
         else:
-            out.append(Run(r.text, r.b, r.i, r.u, r.s, r.sup, r.sub, r.link, r.color, r.size, r.font, r.hl, r.note))
+            out.append(Run(r.text, r.b, r.i, r.u, r.s, r.sup, r.sub, r.link, r.color, r.size, r.font, r.hl, r.note, r.foot))
     return out
 
 
@@ -175,7 +176,9 @@ def run_html(r, fmt=False):
         t = f"<u>{t}</u>"
     if r.s:
         t = f"<s>{t}</s>"
-    if r.sup:
+    if r.foot:
+        t = f'<sup id="fn{_html.escape(r.text)}">{t}</sup>'
+    elif r.sup:
         t = f"<sup>{t}</sup>"
     if r.sub:
         t = f"<sub>{t}</sub>"
@@ -288,6 +291,11 @@ def to_html(doc, image_src=None, full=True, css=True, title=None, fmt=False):
         close_all()
 
     blocks(doc.blocks)
+    if not fmt:                         # reflowing view: footnotes listed at the end (the page view puts them on the page)
+        feet = footnotes_of(doc)
+        if feet:
+            out.append("<hr/>")
+            out.extend(f"<p><sup>{n}</sup> {_html.escape(t)}</p>" for n, t in sorted(feet.items()))
     body = "\n".join(out)
     if not full:
         return body
@@ -396,3 +404,21 @@ def to_markdown(doc):
 
 def headings(doc):
     return [(b.level, b.text.strip()) for b in doc.blocks if isinstance(b, Para) and b.kind == "h" and b.text.strip()]
+
+
+def footnotes_of(doc):
+    """{number: text} for every footnote run in the document (tables included)."""
+    out = {}
+
+    def walk(blocks):
+        for b in blocks:
+            if isinstance(b, Table):
+                for row in b.rows:
+                    for c in row:
+                        walk(c.blocks)
+            elif isinstance(b, Para):
+                for r in b.runs:
+                    if r.foot and r.text.strip().isdigit():
+                        out[int(r.text)] = r.foot
+    walk(doc.blocks)
+    return out

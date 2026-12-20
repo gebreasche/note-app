@@ -11,6 +11,7 @@ import xml.etree.ElementTree as ET
 from .docread_ooxml import A, HIGHLIGHTS, PKG, R, W, _open_zip, _rels, _xml
 from .docmodel import clean, make_image
 from .fonts import FontBook
+from .pagednotes import draw_paged, notes_html
 from .media import MediaError
 
 WP = "{http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing}"
@@ -583,7 +584,7 @@ class Renderer:
                 if fid in self.footnotes:
                     self.fn_order.append(fid)
                     flush()
-                    parts.append(f"<sup>{len(self.fn_order)}</sup>")
+                    parts.append(f'<sup id="fn{len(self.fn_order)}">{len(self.fn_order)}</sup>')
             elif t in (W + "drawing", W + "pict", MC + "AlternateContent"):
                 flush()
                 parts.append("\x00IMG\x00" + self.picture_html(x, ctx["width"]) + "\x00/IMG\x00")
@@ -1088,34 +1089,40 @@ def render_docx(path, out, progress=None):
         ctx = {"width": sec.text_w / sec.cols - (sec.col_gap * (sec.cols - 1) / sec.cols if sec.cols > 1 else 0)}
         wrapper = ET.Element("sec")
         wrapper.extend(children)
+        n0 = len(rd.fn_order)
         html = rd.blocks_html(wrapper, ctx)
-        if si == len(secs) - 1 and rd.fn_order:
-            notes = "".join(f'<p style="margin:2pt 0;font-size:9pt"><sup>{i + 1}</sup> {_html.escape(rd.footnotes.get(fid, ""))}</p>'
-                            for i, fid in enumerate(rd.fn_order))
-            html += '<p style="margin:12pt 0 4pt;font-size:9pt">________________</p>' + notes
         css = BASE_CSS + "\n" + rd.fonts.stylesheet()
         arch = rd.fonts.archive(rd.images)
-        story = pymupdf.Story(html=html or "<p> </p>", user_css=css, archive=arch)
         mediabox = pymupdf.Rect(0, 0, sec.w, sec.h)
         content = pymupdf.Rect(sec.ml, sec.mt, sec.w - sec.mr, sec.h - sec.mb)
         if content.width < 36 or content.height < 36:
             content = mediabox + (36, 36, -36, -36)
         colw = (content.width - sec.col_gap * (sec.cols - 1)) / sec.cols
-
-        def rectfn(rect_num, filled, _m=mediabox, _c=content, _n=sec.cols, _w=colw, _g=sec.col_gap):
-            k = rect_num % _n
-            r = pymupdf.Rect(_c.x0 + k * (_w + _g), _c.y0, _c.x0 + k * (_w + _g) + _w, _c.y1)
-            return (_m if k == 0 else pymupdf.Rect(0, 0, 0, 0)), r, None
-        marks = []
-
-        def pos(position, _marks=marks):
-            if position.heading and position.open_close & 1 and position.text:
-                _marks.append((position.heading, position.text.strip(), position.page_num))
+        notes = {i + 1: rd.footnotes.get(fid, "") for i, fid in enumerate(rd.fn_order)}
         buf = io.BytesIO()
         wr = pymupdf.DocumentWriter(buf)
-        story.write(wr, rectfn, pos)
+        if sec.cols == 1:
+            marks = draw_paged(pymupdf, html, css, arch, content, mediabox, wr, notes)
+        else:
+            # several columns: this section's notes follow its text
+            mine = range(n0 + 1, len(rd.fn_order) + 1)
+            if mine:
+                html += notes_html(notes, mine)
+            story = pymupdf.Story(html=html or "<p> </p>", user_css=css, archive=arch)
+
+            def rectfn(rect_num, filled, _m=mediabox, _c=content, _n=sec.cols, _w=colw, _g=sec.col_gap):
+                k = rect_num % _n
+                r = pymupdf.Rect(_c.x0 + k * (_w + _g), _c.y0, _c.x0 + k * (_w + _g) + _w, _c.y1)
+                return (_m if k == 0 else pymupdf.Rect(0, 0, 0, 0)), r, None
+            marks = []
+
+            def pos(position, _marks=marks):
+                if position.heading and position.open_close & 1 and position.text:
+                    _marks.append((position.heading, position.text.strip(), position.page_num))
+            story.write(wr, rectfn, pos)
+            del story
         wr.close()
-        del wr, story
+        del wr
         part = pymupdf.open("pdf", buf.getvalue())
         first_page = final.page_count
         for lvl, text, pno in marks:

@@ -245,3 +245,57 @@ def test_right_tab_stop_inside_the_line_ends_at_its_stop(tmp_path):
     five = [w for w in pg.get_text("words") if w[4] == "5"][0]
     left = [w for w in pg.get_text("words") if w[4] == "Chapter"][0][0]
     assert abs((five[2] - left) - 8 / 2.54 * 72) < 8
+
+
+def _page_with_notes(pdf, count, mark_prefix="End"):
+    """Each note must be on the page where the text before its mark ends, and low on that page."""
+    d = pymupdf.open(str(pdf))
+    try:
+        assert d.page_count >= 2
+        seen = 0
+        for pg in d:
+            t = pg.get_text()
+            for i in range(1, count + 1):
+                if f"Note number {i}" in t:
+                    seen += 1
+                    assert f"{mark_prefix}{i}x" in t, f"note {i} is not on the page of its mark"
+                    assert pg.search_for(f"Note number {i}")[0].y0 > pg.rect.height * 0.5
+        assert seen == count
+    finally:
+        d.close()
+
+
+def test_word_footnotes_sit_at_the_bottom_of_their_page(tmp_path):
+    import zipfile
+    ns = 'xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"'
+    filler = "Lorem ipsum dolor sit amet. " * 40
+    paras = "".join(f'<w:p><w:r><w:t>Para {i} {filler}End{i}x</w:t></w:r><w:r><w:footnoteReference w:id="{i}"/></w:r></w:p>'
+                    for i in range(1, 9))
+    notes = ('<w:footnote w:type="separator" w:id="-1"><w:p/></w:footnote>' +
+             "".join(f'<w:footnote w:id="{i}"><w:p><w:r><w:t>Note number {i}</w:t></w:r></w:p></w:footnote>' for i in range(1, 9)))
+    p = tmp_path / "fn.docx"
+    with zipfile.ZipFile(p, "w") as z:
+        z.writestr("[Content_Types].xml", '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
+                   '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
+                   '<Default Extension="xml" ContentType="application/xml"/>'
+                   '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>')
+        z.writestr("_rels/.rels", '<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                   '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>')
+        z.writestr("word/document.xml", f'<?xml version="1.0"?><w:document {ns}><w:body>{paras}</w:body></w:document>')
+        z.writestr("word/footnotes.xml", f'<?xml version="1.0"?><w:footnotes {ns}>{notes}</w:footnotes>')
+    render_docx(p, tmp_path / "fn.pdf")
+    _page_with_notes(tmp_path / "fn.pdf", 8)
+
+
+def test_rtf_footnotes_are_kept_and_sit_at_the_bottom_of_their_page(tmp_path):
+    from vidgrab.docmodel_render import render_model
+    from vidgrab.docread import read_any
+    filler = "Lorem ipsum dolor sit amet. " * 40
+    body = "".join(r"\pard Para %d %sEnd%dx{\super\chftn}{\footnote \pard\plain {\super\chftn} Note number %d}\par " % (i, filler, i, i)
+                   for i in range(1, 9))
+    p = tmp_path / "fn.rtf"
+    p.write_text(r"{\rtf1\ansi\deff0{\fonttbl{\f0 Times New Roman;}}\paperw11906\paperh16838\margl1440\margr1440\margt1440\margb1440 " + body + "}")
+    doc = read_any(str(p))
+    assert sum(1 for b in doc.blocks for r in getattr(b, "runs", []) if r.foot) == 8
+    render_model(doc, tmp_path / "fn.pdf")
+    _page_with_notes(tmp_path / "fn.pdf", 8)

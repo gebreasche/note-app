@@ -14,6 +14,7 @@ from .docread_odf import NS
 from .docread_ooxml import _open_zip, _xml
 from .docx_render import BASE_CSS, BULLET_MAP, MAX_IMAGE_BYTES, Renderer as _Word, _alpha, _esc, _roman
 from .fonts import FontBook
+from .pagednotes import draw_paged, notes_html
 from .media import MediaError
 
 INV = {v: k for k, v in NS.items()}
@@ -703,65 +704,6 @@ def _roman(n):
     return out
 
 
-NOTE_P = '<p style="margin:0 0 2pt;font-size:9pt;line-height:1.15"><sup>{n}</sup> {t}</p>'
-NOTE_RULE = '<p style="width:30%;border-top:0.5pt solid #000;margin:0 0 3pt;font-size:2pt;line-height:2pt">&#160;</p>'
-
-
-def _notes_html(od, nums):
-    return NOTE_RULE + "".join(NOTE_P.format(n=n, t=_html.escape(od.notes[n - 1])) for n in sorted(nums))
-
-
-def _draw_single(pymupdf, od, html, css, content, mediabox, wr):
-    """One column: lay the section out page by page, keeping each footnote at the bottom of the page its mark is on.
-    Returns the headings as (level, text, page index within this part)."""
-    arch = od.fonts.archive(od.images)
-    story = pymupdf.Story(html=html or "<p> </p>", user_css=css, archive=arch)
-    heights = {}
-
-    def height(nums):
-        if not nums:
-            return 0.0
-        key = tuple(sorted(nums))
-        if key not in heights:
-            ns = pymupdf.Story(html=_notes_html(od, key), user_css=css, archive=arch)
-            _, filled = ns.place(pymupdf.Rect(0, 0, content.width, 5000))
-            heights[key] = (filled[3] - filled[1]) + 2
-        return heights[key]
-
-    marks, pno, more = [], 0, 1
-    cap = content.height * 0.6
-    while more:
-        have, refs, heads = set(), set(), []
-        for _ in range(8):
-            res = min(height(have), cap)
-            rect = pymupdf.Rect(content.x0, content.y0, content.x1, content.y1 - res)
-            more, _f = story.place(rect)
-            refs, heads = set(), []
-
-            def cb(p):
-                if p.id and p.id.startswith("fn") and p.id[2:].isdigit() and p.open_close & 1:
-                    refs.add(int(p.id[2:]))
-                if p.heading and p.open_close & 1 and p.text:
-                    heads.append((p.heading, p.text.strip()))
-            story.element_positions(cb)
-            if refs <= have:
-                break
-            have |= refs
-        dev = wr.begin_page(mediabox)
-        story.draw(dev)
-        if refs:
-            ns = pymupdf.Story(html=_notes_html(od, refs), user_css=css, archive=arch)
-            h = height(refs)
-            ns.place(pymupdf.Rect(content.x0, content.y1 - h, content.x1, content.y1))
-            ns.draw(dev)
-        wr.end_page()
-        marks.extend((lv, t, pno) for lv, t in heads)
-        pno += 1
-        if pno > 5000:
-            break
-    return marks
-
-
 def _layout(od, master_name):
     mp = od.masters.get(master_name)
     if mp is None:
@@ -850,12 +792,13 @@ def render_odt(path, out, progress=None):
         buf = io.BytesIO()
         wr = pymupdf.DocumentWriter(buf)
         if cols == 1:
-            marks = _draw_single(pymupdf, od, html, css, content, mediabox, wr)
+            marks = draw_paged(pymupdf, html, css, od.fonts.archive(od.images), content, mediabox, wr,
+                               {i + 1: t for i, t in enumerate(od.notes)})
         else:
             # Several columns: the notes of this section go after its text.
             mine = range(n0 + 1, len(od.notes) + 1)
             if mine:
-                html += NOTE_RULE + "".join(NOTE_P.format(n=n, t=_html.escape(od.notes[n - 1])) for n in mine)
+                html += notes_html({i + 1: t for i, t in enumerate(od.notes)}, mine)
             story = pymupdf.Story(html=html or "<p> </p>", user_css=css, archive=od.fonts.archive(od.images))
 
             def rectfn(rect_num, filled, _m=mediabox, _c=content, _n=cols, _w=colw, _g=lay["gap"]):

@@ -511,6 +511,51 @@ def _rtf_page(text):
             "mt": g("margt", 1440) / 20, "mb": g("margb", 1440) / 20}
 
 
+def _rtf_group_end(text, i):
+    """Index just past the group that opens at text[i] == '{' (escaped braces do not count)."""
+    depth, n = 0, len(text)
+    while i < n:
+        c = text[i]
+        if c == "\\":
+            i += 2
+            continue
+        if c == "{":
+            depth += 1
+        elif c == "}":
+            depth -= 1
+            if depth == 0:
+                return i + 1
+        i += 1
+    return n
+
+
+def _rtf_extract_footnotes(text, codepage):
+    """Replace every {\\footnote ...} group by a {\\*\\vgfn N} marker; -> (text, {N: footnote text}). Footnotes (and
+    endnotes, marked \\ftnalt in the group) are read as small RTF documents of their own."""
+    out, feet, pos = [], {}, 0
+    for m in re.finditer(r"\{(?:\\\*)?\\footnote\b", text):
+        if m.start() < pos:
+            continue
+        end = _rtf_group_end(text, m.start())
+        group = text[m.start():end]
+        inner = re.sub(r"^\{(?:\\\*)?\\footnote\s?", "", group)[:-1]
+        inner = re.sub(r"\\(?:ftnalt|chftn)\b ?", "", inner)
+        try:
+            sub = read_rtf(None, ("{\\rtf1\\ansi\\ansicpg%s " % codepage[2:] + inner + "}").encode("latin-1", "replace"))
+            body = " ".join(t for t in (b.text.strip() if isinstance(b, Para) else "" for b in sub.blocks) if t)
+        except Exception:  # noqa: BLE001
+            body = ""
+        n = len(feet) + 1
+        feet[n] = body
+        out.append(text[pos:m.start()])
+        out.append("{\\*\\vgfn%d}" % n)
+        pos = end
+    if not feet:
+        return text, feet
+    out.append(text[pos:])
+    return "".join(out), feet
+
+
 def read_rtf(path, data=None):
     if data is None:
         with open(path, "rb") as f:
@@ -524,6 +569,7 @@ def read_rtf(path, data=None):
     if m:
         codepage = "cp" + m.group(1)
     fonts, colors = _rtf_fonts(text), _rtf_colors(text)
+    text, feet = _rtf_extract_footnotes(text, codepage)
     deff = re.search(r"\\deff(\d+)", text[:4000])
     default_font = fonts.get(int(deff.group(1)), "") if deff else ""
     doc.page = _rtf_page(text)
@@ -676,7 +722,9 @@ def read_rtf(path, data=None):
             elif sym == "*":
                 # ignorable destination: skip it unless we know it
                 nxt = re.match(r"\\([a-zA-Z]+)", text[mt.end():mt.end() + 30])
-                if nxt and nxt.group(1) in _SKIP | {"pn", "shppict", "ls"}:
+                if nxt and nxt.group(1) == "vgfn":
+                    pass
+                elif nxt and nxt.group(1) in _SKIP | {"pn", "shppict", "ls"}:
                     state["skip"] = state["skip"] or nxt.group(1) != "shppict"
                 else:
                     state["skip"] = True
@@ -687,7 +735,11 @@ def read_rtf(path, data=None):
             continue
         # control word
         k = int(arg) if arg not in (None, "") else None
-        if word in _SKIP:
+        if word == "vgfn" and k in feet:
+            flush_bytes()
+            if not state["skip"]:
+                runs.append(Run(str(k), sup=True, size=state["size"], font=state["font"], foot=feet[k]))
+        elif word in _SKIP:
             state["skip"] = True
             if word == "pict":
                 state["skip"] = False
