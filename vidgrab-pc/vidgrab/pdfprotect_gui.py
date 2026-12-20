@@ -10,8 +10,8 @@ from . import pdfprotect as pp
 from .media import Cancelled, MediaError
 from .pdfmarkup_view import MarkupView
 from .pdftools_gui import FILTER, usable
-from .tools_gui import ProgressBlock, Worker, card, label
-from .widgets import ElidedLabel, reveal, run_bg
+from .tools_gui import close_button, confirm_discard, ProgressBlock, Worker, card, label
+from .widgets import ElidedLabel, FlowLayout, reveal, run_bg
 
 
 def _load(path, password):
@@ -37,13 +37,15 @@ class ProtectPage(QWidget):
                             "printing or copying, and edit the file's details. The original is never changed.", "sub", True), 1)
         b = QPushButton("Open a file…")
         b.clicked.connect(self.choose)
+        self.close_btn = close_button(self)
         top.addWidget(b)
+        top.addWidget(self.close_btn)
         v.addLayout(top)
 
         body = QHBoxLayout()
         left = QVBoxLayout()
         bar = card()
-        bl = QHBoxLayout(bar)
+        bl = FlowLayout(bar)
         bl.setContentsMargins(10, 8, 10, 8)
         self.group = QButtonGroup(self)
         self.tool_btns = {}
@@ -198,8 +200,33 @@ class ProtectPage(QWidget):
 
         run_bg(lambda: _load(path, password), lambda r: self._opened(path, r[0], r[1]), failed)
 
+    def close_file(self):
+        """Remove the PDF, the black boxes and every setting typed here (passwords included)."""
+        if self.worker:
+            self.info.setText("Wait for saving to finish first.")
+            return
+        if not confirm_discard(self, bool(self.view.marks)):
+            return
+        self.data, self.path, self.was_protected = None, "", False
+        self.undo.clear()
+        self.redo.clear()
+        self._state = []
+        self.view.clear()
+        for e in self.md.values():
+            e.clear()
+        self.user_pw.clear()
+        self.owner_pw.clear()
+        for c in self.allow.values():
+            c.setChecked(True)
+        self.strip.setChecked(False)
+        self.result.hide()
+        self.info.setText("No file opened yet")
+        self.close_btn.setEnabled(False)
+        self._enable()
+
     def _opened(self, path, data, was_protected):
         self.path, self.data, self.was_protected = path, data, was_protected
+        self.close_btn.setEnabled(True)
         self.view.set_pdf(data)
         self.undo.clear()
         self.redo.clear()

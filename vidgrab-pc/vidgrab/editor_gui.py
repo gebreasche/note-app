@@ -15,7 +15,7 @@ from .docmodel import Doc, Para, Run, make_image
 from .media import MediaError
 from .tools_gui import card, label
 from .versions import VersionStore
-from .widgets import ElidedLabel, reveal, run_bg
+from .widgets import ElidedLabel, FlowLayout, reveal, run_bg
 
 SAVE_TYPES = {
     "Word document (*.docx)": "docx", "OpenDocument text (*.odt)": "odt", "Rich text (*.rtf)": "rtf", "EPUB book (*.epub)": "epub",
@@ -78,7 +78,7 @@ class EditorPage(QWidget):
         bv = QVBoxLayout(bar)
         bv.setContentsMargins(10, 8, 10, 8)
         bv.setSpacing(6)
-        r1 = QHBoxLayout()
+        r1 = FlowLayout()
         self.buttons = {}
         for key, text, tip, fn in (("new", "＋ New", "Start a new empty document", self.new_doc),
                                    ("open", "📂 Open…", "Open a document (DOCX, DOC, ODT, RTF, EPUB, PDF, Markdown, text…)", self.open_dialog),
@@ -101,7 +101,7 @@ class EditorPage(QWidget):
         bv.addLayout(r1)
 
         # ---- row 2: text formatting
-        r2 = QHBoxLayout()
+        r2 = FlowLayout()
         self.style_box = QComboBox()
         self.style_box.addItems(STYLES)
         self.style_box.setToolTip("Paragraph style")
@@ -164,7 +164,7 @@ class EditorPage(QWidget):
         bv.addLayout(r2)
 
         # ---- row 3: insert
-        r3 = QHBoxLayout()
+        r3 = FlowLayout()
         for text, tip, fn in (("🔗 Link", "Make the selected text a link (empty address removes it)", self.make_link),
                               ("🖼 Picture", "Insert a picture", self.add_picture),
                               ("▦ Table…", "Insert a table", self.add_table),

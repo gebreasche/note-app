@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (
 from . import chapters as chp
 from . import media, speech
 from .player import PlayerDialog
-from .widgets import ElidedLabel, fmt_size, open_path, reveal, run_bg
+from .widgets import ElidedLabel, FlowLayout, fmt_size, open_path, reveal, run_bg
 
 SAME_SRC = "Same as source (instant, no quality loss)"
 SAME_IN = "Same as inputs (instant, no quality loss)"
@@ -94,6 +94,23 @@ class FolderField(QWidget):
 
     def path(self):
         return self.edit.text().strip()
+
+
+def close_button(page, tip="Remove this file from the tool. The original file is not touched."):
+    """The ✕ that empties a single-file page once you are done with it (its page must have close_file())."""
+    b = QPushButton("✕ Close file")
+    b.setToolTip(tip)
+    b.setEnabled(False)
+    b.clicked.connect(lambda: page.close_file())
+    return b
+
+
+def confirm_discard(page, changes):
+    """True when it is fine to close the page's file: nothing was changed, or the person says changes may be lost."""
+    if not changes:
+        return True
+    return QMessageBox.question(page, "Close file", "Close this file? Changes you have not saved will be lost. "
+                                "The original file is not touched.") == QMessageBox.Yes
 
 
 class ProgressBlock(QWidget):
@@ -416,8 +433,10 @@ class CutPage(QWidget):
         b = QPushButton("Open file…")
         b.setObjectName("primary")
         b.clicked.connect(self.open_dialog)
+        self.close_btn = close_button(self)
         top.addWidget(self.name, 1)
         top.addWidget(b)
+        top.addWidget(self.close_btn)
         v.addLayout(top)
 
         self.video = QVideoWidget()
@@ -445,7 +464,7 @@ class CutPage(QWidget):
         v.addLayout(tr)
 
         sel = card()
-        g = QHBoxLayout(sel)
+        g = FlowLayout(sel)
         g.setContentsMargins(14, 12, 14, 12)
         self.start = QLineEdit("0:00:00.000")
         self.end = QLineEdit("0:00:00.000")
@@ -465,7 +484,7 @@ class CutPage(QWidget):
         v.addWidget(sel)
 
         out = card()
-        o = QHBoxLayout(out)
+        o = FlowLayout(out)
         o.setContentsMargins(14, 12, 14, 12)
         self.mode = QComboBox()
         self.mode.addItems(["Fast — no re-encoding", "Precise — exact cut (re-encodes)"])
@@ -519,8 +538,27 @@ class CutPage(QWidget):
 
     def load(self, path):
         self.path = path
+        self.close_btn.setEnabled(True)
         self.name.setText("Reading file…")
         run_bg(lambda: media.probe(path), self._loaded, lambda e: self.name.setText("⚠ " + e))
+
+    def close_file(self):
+        """Remove the file from this page (the original is never touched)."""
+        if self.worker:
+            self.prog.idle("Wait for the cut to finish, or press Cancel, before closing the file.")
+            return
+        self.player.stop()
+        self.player.setSource(QUrl())
+        self.path, self.info, self._stop_at = "", None, None
+        self.name.setText("Open an audio or video file to cut a part out of it.")
+        self.start.setText("0:00:00.000")
+        self.end.setText("0:00:00.000")
+        self.len.setText("")
+        self.seek.setRange(0, 0)
+        self.pos.setText("0:00:00 / 0:00:00")
+        self.video.setVisible(True)
+        self.prog.idle("")
+        self.close_btn.setEnabled(False)
 
     def _loaded(self, info):
         self.info = info
@@ -805,12 +843,14 @@ class ChaptersPage(QWidget):
         b = QPushButton("Open audiobook…")
         b.setObjectName("primary")
         b.clicked.connect(self.open_dialog)
+        self.close_btn = close_button(self)
         top.addWidget(self.name, 1)
         top.addWidget(b)
+        top.addWidget(self.close_btn)
         v.addLayout(top)
 
         det = card()
-        d = QHBoxLayout(det)
+        d = FlowLayout(det)
         d.setContentsMargins(14, 12, 14, 12)
         self.method = QComboBox()
         self.method.addItems(["Automatic (best method)", "Only chapters stored in the file", "Only pauses in the audio"])
@@ -876,7 +916,7 @@ class ChaptersPage(QWidget):
         v.addLayout(acts)
 
         out = card()
-        o = QHBoxLayout(out)
+        o = FlowLayout(out)
         o.setContentsMargins(14, 12, 14, 12)
         self.fmt = QComboBox()
         self.fmt.addItems([SAME_SRC] + media.AUDIO_FORMATS)
@@ -924,9 +964,23 @@ class ChaptersPage(QWidget):
         if p:
             self.load(p[0])
 
+    def close_file(self):
+        """Remove the audiobook and its chapter list from this page (the original is never touched)."""
+        if self.worker:
+            self.prog.idle("Wait for the current job to finish, or press Cancel, before closing the file.")
+            return
+        self.path, self.info, self._cands = "", None, []
+        self.table.setRowCount(0)
+        self.summary.setText("")
+        self.name.setText("Open an audiobook (MP3, M4B, …) — any length. Works fully offline.")
+        self.prog.idle("")
+        self.close_btn.setEnabled(False)
+        self._busy(False)
+
     def load(self, path):
         self.path = path
         self._cands = []
+        self.close_btn.setEnabled(True)
         self.table.setRowCount(0)
         self.summary.setText("")
         self.name.setText("Reading file…")
@@ -1168,11 +1222,9 @@ class ToolsPage(QWidget):
         super().__init__()
         v = QVBoxLayout(self)
         v.setContentsMargins(0, 0, 0, 0)
-        head = QHBoxLayout()
         title = QLabel("Tools")
         title.setObjectName("h1")
-        head.addWidget(title)
-        head.addSpacing(16)
+        v.addWidget(title)
         self.stack = QStackedWidget()
         from .books_gui import BooksPage  # late imports: these pages build on this module
         from .compare_gui import ComparePage
@@ -1188,19 +1240,32 @@ class ToolsPage(QWidget):
                       "chapters": ChaptersPage(win), "books": BooksPage(win), "bookcut": BookCutPage(win),
                       "filemerge": FileMergePage(win), "organize": OrganizePage(win), "markup": MarkupPage(win), "protect": ProtectPage(win), "editor": EditorPage(win), "compare": ComparePage(win), "access": AccessPage(win), "sync": SyncPage(win)}
         self.btns = {}
-        for key, text in (("convert", "🔄  Convert"), ("cut", "✂  Cut audio/video"), ("merge", "🔗  Merge audio/video"),
-                          ("chapters", "📖  Audiobook chapters"), ("books", "📚  Books"), ("bookcut", "✂  Cut pages"),
-                          ("filemerge", "🧩  Merge files"), ("organize", "🗂  Organise pages"), ("markup", "🖊  Mark up PDF"), ("protect", "🔒  Protect & redact"), ("editor", "✍  Write & edit"), ("compare", "🔍  Compare files"), ("access", "♿  Check accessibility"), ("sync", "☁  Sync reading data")):
-            b = QPushButton(text)
-            b.setObjectName("seg")
-            b.setCheckable(True)
-            b.setCursor(Qt.PointingHandCursor)
-            b.clicked.connect(lambda _=False, k=key: self.show_page(k))
-            head.addWidget(b)
-            self.btns[key] = b
+        # two lines: media and books on the first, documents on the second (a line wraps if the window is narrow)
+        groups = (("Audio, video & books", (("convert", "🔄  Convert"), ("cut", "✂  Cut audio/video"),
+                                            ("merge", "🔗  Merge audio/video"), ("chapters", "📖  Audiobook chapters"),
+                                            ("books", "📚  Books"), ("bookcut", "✂  Cut pages"),
+                                            ("filemerge", "🧩  Merge files"))),
+                  ("Documents", (("organize", "🗂  Organise pages"), ("markup", "🖊  Mark up PDF"),
+                                 ("protect", "🔒  Protect && redact"), ("editor", "✍  Write && edit"),
+                                 ("compare", "🔍  Compare files"), ("access", "♿  Check accessibility"),
+                                 ("sync", "☁  Sync reading data"))))
+        for gname, items in groups:
+            row = FlowLayout(spacing=6)
+            gl = QLabel(gname)
+            gl.setObjectName("sub")
+            gl.setMinimumWidth(130)
+            row.addWidget(gl)
+            for key, text in items:
+                b = QPushButton(text)
+                b.setObjectName("seg")
+                b.setCheckable(True)
+                b.setCursor(Qt.PointingHandCursor)
+                b.clicked.connect(lambda _=False, k=key: self.show_page(k))
+                row.addWidget(b)
+                self.btns[key] = b
+            v.addLayout(row)
+        for key in self.pages:
             self.stack.addWidget(self.pages[key])
-        head.addStretch(1)
-        v.addLayout(head)
         v.addWidget(self.stack, 1)
         v.addWidget(label("100% offline — your files never leave this computer, and nothing is remembered.", "sub"))
         self.show_page("convert")

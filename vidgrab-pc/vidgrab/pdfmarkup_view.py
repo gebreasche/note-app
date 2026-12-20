@@ -105,6 +105,18 @@ class MarkupView(QAbstractScrollArea):
         self.verticalScrollBar().setValue(pos)
         self.viewport().update()
 
+    def clear(self):
+        """Show no document (the page is closed)."""
+        if self.doc:
+            self.doc.close()
+        self.doc = None
+        self.cache.clear()
+        self.words, self.sizes, self.offsets = {}, [], []
+        self.marks, self.selected = [], None
+        self._layout()
+        self.verticalScrollBar().setValue(0)
+        self.viewport().update()
+
     def _layout(self):
         vw, vh = self.viewport().width(), self.viewport().height()
         mw = max((w for w, _ in self.sizes), default=1.0)

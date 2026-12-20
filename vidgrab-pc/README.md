@@ -127,3 +127,12 @@ marks. VidGrab now:
 Limits: the result is only as good as the recogniser (good scans work well). If the file does not include the old font, the
 page picture itself may already show wrong letters, and nothing can recover the Amharic from that; the notice says so.
 Converting such files between formats uses the same detection in a later step.
+
+## Tools page: two-line menu and ✕ buttons
+
+- The Tools menu is two labelled lines (Audio, video & books / Documents). A line wraps when the window is narrow, and the
+  toolbars of Mark up, Protect, Write, Cut and Audiobook chapters wrap too, so no tool forces a wide window.
+- Every tool has a way to take a file out when you are done: lists (Convert, Books, Merge) have ✕ per file and Clear; the
+  single-file tools (Cut, Audiobook chapters, Cut pages, Organise, Mark up, Protect, Accessibility) have **✕ Close file**, and
+  Compare has a ✕ for each of its two files. Closing also empties previews, page lists and typed passwords. It asks first if
+  you have unsaved changes. The original file is never touched or deleted.

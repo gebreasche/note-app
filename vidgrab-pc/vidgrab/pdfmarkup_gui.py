@@ -13,8 +13,8 @@ from . import pdforganize as po
 from .media import Cancelled, MediaError
 from .pdfmarkup_view import MarkupView
 from .pdftools_gui import FILTER, usable
-from .tools_gui import ProgressBlock, Worker, card, label
-from .widgets import ElidedLabel, reveal, run_bg
+from .tools_gui import close_button, confirm_discard, ProgressBlock, Worker, card, label
+from .widgets import ElidedLabel, FlowLayout, reveal, run_bg
 
 COLOURS = {"Yellow": "#FFEB3B", "Green": "#9CCC65", "Blue": "#4FC3F7", "Pink": "#F48FB1", "Orange": "#FFB74D",
            "Red": "#E53935", "Black": "#000000", "Dark blue": "#1A3A8F", "Dark green": "#2E7D32", "Purple": "#7B1FA2"}
@@ -225,14 +225,16 @@ class MarkupPage(QWidget):
         self.form_btn.clicked.connect(self.fill_form)
         b = QPushButton("Open a file…")
         b.clicked.connect(self.choose)
+        self.close_btn = close_button(self)
         top.addWidget(self.form_btn)
         top.addWidget(b)
+        top.addWidget(self.close_btn)
         v.addLayout(top)
 
         bar = card()
         bv = QVBoxLayout(bar)
         bv.setContentsMargins(10, 8, 10, 8)
-        r1 = QHBoxLayout()
+        r1 = FlowLayout()
         self.group = QButtonGroup(self)
         self.group.setExclusive(True)
         self.tool_btns = {}
@@ -246,7 +248,7 @@ class MarkupPage(QWidget):
             r1.addWidget(btn)
         r1.addStretch(1)
         bv.addLayout(r1)
-        r2 = QHBoxLayout()
+        r2 = FlowLayout()
         r2.addWidget(QLabel("Colour"))
         self.colour = QComboBox()
         for name, hx in COLOURS.items():
@@ -383,8 +385,26 @@ class MarkupPage(QWidget):
             p = paths[0]
             run_bg(lambda: po.load_pdf_bytes(p), lambda data: self._opened(p, data), lambda e: self.info.setText("⚠ " + e))
 
+    def close_file(self):
+        """Remove the PDF and the marks from this page (the original is never touched)."""
+        if self.worker:
+            self.info.setText("Wait for saving to finish first.")
+            return
+        if not confirm_discard(self, bool(self.view.marks)):
+            return
+        self.data, self.path = None, ""
+        self.undo.clear()
+        self.redo.clear()
+        self._state = []
+        self.view.clear()
+        self.result.hide()
+        self.info.setText("No file opened yet")
+        self.close_btn.setEnabled(False)
+        self._enable()
+
     def _opened(self, path, data):
         self.path, self.data = path, data
+        self.close_btn.setEnabled(True)
         self.view.set_pdf(data)
         self.undo.clear()
         self.redo.clear()

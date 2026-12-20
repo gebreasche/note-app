@@ -16,6 +16,8 @@ class ComparePage(QWidget):
         self.paths = ["", ""]
         self.result = None
         self._last = ""
+        self._gen = 0                      # bumped whenever a file is removed, so a late result is ignored
+        self.x_btns = []
         v = QVBoxLayout(self)
         v.setContentsMargins(0, 8, 0, 0)
         v.addWidget(label("Pick two versions of a document (any format: Word, PDF, EPUB, ODT, text…). You'll see every "
@@ -32,7 +34,14 @@ class ComparePage(QWidget):
             row.addWidget(lab, 1)
             b = QPushButton("Choose…")
             b.clicked.connect(lambda _=False, i=k: self.choose(i))
+            x = QPushButton("✕")
+            x.setFixedWidth(40)
+            x.setToolTip("Remove this file from the comparison. The original file is not touched.")
+            x.setEnabled(False)
+            x.clicked.connect(lambda _=False, i=k: self.clear_slot(i))
+            self.x_btns.append(x)
             row.addWidget(b)
+            row.addWidget(x)
             bl.addLayout(row)
         opts = QHBoxLayout()
         self.ic = QCheckBox("Ignore capital letters")
@@ -88,6 +97,20 @@ class ComparePage(QWidget):
     def set_path(self, i, f):
         self.paths[i] = f
         self.names[i].setText(Path(f).name)
+        self.x_btns[i].setEnabled(True)
+
+    def clear_slot(self, i):
+        """Remove one file; the comparison shown is no longer valid, so it goes too."""
+        self._gen += 1
+        self.paths[i] = ""
+        self.names[i].setText("No file chosen")
+        self.x_btns[i].setEnabled(False)
+        self.result = None
+        self.view.setHtml("")
+        self.save_btn.setEnabled(False)
+        self.done.hide()
+        self.go.setEnabled(True)
+        self.info.setText("Choose both files first." if any(self.paths) else "")
 
     def add_files(self, paths):
         paths = [p for p in paths if p][:2]
@@ -103,6 +126,7 @@ class ComparePage(QWidget):
         self.paths.reverse()
         for i in (0, 1):
             self.names[i].setText(Path(self.paths[i]).name if self.paths[i] else "No file chosen")
+            self.x_btns[i].setEnabled(bool(self.paths[i]))
         if all(self.paths):
             self.run()
 
@@ -120,7 +144,9 @@ class ComparePage(QWidget):
             da, db = docread.read_any(a[0]), docread.read_any(a[1])
             return cp.compare(da, db, ignore_case=b[0], ignore_space=b[1])
 
-        run_bg(work, self._got, self._failed)
+        gen = self._gen
+        run_bg(work, lambda r: self._got(r) if gen == self._gen else None,
+               lambda m: self._failed(m) if gen == self._gen else None)
 
     def _got(self, res):
         self.go.setEnabled(True)

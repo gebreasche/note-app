@@ -10,7 +10,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QFileDialog, QFrame, QHBoxLayo
 from . import pdforganize as po
 from .media import Cancelled
 from .pdftools_gui import FILTER, usable
-from .tools_gui import ProgressBlock, Worker, card, label
+from .tools_gui import close_button, confirm_discard, ProgressBlock, Worker, card, label
 from .widgets import ElidedLabel, reveal, run_bg
 
 THUMB = 130
@@ -37,7 +37,9 @@ class OrganizePage(QWidget):
                             "You can drag a file onto the window too.", "sub", True), 1)
         b = QPushButton("Open a file…")
         b.clicked.connect(self.choose)
+        self.close_btn = close_button(self)
         top.addWidget(b)
+        top.addWidget(self.close_btn)
         v.addLayout(top)
 
         bar = card()
@@ -134,6 +136,7 @@ class OrganizePage(QWidget):
     def _opened(self, path, data):
         self.sources, self.names, self.cache = [data], [Path(path).name], {}
         self.src_path = path
+        self.close_btn.setEnabled(True)
         self.list.clear()
         self.undo.clear()
         self.redo.clear()
@@ -144,6 +147,26 @@ class OrganizePage(QWidget):
         self._renumber()
         self._queue = list(range(self.list.count()))
         self.timer.start()
+        self._buttons_enabled()
+
+    def close_file(self):
+        """Remove the document and all its pages from this page (the original is never touched)."""
+        if self.worker:
+            self.info.setText("Wait for saving to finish first.")
+            return
+        if not confirm_discard(self, bool(self.undo)):
+            return
+        self.timer.stop()
+        self._queue = []
+        self.sources, self.names, self.cache = [], [], {}
+        self.src_path = ""
+        self.list.clear()
+        self.undo.clear()
+        self.redo.clear()
+        self._state = []
+        self.result.hide()
+        self.info.setText("No file opened yet")
+        self.close_btn.setEnabled(False)
         self._buttons_enabled()
 
     def _insert_path(self, path):

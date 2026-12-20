@@ -5,9 +5,9 @@ import threading
 import urllib.request
 from pathlib import Path
 
-from PySide6.QtCore import QObject, Qt, QUrl, Signal, Slot
+from PySide6.QtCore import QObject, QPoint, QRect, QSize, Qt, QUrl, Signal, Slot
 from PySide6.QtGui import QDesktopServices, QPainter, QPixmap
-from PySide6.QtWidgets import QLabel, QSizePolicy
+from PySide6.QtWidgets import QLabel, QLayout, QSizePolicy, QSpacerItem
 
 from .paths import IS_WINDOWS
 
@@ -150,3 +150,81 @@ def reveal(path: str):
         subprocess.Popen(["explorer", "/select,", os.path.normpath(path)])
     else:
         open_path(str(Path(path).parent) if path else "")
+
+
+class FlowLayout(QLayout):
+    """Lays widgets out left to right and starts a new line when the next one does not fit, so a long row of buttons
+    wraps instead of making the window wider."""
+
+    def __init__(self, parent=None, spacing=6):
+        super().__init__(parent)
+        self._items = []
+        self._spacing = spacing
+        self.setContentsMargins(0, 0, 0, 0)
+
+    def addItem(self, item):  # noqa: N802
+        self._items.append(item)
+
+    def count(self):
+        return len(self._items)
+
+    def itemAt(self, i):  # noqa: N802
+        return self._items[i] if 0 <= i < len(self._items) else None
+
+    def takeAt(self, i):  # noqa: N802
+        return self._items.pop(i) if 0 <= i < len(self._items) else None
+
+    def addWidget(self, w, *_):  # noqa: N802
+        """Like QHBoxLayout.addWidget: the stretch and alignment arguments are accepted and ignored."""
+        super().addWidget(w)
+
+    def addLayout(self, lay, *_):  # noqa: N802
+        """A column of widgets (a layout) is kept together as one block that wraps as a whole."""
+        from PySide6.QtWidgets import QWidget
+        box = QWidget()
+        lay.setContentsMargins(0, 0, 0, 0)
+        box.setLayout(lay)
+        super().addWidget(box)
+
+    def addSpacing(self, n):  # noqa: N802
+        self.addItem(QSpacerItem(n, 0, QSizePolicy.Fixed, QSizePolicy.Minimum))
+
+    def addStretch(self, *_):  # noqa: N802
+        """Does nothing: a wrapping row has no spare room to share (kept so it can replace a QHBoxLayout)."""
+
+    def expandingDirections(self):  # noqa: N802
+        return Qt.Orientation(0)
+
+    def hasHeightForWidth(self):  # noqa: N802
+        return True
+
+    def heightForWidth(self, w):  # noqa: N802
+        return self._place(QRect(0, 0, w, 0), True)
+
+    def setGeometry(self, rect):  # noqa: N802
+        super().setGeometry(rect)
+        self._place(rect, False)
+
+    def sizeHint(self):  # noqa: N802
+        return self.minimumSize()
+
+    def minimumSize(self):  # noqa: N802
+        size = QSize()
+        for it in self._items:
+            size = size.expandedTo(it.minimumSize())
+        m = self.contentsMargins()
+        return size + QSize(m.left() + m.right(), m.top() + m.bottom())
+
+    def _place(self, rect, test):
+        m = self.contentsMargins()
+        r = rect.adjusted(m.left(), m.top(), -m.right(), -m.bottom())
+        x, y, line_h = r.x(), r.y(), 0
+        for it in self._items:
+            sz = it.sizeHint()
+            if x + sz.width() > r.right() + 1 and line_h > 0:
+                x, y, line_h = r.x(), y + line_h + self._spacing, 0
+            if not test:
+                it.setGeometry(QRect(QPoint(x, y), sz))
+            x += sz.width() + self._spacing
+            line_h = max(line_h, sz.height())
+        return y + line_h - rect.y() + m.bottom()

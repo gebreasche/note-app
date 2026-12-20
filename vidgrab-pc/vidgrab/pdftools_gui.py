@@ -7,7 +7,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QFrame, QHBoxL
 
 from . import books, pdftools
 from .cutpreview import PagePreview
-from .tools_gui import FolderField, ProgressBlock, Worker, card, label
+from .tools_gui import close_button, FolderField, ProgressBlock, Worker, card, label
 from .widgets import ElidedLabel, fmt_size, reveal, run_bg
 
 ALL_EXTS = books.BOOK_EXTS | pdftools.IMAGE_EXTS | {".fb2", ".xps"}
@@ -30,7 +30,9 @@ class BookCutPage(QWidget):
         top.addWidget(label("Choose a PDF (or any book or document). Drag one onto the window too.", "sub"), 1)
         b = QPushButton("Choose a book…")
         b.clicked.connect(self.choose)
+        self.close_btn = close_button(self)
         top.addWidget(b)
+        top.addWidget(self.close_btn)
         v.addLayout(top)
 
         self.box = card()
@@ -136,6 +138,7 @@ class BookCutPage(QWidget):
             return
         self.path = paths[0]
         self.pages = None
+        self.close_btn.setEnabled(True)
         p = Path(self.path)
         self.title.setText(p.name)
         self.info.setText(f"{p.suffix.upper().lstrip('.')} · {fmt_size(p.stat().st_size)} · counting pages…")
@@ -145,6 +148,22 @@ class BookCutPage(QWidget):
         self.ranges.blockSignals(False)
         self.preview.load(self.path)
         run_bg(lambda: pdftools.page_count(self.path), self._counted, lambda e: self.info.setText("⚠ " + e))
+
+    def close_file(self):
+        """Remove the book, its preview and the page list (the original is never touched)."""
+        if self.worker:
+            self.prog.idle("Wait for the cut to finish, or press Cancel, before closing the book.")
+            return
+        self.path, self.pages = "", None
+        self.title.setText("No book chosen yet")
+        self.info.setText("")
+        self.preview.clear()
+        self.ranges.blockSignals(True)
+        self.ranges.clear()
+        self.ranges.blockSignals(False)
+        self.result.hide()
+        self.prog.idle("")
+        self.close_btn.setEnabled(False)
 
     def _counted(self, n):
         p = Path(self.path)

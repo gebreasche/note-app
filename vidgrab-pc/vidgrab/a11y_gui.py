@@ -5,7 +5,7 @@ from PySide6.QtWidgets import (QDialog, QFileDialog, QHBoxLayout, QInputDialog, 
 
 from . import a11y
 from .books import BOOK_FILTER
-from .tools_gui import label
+from .tools_gui import close_button, label
 from .widgets import ElidedLabel, run_bg
 
 STYLE = "QTextBrowser { background: #ffffff; color: #1b1f1d; border: 1px solid #25382e; border-radius: 6px; }"
@@ -46,7 +46,9 @@ class AccessPage(QWidget):
         row.addWidget(self.name, 1)
         b = QPushButton("Choose file…")
         b.clicked.connect(self.choose)
+        self.close_btn = close_button(self)
         row.addWidget(b)
+        row.addWidget(self.close_btn)
         v.addLayout(row)
         self.view = QTextBrowser()
         self.view.setStyleSheet(STYLE)
@@ -66,10 +68,20 @@ class AccessPage(QWidget):
         if f:
             self.add_files([f])
 
+    def close_file(self):
+        """Remove the file and its report from this page (the original is never touched)."""
+        self.path, self.data = "", None
+        self.name.setText("No file chosen")
+        self.info.setText("")
+        self.view.setHtml("")
+        self.fix_btn.setEnabled(False)
+        self.close_btn.setEnabled(False)
+
     def add_files(self, paths):
         if not paths:
             return
         self.path = paths[0]
+        self.close_btn.setEnabled(True)
         self.name.setText(Path(self.path).name)
         self.info.setText("Checking…")
         self.fix_btn.setEnabled(False)
@@ -84,6 +96,8 @@ class AccessPage(QWidget):
             return None, a11y.check_doc(docread.read_any(p))
 
         def ok(res):
+            if self.path != p:                          # the file was closed or replaced while it was being checked
+                return
             self.data, issues = res
             self.view.setHtml(a11y.to_html(issues, Path(p).name))
             self.info.setText(a11y.summary(issues))
