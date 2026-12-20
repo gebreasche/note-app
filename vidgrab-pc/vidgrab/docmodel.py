@@ -68,6 +68,7 @@ class Cell:
 @dataclass
 class Table:
     rows: list                     # list[list[Cell]]
+    widths: list = field(default_factory=list)   # column widths in points, when the file gives them (page view only)
 
 
 @dataclass
@@ -272,12 +273,15 @@ def to_html(doc, image_src=None, full=True, css=True, title=None, fmt=False):
                 else:
                     out.append("<p>&#160;</p>")
             elif isinstance(b, Table):
-                out.append("<table>")
+                wd = b.widths if fmt and b.widths and all(len(r) == len(b.widths) for r in b.rows) else []
+                out.append(f'<table style="width:{sum(wd):.1f}pt">' if wd else "<table>")
                 for r in b.rows:
                     out.append("<tr>")
-                    for c in r:
+                    for k, c in enumerate(r):
                         tag = "th" if c.header else "td"
                         span = f' colspan="{c.colspan}"' if c.colspan > 1 else ""
+                        if wd:
+                            span += f' style="width:{max(8.0, wd[k] - 7):.1f}pt"'          # (the cell's padding is added to it)
                         out.append(f"<{tag}{span}>")
                         blocks(c.blocks) if c.blocks else out.append("&#160;")
                         out.append(f"</{tag}>")

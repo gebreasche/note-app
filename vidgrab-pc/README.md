@@ -87,11 +87,16 @@ YouTube, Facebook, Instagram, TikTok, X/Twitter, Vimeo, Dailymotion, SoundCloud,
   or a WebDAV server (Nextcloud, ownCloud…). Books are not copied; the same book is recognised on each computer. Highlights
   and bookmarks are merged item by item (deletions carry over; a conflicting edit keeps the version of the computer that
   syncs last). Sync on start is optional. Off while Incognito is on.
-- **Word and RTF open as real pages** (Reader): DOCX/DOCM and RTF files are drawn with the file's own page size and
+- **Word and RTF open as real pages** (Reader): DOCX/DOCM, RTF and old **DOC** files are drawn with the file's own page size and
   margins, fonts (the ones installed on your PC), colours, sizes, spacing, indents, numbered/bulleted lists, tables with
   borders and shading, picture sizes and crops, tab columns with dotted leaders (tables of contents), headers/footers with page
   numbers, landscape/column sections, footnotes (at the bottom of their own page). Search, highlights and read aloud work as in a PDF.
   Not drawn: text wrapping around floating pictures, charts/equations/SmartArt, tracked changes, text-box positions.
+  **Old .doc (Word 97-2003)** is read from the binary file itself: fonts, sizes, bold/italic/underline, colours, highlights, alignment,
+  indents, spacing, headings, bullet and numbered lists, tables (column widths), pictures (PNG/JPEG), footnotes at the bottom of
+  their page, links, page size and margins. Approximate: headers and footers, several sections with different page setups, table
+  borders and shading, tab stops, list number styles (shown 1. 2. 3.), floating pictures/drawings and text boxes. Word 6/95 files
+  and files this reader cannot follow show as reflowable text.
   If drawing fails, the older reflowable view is used. ODT/DOC/other formats still use the reflowable view.
 - **Incognito mode (on by default): no history.** The download list and library are never saved to disk, nothing is
   remembered between sessions, and unfinished downloads are deleted when you quit. Your finished files stay in your folder.

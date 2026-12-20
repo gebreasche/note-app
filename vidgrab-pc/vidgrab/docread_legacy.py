@@ -109,6 +109,13 @@ _FIELD = re.compile("\x13[^\x14\x15]*\x14|\x13[^\x15]*\x15|\x15")
 
 
 def read_doc(path):
+    try:
+        from .doc_binary import read_doc_rich
+        return read_doc_rich(path)                          # with fonts, sizes, lists, tables, pictures, footnotes, page size
+    except MediaError:
+        raise
+    except Exception:  # noqa: BLE001 - a layout the rich reader can't follow: plain text and simple tables instead
+        pass
     raw = doc_text(path)
     raw = _strip_fields(raw)
     raw = raw.replace("\x0b", "\n").replace("\x1e", "\u2011").replace("\x1f", "").replace("\xa0", " ")

@@ -61,7 +61,7 @@ def test_filter_lists_every_readable_type():
                                   "sample.ods", "sample.pptx", "sample.ppt", "sample.odp"])
 def test_every_office_format_opens_with_no_helper(name):
     doc = BookDoc(DATA / name)
-    assert doc.reflowable == (not name.endswith((".docx", ".rtf", ".odt"))) and doc.page_count >= 1
+    assert doc.reflowable == (not name.endswith((".docx", ".rtf", ".odt", ".doc"))) and doc.page_count >= 1
     text = " ".join(doc.page_text(i) for i in range(doc.page_count))
     assert any(w in text for w in ("Quarterly", "Month", "Welcome"))
     assert doc.path == str(DATA / name) and doc.title == "sample"

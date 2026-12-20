@@ -42,7 +42,7 @@ def cache_dir():
 
 def _key(path):
     st = os.stat(path)
-    return hashlib.sha1(f"{Path(path).resolve()}|{st.st_size}|{int(st.st_mtime)}|v4".encode("utf-8")).hexdigest()[:20]
+    return hashlib.sha1(f"{Path(path).resolve()}|{st.st_size}|{int(st.st_mtime)}|v5".encode("utf-8")).hexdigest()[:20]
 
 
 def convert_for_reading(path):
@@ -78,7 +78,7 @@ def convert_for_reading(path):
             return _odt_to_pdf(path, key)
         except Exception:  # noqa: BLE001
             pass
-    if ext == ".rtf":
+    if ext in (".rtf", ".doc", ".dot"):
         try:
             return _rtf_to_pdf(path, key)
         except Exception:  # noqa: BLE001
@@ -112,10 +112,12 @@ def _odt_to_pdf(path, key):
 
 
 def _rtf_to_pdf(path, key):
-    """RTF files open as real pages too (the file's own page size, fonts, colours, indents and spacing)."""
+    """RTF and DOC files open as real pages too (the file's own page size, fonts, colours, indents and spacing)."""
     from .docmodel_render import render_model
     from .docread import read_document
     doc = read_document(path)
+    if not doc.page:                                        # the plain-text fallback reader: no page to draw
+        raise MediaError("no page layout")
     dest = cache_dir() / (key + ".pdf")
     part = dest.with_suffix(".part")
     render_model(doc, part)
