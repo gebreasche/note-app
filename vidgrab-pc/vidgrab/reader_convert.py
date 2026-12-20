@@ -42,7 +42,7 @@ def cache_dir():
 
 def _key(path):
     st = os.stat(path)
-    return hashlib.sha1(f"{Path(path).resolve()}|{st.st_size}|{int(st.st_mtime)}|v3".encode("utf-8")).hexdigest()[:20]
+    return hashlib.sha1(f"{Path(path).resolve()}|{st.st_size}|{int(st.st_mtime)}|v4".encode("utf-8")).hexdigest()[:20]
 
 
 def convert_for_reading(path):
@@ -73,6 +73,11 @@ def convert_for_reading(path):
             return _docx_to_pdf(path, key)
         except Exception:  # noqa: BLE001 - if the page-true view fails for any reason, show the reflowable text instead
             pass
+    if ext in (".odt", ".ott"):
+        try:
+            return _odt_to_pdf(path, key)
+        except Exception:  # noqa: BLE001
+            pass
     if ext == ".rtf":
         try:
             return _rtf_to_pdf(path, key)
@@ -92,6 +97,16 @@ def _docx_to_pdf(path, key):
     dest = cache_dir() / (key + ".pdf")
     part = dest.with_suffix(".part")
     render_docx(path, part)
+    part.replace(dest)
+    return str(dest)
+
+
+def _odt_to_pdf(path, key):
+    """OpenDocument text files open as real pages too (page layout, styles, fonts, lists, tables, headers, footnotes)."""
+    from .odt_render import render_odt
+    dest = cache_dir() / (key + ".pdf")
+    part = dest.with_suffix(".part")
+    render_odt(path, part)
     part.replace(dest)
     return str(dest)
 

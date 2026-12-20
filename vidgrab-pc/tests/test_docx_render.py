@@ -207,3 +207,41 @@ def test_font_cleaning_keeps_spaces_and_bullets_searchable():
         w.close()
         return pymupdf.open("pdf", out.getvalue())[0].get_text()
     assert text_of(fonts.sanitize(buf.getvalue())).strip() == "Hello world \u2022 bullet"
+
+
+def test_table_columns_keep_the_width_the_file_gives(tmp_path):
+    """A 5 cm column is 5 cm: the cell margins are inside the grid width, not added to it."""
+    import docx
+    from docx.shared import Cm
+    from vidgrab.docx_render import render_docx
+    d = docx.Document()
+    t = d.add_table(rows=2, cols=3)
+    t.style = "Table Grid"
+    for r in t.rows:
+        for i, c in enumerate(r.cells):
+            c.width = Cm(5)
+            c.text = f"c{i}"
+    src, out = tmp_path / "w.docx", tmp_path / "w.pdf"
+    d.save(src)
+    render_docx(src, out)
+    import pymupdf
+    w = {x[4]: x for x in pymupdf.open(out)[0].get_text("words")}
+    assert abs((w["c1"][0] - w["c0"][0]) - 141.7) < 5 and abs((w["c2"][0] - w["c1"][0]) - 141.7) < 5
+
+
+def test_right_tab_stop_inside_the_line_ends_at_its_stop(tmp_path):
+    import docx
+    from docx.enum.text import WD_TAB_ALIGNMENT, WD_TAB_LEADER
+    from docx.shared import Cm
+    from vidgrab.docx_render import render_docx
+    d = docx.Document()
+    p = d.add_paragraph("Chapter one\t5")
+    p.paragraph_format.tab_stops.add_tab_stop(Cm(8), WD_TAB_ALIGNMENT.RIGHT, WD_TAB_LEADER.DOTS)
+    src, out = tmp_path / "t.docx", tmp_path / "t.pdf"
+    d.save(src)
+    render_docx(src, out)
+    import pymupdf
+    pg = pymupdf.open(out)[0]
+    five = [w for w in pg.get_text("words") if w[4] == "5"][0]
+    left = [w for w in pg.get_text("words") if w[4] == "Chapter"][0][0]
+    assert abs((five[2] - left) - 8 / 2.54 * 72) < 8

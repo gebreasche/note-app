@@ -136,3 +136,16 @@ Converting such files between formats uses the same detection in a later step.
   single-file tools (Cut, Audiobook chapters, Cut pages, Organise, Mark up, Protect, Accessibility) have **✕ Close file**, and
   Compare has a ✕ for each of its two files. Closing also empties previews, page lists and typed passwords. It asks first if
   you have unsaved changes. The original file is never touched or deleted.
+
+## ODT opens in original form
+
+OpenDocument text files (ODT, OTT) open in the Reader as real pages, like Word files do: the file's own page size,
+margins and columns, paragraph and character styles (with inheritance), fonts (including the separate fonts and sizes the
+file names for Amharic and other complex scripts), colours, spacing, indents, tab stops with dotted leaders (tables of
+contents), numbered and bulleted lists (nested numbers like 1.1), tables with their widths, borders and shading, pictures,
+headers and footers with page numbers, page-style switches (for example a landscape section) and footnotes. If the page
+view can't read a file, the Reader shows it as reflowable text instead, so it always opens.
+
+Limits: no text wrapping around floating pictures, footnotes are listed at the end of the document (not on each page),
+charts, formulas and drawn shapes are left out, tracked changes are not shown, and a font that is not installed is replaced by a
+look-alike, so line breaks can move a little. Word and ODT tables now keep the exact column widths the file gives.

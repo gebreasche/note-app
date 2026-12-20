@@ -809,7 +809,9 @@ class Renderer:
                 start = max(b[-1] + 2, p)
                 ends.append(None)
             b.append(start)
-        b.append(max(avail, b[-1] + 10))
+        # the last text ends at its own stop (right/centre stops) when that is inside the line, else at the margin
+        last_end = ends[-1] if ends and ends[-1] is not None else None
+        b.append(max(min(last_end, avail) if last_end is not None else avail, b[-1] + 10))
         cells = []
         for i in range(n):
             width = b[i + 1] - b[i]
@@ -835,8 +837,10 @@ class Renderer:
         row = []
         for i, (w, al, content) in enumerate(cells):
             padl = pad if i == 0 else 0
-            wd = max(4.0, w - padl)
-            row.append(f'<td style="width:{wd:.1f}pt;padding:0 0 0 {padl:.1f}pt;border:none;text-align:{al};vertical-align:top;{tdcss}">'
+            # a right/centre-aligned text must end at its stop, with room left before the next text starts
+            padr = max(0.0, b[i + 1] - ends[i - 1]) if i >= 1 and i < n - 1 and ends[i - 1] is not None and ends[i - 1] < b[i + 1] else 0.0
+            wd = max(4.0, w - padl - padr)
+            row.append(f'<td style="width:{wd:.1f}pt;padding:0 {padr:.1f}pt 0 {padl:.1f}pt;border:none;text-align:{al};vertical-align:top;{tdcss}">'
                        f'{(marker if i == 0 else "") + content or " "}</td>')
         total = sum(c[0] for c in cells)
         return (f'<table style="border-collapse:collapse;margin:{before:.1f}pt 0 {after:.1f}pt 0;width:{total:.1f}pt">'
@@ -986,6 +990,7 @@ class Renderer:
                         e = mm.find(W + side)
                         if e is not None:
                             mar[side] = _num(e.get(W + "w")) / 20
+                css[0] = f"width:{max(4.0, w - mar['left'] - mar['right']):.1f}pt"          # the grid width includes the cell margins
                 css.append(f"padding:{mar['top']:.1f}pt {mar['right']:.1f}pt {mar['bottom']:.1f}pt {mar['left']:.1f}pt")
                 va = _v(pr, "vAlign") if pr is not None else None
                 css.append("vertical-align:" + {"center": "middle", "bottom": "bottom"}.get(va, "top"))
