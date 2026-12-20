@@ -2,7 +2,7 @@
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QComboBox, QFrame, QHBoxLayout, QLabel, QPushButton, QSlider
 
-from .speech_read import ReadAloud
+from .speech_read import LABEL_LEVELS, ReadAloud
 
 
 class SpeakBar(QFrame):
@@ -34,6 +34,12 @@ class SpeakBar(QFrame):
         self.speed.setFixedWidth(120)
         self.speed.valueChanged.connect(self._speed)
         h.addWidget(self.speed)
+        h.addWidget(QLabel("Pauses"))
+        self.pauses = QComboBox()
+        self.pauses.addItems(list(LABEL_LEVELS))
+        self.pauses.setToolTip("How long the voice rests at commas, full stops, paragraphs and titles")
+        self.pauses.activated.connect(self._pauses)
+        h.addWidget(self.pauses)
         h.addWidget(QLabel("Voice"))
         self.voice = QComboBox()
         self.voice.setMinimumWidth(170)
@@ -54,6 +60,9 @@ class SpeakBar(QFrame):
         self.speed.setValue(int(pr.get("speed", 0)))
         self.speed.blockSignals(False)
         self.reader.set_rate(self.speed.value() / 10)
+        lv = max(0, min(len(LABEL_LEVELS) - 1, int(pr.get("pauses", 1))))
+        self.pauses.setCurrentIndex(lv)
+        self.reader.set_pause_level(lv)
         name = pr.get("voice", "")
         for i, v in enumerate(self.reader.voices()):
             if v.name() == name:
@@ -61,10 +70,15 @@ class SpeakBar(QFrame):
                 self.reader.set_voice_index(i)
 
     def _save_prefs(self):
-        self.tab.host.state.set_pref("speech", {"speed": self.speed.value(), "voice": self.reader.voice_name})
+        self.tab.host.state.set_pref("speech", {"speed": self.speed.value(), "voice": self.reader.voice_name,
+                                           "pauses": self.pauses.currentIndex()})
 
     def _speed(self, v):
         self.reader.set_rate(v / 10)
+        self._save_prefs()
+
+    def _pauses(self, i):
+        self.reader.set_pause_level(i)
         self._save_prefs()
 
     def _voice(self, i):

@@ -78,6 +78,10 @@ YouTube, Facebook, Instagram, TikTok, X/Twitter, Vimeo, Dailymotion, SoundCloud,
   installed on your Windows (nothing goes online). The sentence being read is highlighted and pages turn by themselves.
   Pause/resume, previous/next sentence, speed and voice choice (remembered). Languages without an installed voice are
   skipped with a note (Windows has no Amharic voice by default). Scanned books need text recognition first.
+  **Narrator pauses:** a short rest at commas, semicolons and colons, a longer one at each full stop, longer still between
+  paragraphs, and the longest before and after a title (a short line standing alone). The **Pauses** box (Short / Normal /
+  Long) scales all of them and is remembered. Paragraphs and titles are found from the page layout (text blocks, spacing,
+  indent), so they work best on real text pages; a book laid out one line per block may sound a little less natural.
 - **Sync reading data** (Tools): keeps where you stopped in each book, bookmarks, highlights, notes and reader/voice settings
   the same on all your computers, through a folder your cloud app syncs (Dropbox, OneDrive, Google Drive, USB, network drive)
   or a WebDAV server (Nextcloud, ownCloud…). Books are not copied; the same book is recognised on each computer. Highlights
