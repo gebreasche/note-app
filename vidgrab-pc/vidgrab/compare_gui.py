@@ -6,7 +6,7 @@ from PySide6.QtWidgets import (QCheckBox, QFileDialog, QFrame, QHBoxLayout, QPus
 from . import compare as cp
 from .books import BOOK_FILTER
 from .tools_gui import card, label
-from .widgets import ElidedLabel, reveal, run_bg
+from .widgets import ElidedLabel, FlowLayout, reveal, run_bg
 
 
 class ComparePage(QWidget):
@@ -43,7 +43,7 @@ class ComparePage(QWidget):
             row.addWidget(b)
             row.addWidget(x)
             bl.addLayout(row)
-        opts = QHBoxLayout()
+        opts = FlowLayout()
         self.ic = QCheckBox("Ignore capital letters")
         self.isp = QCheckBox("Ignore extra spaces")
         self.isp.setChecked(True)

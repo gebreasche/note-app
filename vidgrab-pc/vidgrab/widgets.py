@@ -182,6 +182,8 @@ class FlowLayout(QLayout):
         """A column of widgets (a layout) is kept together as one block that wraps as a whole."""
         from PySide6.QtWidgets import QWidget
         box = QWidget()
+        box.setObjectName("flowbox")
+        box.setStyleSheet("#flowbox { background: transparent; }")      # show the card colour, not a darker box
         lay.setContentsMargins(0, 0, 0, 0)
         box.setLayout(lay)
         super().addWidget(box)

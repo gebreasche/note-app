@@ -7,7 +7,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QHBoxLayout, Q
 
 from . import books
 from .tools_gui import ConvRow, FolderField, ProgressBlock, Worker, card, label
-from .widgets import fmt_size
+from .widgets import FlowLayout, fmt_size
 
 
 def book_files(paths):
@@ -31,7 +31,7 @@ class BooksPage(QWidget):
 
         top = QHBoxLayout()
         top.addWidget(label("Add books (EPUB, MOBI, AZW3, PDF, DOCX, FB2, TXT, comics…). Drag them onto the window too.",
-                            "sub"), 1)
+                            "sub", True), 1)
         for text, fn in (("Add books…", self.add_dialog), ("Clear", self.clear)):
             b = QPushButton(text)
             b.clicked.connect(fn)
@@ -67,7 +67,7 @@ class BooksPage(QWidget):
         modes.addStretch(1)
         g.addLayout(modes)
 
-        row = QHBoxLayout()
+        row = FlowLayout()
         self.target = QComboBox()
         self.target.addItems(list(books.TARGETS))
         self.page_size = QComboBox()

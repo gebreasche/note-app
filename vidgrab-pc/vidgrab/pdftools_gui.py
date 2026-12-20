@@ -8,7 +8,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QFrame, QHBoxL
 from . import books, pdftools
 from .cutpreview import PagePreview
 from .tools_gui import close_button, FolderField, ProgressBlock, Worker, card, label
-from .widgets import ElidedLabel, fmt_size, reveal, run_bg
+from .widgets import ElidedLabel, FlowLayout, fmt_size, reveal, run_bg
 
 ALL_EXTS = books.BOOK_EXTS | pdftools.IMAGE_EXTS | {".fb2", ".xps"}
 FILTER = "Books, documents and pictures (" + " ".join("*" + e for e in sorted(ALL_EXTS)) + ");;All files (*)"
@@ -27,7 +27,7 @@ class BookCutPage(QWidget):
         v = QVBoxLayout(self)
         v.setContentsMargins(0, 8, 0, 0)
         top = QHBoxLayout()
-        top.addWidget(label("Choose a PDF (or any book or document). Drag one onto the window too.", "sub"), 1)
+        top.addWidget(label("Choose a PDF (or any book or document). Drag one onto the window too.", "sub", True), 1)
         b = QPushButton("Choose a book…")
         b.clicked.connect(self.choose)
         self.close_btn = close_button(self)
@@ -54,7 +54,7 @@ class BookCutPage(QWidget):
         opt = card()
         g = QVBoxLayout(opt)
         g.setContentsMargins(14, 12, 14, 12)
-        row = QHBoxLayout()
+        row = FlowLayout()
         self.mode = QComboBox()
         self.mode.addItems(pdftools.CUT_MODES)
         self.ranges = QLineEdit()
@@ -250,7 +250,7 @@ class MergePage(QWidget):
         v = QVBoxLayout(self)
         v.setContentsMargins(0, 8, 0, 0)
         top = QHBoxLayout()
-        top.addWidget(label("Add the files to join (PDF, pictures, EPUB, Word, text…). Use ▲ ▼ to set the order.", "sub"), 1)
+        top.addWidget(label("Add the files to join (PDF, pictures, EPUB, Word, text…). Use ▲ ▼ to set the order.", "sub", True), 1)
         for text, fn in (("Add files…", self.add_dialog), ("Clear", self.clear)):
             b = QPushButton(text)
             b.clicked.connect(fn)
@@ -272,7 +272,7 @@ class MergePage(QWidget):
         opt = card()
         g = QVBoxLayout(opt)
         g.setContentsMargins(14, 12, 14, 12)
-        row = QHBoxLayout()
+        row = FlowLayout()
         self.target = QComboBox()
         self.target.addItems(list(pdftools.MERGE_TARGETS))
         self.page_size = QComboBox()

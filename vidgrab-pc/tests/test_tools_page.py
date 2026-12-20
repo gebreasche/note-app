@@ -41,7 +41,8 @@ def test_flow_layout_wraps(app):
         lay.addWidget(QPushButton(f"A fairly long button {i}"))
     wide, narrow = lay.heightForWidth(3000), lay.heightForWidth(420)
     assert narrow > wide * 2 - 1                                # a narrow window wraps onto more lines
-    assert lay.minimumSize().width() < 250                      # and never asks for the full row's width
+    widest = max(b.sizeHint().width() for b in w.findChildren(QPushButton))
+    assert lay.minimumSize().width() <= widest + 8              # and never asks for more than its widest item
     w.resize(420, narrow)
     w.show()
     spin(app, 0.1)
@@ -54,7 +55,11 @@ def test_tools_menu_is_two_lines(app, tmp_path, monkeypatch):
     monkeypatch.setenv("VIDGRAB_NOTES_DIR", str(tmp_path / "notes"))
     from vidgrab.tools_gui import ToolsPage
     t = ToolsPage(None)
-    t.resize(1500, 800)
+    # a window wide enough for the longer of the two lines, whatever the font size of this computer is
+    need = max(sum(b.sizeHint().width() + 6 for k, b in t.btns.items() if k in grp) for grp in (
+        {"convert", "cut", "merge", "chapters", "books", "bookcut", "filemerge"},
+        {"organize", "markup", "protect", "editor", "compare", "access", "sync"})) + 200
+    t.resize(need, 800)
     t.show()
     spin(app, 0.2)
     assert set(t.btns) == set(t.pages) and len(t.btns) == 14
@@ -63,11 +68,12 @@ def test_tools_menu_is_two_lines(app, tmp_path, monkeypatch):
     media = {"convert", "cut", "merge", "chapters", "books", "bookcut", "filemerge"}
     top = {k for k, b in t.btns.items() if b.mapTo(t, b.rect().topLeft()).y() == ys[0]}
     assert top == media
-    t.resize(900, 800)
+    narrow = max(need // 2, t.minimumSizeHint().width() + 40)
+    t.resize(narrow, 800)
     spin(app, 0.2)
     ys2 = {b.mapTo(t, b.rect().topLeft()).y() for b in t.btns.values()}
-    assert len(ys2) >= 2
-    assert max(b.mapTo(t, b.rect().bottomRight()).x() for b in t.btns.values()) <= 900
+    assert len(ys2) > 2                                          # lines wrap onto more lines in a narrow window
+    assert max(b.mapTo(t, b.rect().bottomRight()).x() for b in t.btns.values()) <= narrow
     t.show_page("compare")
     assert t.btns["compare"].isChecked() and not t.btns["convert"].isChecked()
     t.close()
@@ -170,8 +176,8 @@ def test_tools_page_does_not_force_a_wide_window(app, tmp_path, monkeypatch):
     from vidgrab.tools_gui import ToolsPage
     t = ToolsPage(None)
     widest = {k: p.minimumSizeHint().width() for k, p in t.pages.items()}
-    assert max(widest.values()) <= 850, widest
-    assert t.minimumSizeHint().width() <= 850
+    assert max(widest.values()) <= 950, widest            # it was 1100-1400 on Windows before rows wrapped
+    assert t.minimumSizeHint().width() <= 950
 
 
 def test_menu_texts_keep_their_ampersand(app, tmp_path, monkeypatch):

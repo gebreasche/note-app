@@ -193,7 +193,7 @@ class EditorPage(QWidget):
 
         # ---- find bar
         self.findbar = card()
-        fl = QHBoxLayout(self.findbar)
+        fl = FlowLayout(self.findbar)
         fl.setContentsMargins(10, 6, 10, 6)
         self.find_edit = QLineEdit()
         self.find_edit.setPlaceholderText("Find")

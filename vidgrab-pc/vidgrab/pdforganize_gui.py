@@ -11,7 +11,7 @@ from . import pdforganize as po
 from .media import Cancelled
 from .pdftools_gui import FILTER, usable
 from .tools_gui import close_button, confirm_discard, ProgressBlock, Worker, card, label
-from .widgets import ElidedLabel, reveal, run_bg
+from .widgets import ElidedLabel, FlowLayout, reveal, run_bg
 
 THUMB = 130
 
@@ -43,7 +43,7 @@ class OrganizePage(QWidget):
         v.addLayout(top)
 
         bar = card()
-        bl = QHBoxLayout(bar)
+        bl = FlowLayout(bar)
         bl.setContentsMargins(10, 8, 10, 8)
         self.buttons = {}
         for key, text, tip, fn in (

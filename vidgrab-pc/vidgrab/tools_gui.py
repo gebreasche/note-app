@@ -218,7 +218,7 @@ class ConvertPage(QWidget):
         v.setContentsMargins(0, 8, 0, 0)
 
         top = QHBoxLayout()
-        top.addWidget(label("Add audio or video files. You can drag them onto this window too.", "sub"), 1)
+        top.addWidget(label("Add audio or video files. You can drag them onto this window too.", "sub", True), 1)
         for text, fn in (("Add files…", self.add_dialog), ("Add folder…", self.add_folder), ("Clear", self.clear)):
             b = QPushButton(text)
             b.clicked.connect(fn)
@@ -239,7 +239,7 @@ class ConvertPage(QWidget):
         v.addWidget(self.scroll, 1)
 
         opt = card()
-        g = QHBoxLayout(opt)
+        g = FlowLayout(opt)
         g.setContentsMargins(14, 12, 14, 12)
         self.fmt = QComboBox()
         self.fmt.addItems(media.AUDIO_FORMATS)
@@ -429,7 +429,7 @@ class CutPage(QWidget):
         v = QVBoxLayout(self)
         v.setContentsMargins(0, 8, 0, 0)
         top = QHBoxLayout()
-        self.name = label("Open an audio or video file to cut a part out of it.", "sub")
+        self.name = label("Open an audio or video file to cut a part out of it.", "sub", True)
         b = QPushButton("Open file…")
         b.setObjectName("primary")
         b.clicked.connect(self.open_dialog)
@@ -667,7 +667,7 @@ class MergePage(QWidget):
         v.setContentsMargins(0, 8, 0, 0)
         top = QHBoxLayout()
         top.addWidget(label("Add the files in any order, then drag them (or use the arrows) into the order you want.",
-                            "sub"), 1)
+                            "sub", True), 1)
         for text, fn in (("Add files…", self.add_dialog), ("Add folder…", self.add_folder)):
             b = QPushButton(text)
             b.clicked.connect(fn)
@@ -693,7 +693,7 @@ class MergePage(QWidget):
         v.addWidget(self.total)
 
         opt = card()
-        o = QHBoxLayout(opt)
+        o = FlowLayout(opt)
         o.setContentsMargins(14, 12, 14, 12)
         self.name = QLineEdit("Merged")
         self.fmt = QComboBox()
@@ -839,7 +839,7 @@ class ChaptersPage(QWidget):
         v.setContentsMargins(0, 8, 0, 0)
 
         top = QHBoxLayout()
-        self.name = label("Open an audiobook (MP3, M4B, …) — any length. Works fully offline.", "sub")
+        self.name = label("Open an audiobook (MP3, M4B, …) — any length. Works fully offline.", "sub", True)
         b = QPushButton("Open audiobook…")
         b.setObjectName("primary")
         b.clicked.connect(self.open_dialog)
