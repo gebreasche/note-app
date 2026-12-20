@@ -86,7 +86,7 @@ YouTube, Facebook, Instagram, TikTok, X/Twitter, Vimeo, Dailymotion, SoundCloud,
 - **Word and RTF open as real pages** (Reader): DOCX/DOCM and RTF files are drawn with the file's own page size and
   margins, fonts (the ones installed on your PC), colours, sizes, spacing, indents, numbered/bulleted lists, tables with
   borders and shading, picture sizes and crops, tab columns with dotted leaders (tables of contents), headers/footers with page
-  numbers, landscape/column sections, footnotes (listed at the end). Search, highlights and read aloud work as in a PDF.
+  numbers, landscape/column sections, footnotes (at the bottom of their own page). Search, highlights and read aloud work as in a PDF.
   Not drawn: text wrapping around floating pictures, charts/equations/SmartArt, tracked changes, text-box positions.
   If drawing fails, the older reflowable view is used. ODT/DOC/other formats still use the reflowable view.
 - **Incognito mode (on by default): no history.** The download list and library are never saved to disk, nothing is
@@ -146,6 +146,6 @@ contents), numbered and bulleted lists (nested numbers like 1.1), tables with th
 headers and footers with page numbers, page-style switches (for example a landscape section) and footnotes. If the page
 view can't read a file, the Reader shows it as reflowable text instead, so it always opens.
 
-Limits: no text wrapping around floating pictures, footnotes are listed at the end of the document (not on each page),
+Limits: no text wrapping around floating pictures, footnotes in multi-column sections follow that section (single-column ones sit at the bottom of their page), end notes are listed at the end,
 charts, formulas and drawn shapes are left out, tracked changes are not shown, and a font that is not installed is replaced by a
 look-alike, so line breaks can move a little. Word and ODT tables now keep the exact column widths the file gives.

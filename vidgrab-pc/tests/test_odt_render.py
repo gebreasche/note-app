@@ -197,8 +197,8 @@ def test_footnotes_page_breaks_and_style_switch(tmp_path):
     assert d.page_count == 3
     assert abs(d[0].rect.width - 595.3) < 1 and abs(d[2].rect.width - 283.5) < 1 and abs(d[2].rect.height - 566.9) < 1
     assert "Second page" in d[1].get_text() and "tall narrow" in d[2].get_text()
-    last = d[d.page_count - 1].get_text()
-    assert "The note text." in last
+    assert "The note text." in d[0].get_text()          # the note is on the page of its mark
+    assert "The note text." not in d[2].get_text()
     assert "First1" in d[0].get_text().replace("\n", "")
 
 
@@ -265,3 +265,33 @@ def test_reader_opens_odt_as_real_pages_and_falls_back(tmp_path):
     except Exception:
         pass
     assert BookDoc(bad).page_count >= 1
+
+
+def _note(n, text):
+    return (f'<text:note text:note-class="footnote"><text:note-citation>{n}</text:note-citation>'
+            f'<text:note-body><text:p text:style-name="Standard">{text}</text:p></text:note-body></text:note>')
+
+
+def test_footnotes_sit_at_the_bottom_of_their_own_page(tmp_path):
+    filler = "Lorem ipsum dolor sit amet. " * 40
+    paras = "".join(f'<text:p text:style-name="Standard">Para {i} {filler}End{i}x{_note(i + 1, f"Note number {i + 1}")}</text:p>'
+                    for i in range(8))
+    d = render(tmp_path, paras)
+    assert d.page_count >= 2
+    seen = 0
+    for pg in d:
+        t = pg.get_text()
+        for i in range(1, 9):
+            if f"Note number {i}" in t:
+                seen += 1
+                assert f"End{i - 1}x" in t, f"note {i} is not on the page of its mark"
+                # and it is below the body text on that page
+                ys = pg.search_for(f"Note number {i}")
+                assert ys and ys[0].y0 > pg.rect.height * 0.5
+    assert seen == 8
+
+
+def test_endnotes_stay_at_the_end(tmp_path):
+    en = _note(1, "An end note.").replace('"footnote"', '"endnote"')
+    d = render(tmp_path, f'<text:p text:style-name="Standard">Body{en}</text:p>')
+    assert "An end note." in d[d.page_count - 1].get_text()
