@@ -281,7 +281,26 @@ def page_dpi(doc, i, default):
 
 
 def has_text(page):
-    return len(page.get_text("text").strip()) >= MIN_TEXT_CHARS
+    """Real, usable text. Text in an old non-Unicode Amharic font is not (it reads as marks), so such a page counts as
+    needing recognition."""
+    from .legacytext import page_garbled
+    return len(page.get_text("text").strip()) >= MIN_TEXT_CHARS and not page_garbled(page)
+
+
+def _flatten(out, pg, dpi):
+    """Turn the last page of `out` into one picture of itself (so text hidden under it, such as old-font marks, is gone and
+    only the recognised words remain). Returns the new page."""
+    pix = pg.get_pixmap(matrix=pymupdf_matrix(dpi), alpha=False)
+    w, h = pg.rect.width, pg.rect.height
+    out.delete_page(len(out) - 1)
+    new = out.new_page(width=w, height=h)
+    new.insert_image(new.rect, stream=pix.tobytes("jpeg", jpg_quality=92))
+    return new
+
+
+def pymupdf_matrix(dpi):
+    import pymupdf
+    return pymupdf.Matrix(dpi / 72.0, dpi / 72.0)
 
 
 def source_as_pdf(path):
@@ -320,8 +339,12 @@ def ocr_document(src, dest, langs, mode="auto", only_missing=True, job=None, wor
     doc = source_as_pdf(src)
     n = len(doc)
     todo = [i for i in range(n) if not (only_missing and has_text(doc[i]))]
+    from .legacytext import page_garbled, unembedded_fonts
+    old_font = {i for i in todo if page_garbled(doc[i])}               # pages whose text is old-font marks
+    had_text = {i for i in todo if len(doc[i].get_text("text").strip()) > 0}
     stats = {"pages": n, "ocred": 0, "words": 0, "mean_conf": 0.0, "skipped": n - len(todo), "seconds": 0.0,
-             "dest": str(dest)}
+             "dest": str(dest), "old_font_pages": len(old_font),
+             "unembedded_fonts": unembedded_fonts(doc, sorted(old_font)) if old_font else []}
     if not todo:
         doc.close()
         raise MediaError("Every page of this file already has text, so there is nothing to recognise.")
@@ -395,6 +418,9 @@ def ocr_document(src, dest, langs, mode="auto", only_missing=True, job=None, wor
         else:
             out.insert_pdf(doc, from_page=i, to_page=i)
             pg = out[-1]
+        if i in had_text and src_page.get_text("text").strip():
+            # the page carried text of its own (old-font marks, or text being replaced): keep the look, drop that text
+            pg = _flatten(out, pg, page_dpi(doc, i, dpi))
         words = [w for w in res.words if w.text.strip()]
         add_text_layer(pg, words, scale)
         pw = pg.rect

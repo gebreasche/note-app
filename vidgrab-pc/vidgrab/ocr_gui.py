@@ -66,7 +66,7 @@ class OcrDialog(QDialog):
 
         v.addWidget(QLabel("Pages"))
         self.pages = QComboBox()
-        self.pages.addItem("Only pages without text (recommended)", True)
+        self.pages.addItem("Only pages without usable text (recommended)", True)
         self.pages.addItem("All pages (replaces text that is already there)", False)
         v.addWidget(self.pages)
 
@@ -169,7 +169,12 @@ class OcrDialog(QDialog):
         mins = stats["seconds"] / 60
         self.status.setText(f"Done: read {stats['ocred']} page(s), {stats['words']} words, average confidence "
                             f"{stats['mean_conf']:.0f}% in {mins:.1f} min." +
-                            ("  Low confidence usually means a poor scan: try the Strong cleanup." if stats["mean_conf"] < 70 else ""))
+                            ("  Low confidence usually means a poor scan: try the Strong cleanup." if stats["mean_conf"] < 70 else "") +
+                            (f"  {stats['old_font_pages']} page(s) had text in an old Amharic font; it was replaced by the recognised text."
+                             if stats.get("old_font_pages") else "") +
+                            ("  The file does not include the font " + ", ".join(stats["unembedded_fonts"][:2]) +
+                             ", so the pictures may already show wrong letters; check the result against the original."
+                             if stats.get("unembedded_fonts") else ""))
         self.start_btn.setText("Open the searchable copy")
         self.start_btn.setEnabled(True)
         self.start_btn.clicked.disconnect()

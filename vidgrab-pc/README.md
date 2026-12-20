@@ -111,3 +111,19 @@ pip install -r requirements-dev.txt
 python main.py
 python -m pytest tests
 ```
+
+## Amharic in old (non-Unicode) fonts
+
+Some files (for example the Federal Negarit Gazette) were typed in old fonts such as Power Geez. The file stores Latin
+letters and punctuation (`68! *9: ;!!<`) and the font draws them as Amharic, so copying, searching and reading aloud give
+marks. VidGrab now:
+
+- notices this in the Reader and offers **Recognise text** (the notice also names a font the file does not carry);
+- treats such pages as "without usable text", so Recognise text reads them with the Amharic recogniser, keeps the page
+  look and removes the old marks (the recognised words replace them);
+- shows a line printed several times on top of itself (fake bold) only once, in selection, search and read aloud;
+- skips old-font sentences in Read aloud with a message instead of speaking marks.
+
+Limits: the result is only as good as the recogniser (good scans work well). If the file does not include the old font, the
+page picture itself may already show wrong letters, and nothing can recover the Amharic from that; the notice says so.
+Converting such files between formats uses the same detection in a later step.

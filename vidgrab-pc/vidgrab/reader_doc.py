@@ -104,7 +104,8 @@ class BookDoc:
         """[(x0, y0, x1, y1, text, line_id)] in reading order (cached). line_id groups words of one text line."""
         cache = self.__dict__.setdefault("_words", {})
         if index not in cache:
-            ws = self.doc.load_page(index).get_text("words")
+            from .legacytext import dedupe_words
+            ws = dedupe_words(self.doc.load_page(index).get_text("words"))          # a line printed twice (fake bold) is one
             cache[index] = [(w[0], w[1], w[2], w[3], w[4], (w[5], w[6])) for w in ws]
         return cache[index]
 
@@ -159,6 +160,27 @@ class BookDoc:
             except Exception:  # noqa: BLE001
                 continue
         return blank / len(idx) >= 0.6
+
+    def old_font_info(self):
+        """Is the text of this PDF in an old non-Unicode Amharic font (it reads as marks such as 68! *9: ;!!<)?
+        -> {'garbled': share of looked-at pages, 'pages': [...], 'fonts': [names the file does not carry]} (cached)."""
+        if "_oldfont" not in self.__dict__:
+            if self.reflowable or not self.is_pdf or self.page_count == 0:
+                self._oldfont = {"garbled": 0.0, "pages": [], "fonts": []}
+            else:
+                from .legacytext import diagnose
+                self._oldfont = diagnose(self.doc)
+        return self._oldfont
+
+    def has_old_font_text(self):
+        return self.old_font_info()["garbled"] >= 0.25
+
+    def page_is_old_font(self, index):
+        from .legacytext import page_garbled
+        try:
+            return page_garbled(self.doc.load_page(index))
+        except Exception:  # noqa: BLE001
+            return False
 
     def guess_outline(self, max_pages=1500, should_stop=lambda: False):
         """A contents list made from the look of the pages, for books that have none: lines set noticeably larger than

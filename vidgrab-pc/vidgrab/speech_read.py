@@ -65,6 +65,7 @@ class ReadAloud(QObject):
         self._sent_cache = {}
         self._said = False            # a sentence of ours is being spoken
         self._warned_am = False
+        self._warned_old = False
         self._voice_for = None
         self.rate = 0.0
         self.voice_name = ""
@@ -124,6 +125,7 @@ class ReadAloud(QObject):
             page = self.view.current_page()
         self.stop(quiet=True)
         self._warned_am = False
+        self._warned_old = False
         n = self.view.doc.page_count
         while page < n:
             sents = self._sents(page)
@@ -211,6 +213,16 @@ class ReadAloud(QObject):
             sents = self._sents(self.page)
             a, b, text = sents[self.idx]
             if not speakable(text):
+                if not self._move(1):
+                    self.stop()
+                    return
+                continue
+            from .legacytext import sentence_garbled
+            if sentence_garbled(text):
+                if not self._warned_old:
+                    self._warned_old = True
+                    self.message.emit("Some text is in an old Amharic font and would be read as marks, so it is skipped. "
+                                      "Use Recognise text to turn it into real Amharic first.")
                 if not self._move(1):
                     self.stop()
                     return

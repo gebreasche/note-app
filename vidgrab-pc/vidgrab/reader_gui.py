@@ -300,11 +300,25 @@ class BookTab(QWidget):
         self.find_edit.setFocus()
         self.find_edit.selectAll()
 
+    SCAN_TEXT = ("This book looks scanned: it is only pictures, so you can't search, select or highlight its text yet.")
+    OLDFONT_TEXT = ("The text of this file is in an old (non-Unicode) Amharic font, so copying, searching and reading aloud "
+                    "give marks instead of Amharic. Recognise the text to replace it with real Amharic; the pages keep their look.")
+
     def _offer_ocr(self, doc):
+        """Show the notice that offers text recognition: for scanned books and for old-font Amharic text."""
         try:
-            return bool(doc.looks_scanned())
+            if doc.looks_scanned():
+                self.scan_text.setText(self.SCAN_TEXT)
+                return True
+            if doc.has_old_font_text():
+                fonts = doc.old_font_info()["fonts"]
+                extra = (f" The file does not include the font ({', '.join(fonts[:2])}), so it may also show wrongly here."
+                         if fonts else "")
+                self.scan_text.setText(self.OLDFONT_TEXT + extra)
+                return True
         except Exception:  # noqa: BLE001
-            return False
+            pass
+        return False
 
     def request_ocr(self):
         """The PDF or picture to read for text: the file itself, or the PDF copy a DjVu etc. is read from."""
