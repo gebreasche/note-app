@@ -97,6 +97,14 @@ YouTube, Facebook, Instagram, TikTok, X/Twitter, Vimeo, Dailymotion, SoundCloud,
   their page, links, page size and margins. Approximate: headers and footers, several sections with different page setups, table
   borders and shading, tab stops, list number styles (shown 1. 2. 3.), floating pictures/drawings and text boxes. Word 6/95 files
   and files this reader cannot follow show as reflowable text.
+- **Spreadsheets open as printed pages** (Reader): XLSX/XLSM, old XLS and ODS show the sheets with the file's own column widths,
+  row heights, fonts, sizes, colours, fills, borders, alignment, merged cells and number formats (thousands separators, currency,
+  percent, dates and times, `[Red]` negatives, fractions, scientific). Each sheet starts on a new page and is listed in the contents.
+  Wide sheets are shrunk a little to fit or continue on further pages across; long ones continue down with the header rows
+  repeated (when the file sets print titles); hidden rows and columns stay hidden; the file's paper size, orientation, margins and
+  scale are used. Text that runs over empty neighbours does so as in Excel; text blocked by a neighbour makes its column wider
+  (up to a limit) so nothing is cut off. Not drawn: charts, pictures, conditional formatting, formulas (the saved results show),
+  rich text inside a cell. Very long sheets show the first 6,000 rows. Page setup is not stored in old XLS files (A4 is used).
   If drawing fails, the older reflowable view is used. ODT/DOC/other formats still use the reflowable view.
 - **Incognito mode (on by default): no history.** The download list and library are never saved to disk, nothing is
   remembered between sessions, and unfinished downloads are deleted when you quit. Your finished files stay in your folder.

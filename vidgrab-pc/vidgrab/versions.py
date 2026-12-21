@@ -57,8 +57,11 @@ class VersionStore:
         existing = self.list(path)
         if existing and existing[0].get("sha") == digest and not force:
             return None
-        vid = f"{int(time.time() * 1000)}{uuid.uuid4().hex[:4]}"
-        meta = {"id": vid, "time": time.time(), "label": label, "size": len(data), "ext": ext, "sha": digest, "file": f"{vid}.{ext}"}
+        now = time.time()
+        if existing:
+            now = max(now, existing[0]["time"] + 0.001)              # strictly newer, even where the clock ticks coarsely (Windows)
+        vid = f"{int(now * 1000)}{uuid.uuid4().hex[:4]}"
+        meta = {"id": vid, "time": now, "label": label, "size": len(data), "ext": ext, "sha": digest, "file": f"{vid}.{ext}"}
         if self.persist_fn():
             d = self._dir(path)
             d.mkdir(parents=True, exist_ok=True)

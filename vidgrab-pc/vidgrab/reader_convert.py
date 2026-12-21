@@ -42,7 +42,7 @@ def cache_dir():
 
 def _key(path):
     st = os.stat(path)
-    return hashlib.sha1(f"{Path(path).resolve()}|{st.st_size}|{int(st.st_mtime)}|v5".encode("utf-8")).hexdigest()[:20]
+    return hashlib.sha1(f"{Path(path).resolve()}|{st.st_size}|{int(st.st_mtime)}|v6".encode("utf-8")).hexdigest()[:20]
 
 
 def convert_for_reading(path):
@@ -83,6 +83,11 @@ def convert_for_reading(path):
             return _rtf_to_pdf(path, key)
         except Exception:  # noqa: BLE001
             pass
+    if ext in SHEET_EXTS:
+        try:
+            return _sheet_to_pdf(path, key, ext)
+        except Exception:  # noqa: BLE001
+            pass
     if ext in OFFICE_EXTS:
         return _office_to_html(path, key)
     raise MediaError("This kind of file can't be opened here.")
@@ -107,6 +112,22 @@ def _odt_to_pdf(path, key):
     dest = cache_dir() / (key + ".pdf")
     part = dest.with_suffix(".part")
     render_odt(path, part)
+    part.replace(dest)
+    return str(dest)
+
+
+SHEET_EXTS = {".xlsx", ".xlsm", ".xltx", ".xltm", ".xls", ".ods", ".ots"}
+
+
+def _sheet_to_pdf(path, key, ext):
+    """Spreadsheets open as printed pages: the file's own column widths, row heights, fonts, colours, fills, borders and number formats."""
+    from .sheet_render import render_workbook
+    from .sheetmodel import read_ods_sheets, read_xls_sheets, read_xlsx_sheets
+    book = (read_xls_sheets if ext == ".xls" else read_ods_sheets if ext in (".ods", ".ots") else read_xlsx_sheets)(path)
+    book.title = path.stem
+    dest = cache_dir() / (key + ".pdf")
+    part = dest.with_suffix(".part")
+    render_workbook(book, part)
     part.replace(dest)
     return str(dest)
 
