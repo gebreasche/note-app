@@ -74,7 +74,7 @@ def test_it_is_drawn_like_the_printed_sheet(book, tmp_path):
     try:
         assert d.page_count == 2 and [t[1] for t in d.get_toc()] == ["Sales Q1", "Second"]
         t = d[0].get_text()
-        flat = t.replace("\xa0", " ")
+        flat = t.replace("\xa0", " ").replace("\u2010", "-")
         assert "$45,230.50" in flat, flat
         assert "-5.0%" in flat, flat
         assert "ምዕራብ" in flat or sys.platform == "win32", flat       # (Windows runners may lack an Ethiopic font)
@@ -84,7 +84,7 @@ def test_it_is_drawn_like_the_printed_sheet(book, tmp_path):
         spans = [s for b in d[0].get_text("dict")["blocks"] for l in b.get("lines", []) for s in l["spans"]]
         title = [s for s in spans if "Quarterly" in s["text"]][0]
         assert round(title["size"]) == 16 and title["color"] == 0x1F4E78
-        red = [s for s in spans if s["text"].strip() == "-5.0%"][0]
+        red = [s for s in spans if s["text"].strip().replace("\u2010", "-") == "-5.0%"][0]
         assert red["color"] == 0xFF0000
         # the merged title is centred over the four columns
         tb = pymupdf.Rect(title["bbox"])
