@@ -106,6 +106,13 @@ YouTube, Facebook, Instagram, TikTok, X/Twitter, Vimeo, Dailymotion, SoundCloud,
   (up to a limit) so nothing is cut off. Not drawn: charts, pictures, conditional formatting, formulas (the saved results show),
   rich text inside a cell. Very long sheets show the first 6,000 rows. Page setup is not stored in old XLS files (A4 is used).
   If drawing fails, the older reflowable view is used. ODT/DOC/other formats still use the reflowable view.
+- **Slides open as slides** (Reader): PPTX/PPTM/PPSX/POTX and ODP show one page per slide in the slide's own size, with the
+  theme's colours and fonts, backgrounds (colour, gradient, picture), the master and layout decorations, shapes (rectangles,
+  rounded boxes, ovals, arrows, stars, lines with arrowheads, free-form drawings), pictures with their cropping, tables with their
+  styles, and text with its bullets, numbering, sizes, colours, spacing and alignment. Each slide is listed in the contents as
+  "Slide 3: Title". Old **PPT** files are shown as plain 4:3 slides (title and bullets), because their design is not read.
+  Not drawn: animations and transitions, charts, SmartArt and embedded objects (a labelled box shows where they are), shadows and
+  other effects, WordArt, speaker notes pages, EMF/WMF pictures.
 - **Incognito mode (on by default): no history.** The download list and library are never saved to disk, nothing is
   remembered between sessions, and unfinished downloads are deleted when you quit. Your finished files stay in your folder.
 - Dark-green (default) or light theme, one-click **engine update** when a site changes

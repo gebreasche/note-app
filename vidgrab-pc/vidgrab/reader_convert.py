@@ -42,7 +42,7 @@ def cache_dir():
 
 def _key(path):
     st = os.stat(path)
-    return hashlib.sha1(f"{Path(path).resolve()}|{st.st_size}|{int(st.st_mtime)}|v6".encode("utf-8")).hexdigest()[:20]
+    return hashlib.sha1(f"{Path(path).resolve()}|{st.st_size}|{int(st.st_mtime)}|v7".encode("utf-8")).hexdigest()[:20]
 
 
 def convert_for_reading(path):
@@ -88,6 +88,11 @@ def convert_for_reading(path):
             return _sheet_to_pdf(path, key, ext)
         except Exception:  # noqa: BLE001
             pass
+    if ext in SLIDE_EXTS:
+        try:
+            return _slides_to_pdf(path, key, ext)
+        except Exception:  # noqa: BLE001
+            pass
     if ext in OFFICE_EXTS:
         return _office_to_html(path, key)
     raise MediaError("This kind of file can't be opened here.")
@@ -128,6 +133,27 @@ def _sheet_to_pdf(path, key, ext):
     dest = cache_dir() / (key + ".pdf")
     part = dest.with_suffix(".part")
     render_workbook(book, part)
+    part.replace(dest)
+    return str(dest)
+
+
+SLIDE_EXTS = {".pptx", ".pptm", ".potx", ".potm", ".ppsx", ".ppsm", ".odp", ".otp", ".ppt", ".pps", ".pot"}
+
+
+def _slides_to_pdf(path, key, ext):
+    """Presentations open as slides: one page per slide, in the slide's own size, with its shapes, pictures, tables and text."""
+    from .slide_render import render_deck
+    if ext in (".odp", ".otp"):
+        from .slide_odp import read_odp_slides as rd
+    elif ext in (".ppt", ".pps", ".pot"):
+        from .slide_ppt import read_ppt_slides as rd
+    else:
+        from .slide_pptx import read_pptx_slides as rd
+    deck = rd(path)
+    deck.title = path.stem
+    dest = cache_dir() / (key + ".pdf")
+    part = dest.with_suffix(".part")
+    render_deck(deck, part)
     part.replace(dest)
     return str(dest)
 
