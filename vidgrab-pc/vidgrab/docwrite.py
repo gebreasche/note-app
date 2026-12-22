@@ -576,9 +576,9 @@ def _pdf_header_footer(d, doc, own, margins):
             pg.insert_htmlbox(rect, html, css="body{font-family:serif;font-size:9pt;color:#444444;}")
 
 
-def write_pdf(doc, out, page="A5 (book)", fontsize=11, progress=None):
+def write_pdf(doc, out, page="A4", fontsize=11, progress=None):
     import pymupdf
-    w, h = PAGE_SIZES.get(page, PAGE_SIZES["A5 (book)"])
+    w, h = PAGE_SIZES.get(page, PAGE_SIZES["A4"])
     margin = 46 if w < 450 else 60
     own = doc.page or {}
     if own.get("w") and own.get("h"):                    # the document's own page setup wins over the preset

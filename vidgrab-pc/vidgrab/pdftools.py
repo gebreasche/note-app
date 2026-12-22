@@ -59,7 +59,7 @@ def _progress(q, frac, text=""):
         q.put(("p", frac, text))
 
 
-def _pdf_of(src, tmpdir, q, page_name="A5 (book)"):
+def _pdf_of(src, tmpdir, q, page_name="A4"):
     """The file as a PDF: PDFs as they are, pictures and other formats turned into PDF first."""
     import pymupdf
     p = Path(src)

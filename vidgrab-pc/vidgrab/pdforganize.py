@@ -15,7 +15,7 @@ from .pdftools import IMAGE_EXTS, _pdf_of, safe_name, unique_path
 BLANK = -1
 
 
-def load_pdf_bytes(path, page_name="A5 (book)"):
+def load_pdf_bytes(path, page_name="A4"):
     """The file as PDF bytes: PDFs as they are, pictures and other formats converted first."""
     import pymupdf
     p = Path(path)

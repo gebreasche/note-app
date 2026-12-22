@@ -30,7 +30,7 @@ TARGETS = {  # label -> file extension
 }
 BUILTIN_READ = {".pdf", ".epub", ".mobi", ".fb2", ".cbz", ".xps", ".txt", ".html", ".htm", ".xhtml"}
 BUILTIN_WRITE = {"pdf", "txt", "html", "cbz"}
-PAGE_SIZES = ["A5 (book)", "A4", "Letter", "A6 (small)"]
+PAGE_SIZES = ["A4", "A5 (book)", "Letter", "A6 (small)"]
 LEVELS = ["Light — best quality", "Balanced", "Small — smallest file"]
 # (image max size px, JPEG quality, PDF dpi, PDF image dpi threshold)
 LEVEL_SETTINGS = [(2000, 85, 220, 270), (1400, 70, 150, 190), (900, 52, 100, 130)]
@@ -107,7 +107,7 @@ def _progress(q, frac, text=""):
 
 
 # ------------------------------------------------------ built-in conversions
-def _open_doc(path, page_name="A5 (book)"):
+def _open_doc(path, page_name="A4"):
     import pymupdf
     try:
         doc = pymupdf.open(path)
@@ -311,7 +311,7 @@ def _convert_doc(src, out, target, page_name, q):
 
 
 # ------------------------------------------------------------------ convert
-def convert_book(src, out_dir, target_label, job: Job, page_name="A5 (book)"):
+def convert_book(src, out_dir, target_label, job: Job, page_name="A4"):
     src = Path(src)
     target = TARGETS[target_label]
     if src.suffix.lower() == "." + target:
