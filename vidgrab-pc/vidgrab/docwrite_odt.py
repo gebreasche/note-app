@@ -33,7 +33,7 @@ class _Builder:
 
     # ---------------------------------------------------------- run styles
     def run_style(self, r):
-        key = (r.b, r.i, r.u, r.s, r.sup, r.sub, r.color, r.size, r.font, r.hl)
+        key = (r.b, r.i, r.u, r.s, r.sup, r.sub, r.color, r.size, r.font, r.hl, r.caps)
         if not any(key):
             return None
         if key in self.styles:
@@ -53,6 +53,8 @@ class _Builder:
             p.append('style:text-position="super 58%"')
         elif r.sub:
             p.append('style:text-position="sub 58%"')
+        if r.caps:
+            p.append('fo:font-variant="small-caps"' if r.caps == "small" else 'fo:text-transform="uppercase"')
         if r.color:
             p.append(f'fo:color="{r.color[:7]}"')
         if r.hl:
@@ -65,9 +67,11 @@ class _Builder:
         self.style_xml.append(f'<style:style style:name="{name}" style:family="text"><style:text-properties {" ".join(p)}/></style:style>')
         return name
 
-    def pstyle(self, base, align="", page_break=False):
-        key = (base, align, page_break)
-        if key == ("Standard", "", False):
+    def pstyle(self, base, align="", page_break=False, fmt=None):
+        fkey = tuple(sorted(fmt.items())) if fmt else ()
+        fkey = tuple((k, v) for k, v in fkey if k in ("before", "after", "left", "right", "first", "line", "exact"))
+        key = (base, align, page_break, fkey)
+        if key == ("Standard", "", False, ()):
             return "Standard"
         if key in self.pstyles:
             return self.pstyles[key]
@@ -76,6 +80,14 @@ class _Builder:
         props = ""
         if align in ("center", "right", "justify", "left"):
             props += f' fo:text-align="{"end" if align == "right" else ("start" if align == "left" else align)}"'
+        f = dict(fkey)
+        if f:
+            props += (f' fo:margin-top="{f.get("before", 0):g}pt" fo:margin-bottom="{f.get("after", 0):g}pt" '
+                      f'fo:margin-left="{f.get("left", 0):g}pt" fo:margin-right="{f.get("right", 0):g}pt" fo:text-indent="{f.get("first", 0):g}pt"')
+            if f.get("exact"):
+                props += f' fo:line-height="{f["exact"]:g}pt"'
+            elif f.get("line"):
+                props += f' fo:line-height="{round(f["line"] * 100)}%"'
         if page_break:
             props += ' fo:break-before="page"'
         parent = f' style:parent-style-name="{base}"' if base != "Standard" else ""
@@ -164,12 +176,12 @@ class _Builder:
                     out.append(f'<text:h text:style-name="{self.pstyle(f"Heading_20_{lv}", b.align, pending_break)}" '
                                f'text:outline-level="{lv}">{body}</text:h>')
                 elif b.kind == "quote":
-                    out.append(f'<text:p text:style-name="{self.pstyle("Quotations", b.align, pending_break)}">{body}</text:p>')
+                    out.append(f'<text:p text:style-name="{self.pstyle("Quotations", b.align, pending_break, b.fmt)}">{body}</text:p>')
                 elif b.kind == "code":
                     lines = "<text:line-break/>".join(escape(_BAD.sub("", l)) or "" for l in b.text.split("\n"))
                     out.append(f'<text:p text:style-name="{self.pstyle("Preformatted_20_Text", "", pending_break)}">{lines}</text:p>')
                 else:
-                    out.append(f'<text:p text:style-name="{self.pstyle("Standard", b.align, pending_break)}">{body}</text:p>')
+                    out.append(f'<text:p text:style-name="{self.pstyle("Standard", b.align, pending_break, b.fmt)}">{body}</text:p>')
                 pending_break = False
             elif isinstance(b, Table):
                 self.table(b, out)
@@ -268,6 +280,51 @@ STYLES = ('<?xml version="1.0" encoding="UTF-8"?>\n<office:document-styles ' + N
           '</office:document-styles>')
 
 
+def _hf_xml(paras, tag):
+    out = ""
+    for p in paras:
+        body = ""
+        for r in p.runs:
+            if r.field == "PAGE":
+                body += '<text:page-number text:select-page="current">1</text:page-number>'
+            elif r.field == "NUMPAGES":
+                body += '<text:page-count>1</text:page-count>'
+            else:
+                t = _x(r.text)
+                if r.b or r.i:
+                    t = '<text:span text:style-name="HFs%d">%s</text:span>' % ((1 if r.b else 0) + (2 if r.i else 0), t)
+                body += t
+        al = {"center": "HFc", "right": "HFr"}.get(p.align, "HFl")
+        out += f'<text:p text:style-name="{al}">{body}</text:p>'
+    return f"<style:{tag}>{out}</style:{tag}>" if out else ""
+
+
+def _page_parts(doc):
+    """(automatic styles, master styles) for the page size, margins, header and footer."""
+    pg = doc.page or {}
+    w, h = pg.get("w", 595.3), pg.get("h", 841.9)
+    mt, mb = pg.get("mt", 56.7), pg.get("mb", 56.7)
+    ml, mr = pg.get("ml", 62.4), pg.get("mr", 62.4)
+    hdr, ftr = pg.get("hdr", 28.0), pg.get("ftr", 28.0)
+    has_h, has_f = bool(doc.header), bool(doc.footer)
+    top = min(mt, hdr) if has_h else mt
+    bottom = min(mb, ftr) if has_f else mb
+    layout = (f'<style:page-layout style:name="pm1"><style:page-layout-properties fo:page-width="{w:g}pt" fo:page-height="{h:g}pt" '
+              f'fo:margin-top="{top:g}pt" fo:margin-bottom="{bottom:g}pt" fo:margin-left="{ml:g}pt" fo:margin-right="{mr:g}pt"/>'
+              + (f'<style:header-style><style:header-footer-properties fo:min-height="{max(0.0, mt - top):g}pt" fo:margin-bottom="0pt"/></style:header-style>' if has_h else "")
+              + (f'<style:footer-style><style:header-footer-properties fo:min-height="{max(0.0, mb - bottom):g}pt" fo:margin-top="0pt"/></style:footer-style>' if has_f else "")
+              + "</style:page-layout>")
+    pstyles = "".join(f'<style:style style:name="{n}" style:family="paragraph"><style:paragraph-properties fo:text-align="{a}"/>'
+                      f'<style:text-properties fo:font-size="9pt" fo:color="#444444"/></style:style>'
+                      for n, a in (("HFl", "start"), ("HFc", "center"), ("HFr", "end")))
+    pstyles += "".join(f'<style:style style:name="HFs{k}" style:family="text"><style:text-properties'
+                       + (' fo:font-weight="bold"' if k & 1 else "") + (' fo:font-style="italic"' if k & 2 else "") + "/></style:style>"
+                       for k in (1, 2, 3))
+    master = ('<style:master-page style:name="Standard" style:page-layout-name="pm1">'
+              + _hf_xml(doc.header, "header") + _hf_xml(doc.footer, "footer") + "</style:master-page>")
+    return layout + pstyles, master
+
+
 def write_odt(doc, out, progress=None):
     b = _Builder()
     b.author = doc.author or ""
@@ -288,6 +345,11 @@ def write_odt(doc, out, progress=None):
                + "".join(body) + "</office:text></office:body></office:document-content>")
     # list styles live in the styles file so every list can refer to them
     styles = STYLES.replace("</office:styles>", _list_styles(b.list_names) + "</office:styles>")
+    page_auto, page_master = _page_parts(doc)
+    a, z = styles.index('<style:page-layout style:name="pm1">'), styles.index("</style:page-layout>") + len("</style:page-layout>")
+    styles = styles[:a] + page_auto + styles[z:]
+    a, z = styles.index('<style:master-page style:name="Standard"'), styles.index("</office:master-styles>")
+    styles = styles[:a] + page_master + styles[z:]
     meta = ('<?xml version="1.0" encoding="UTF-8"?>\n<office:document-meta ' + NS + ' office:version="1.2"><office:meta>'
             f'<dc:title>{escape(doc.title or "")}</dc:title><meta:initial-creator>{escape(doc.author or "")}</meta:initial-creator>'
             f'<dc:creator>{escape(doc.author or "")}</dc:creator>'

@@ -11,6 +11,8 @@ from PySide6.QtGui import (QColor, QFont, QImage, QTextBlockFormat, QTextCharFor
 from .docmodel import Cell, Doc, Image, Para, Rule, Run, Table, make_image, merge_runs
 
 KIND = QTextFormat.UserProperty + 1          # block property: "quote" | "code" | "pagebreak"
+SPACED = QTextFormat.UserProperty + 4        # block property: spacing/indents were set explicitly (they are saved with the paragraph)
+PX = 96 / 72                                 # the editor measures in pixels; documents in points
 COMMENT = QTextFormat.UserProperty + 3       # char property: the comment text
 HEADER = QTextFormat.UserProperty + 2        # table cell property: header cell
 LINK_COLOR = "#1a5fb4"
@@ -21,6 +23,36 @@ BODY_PT = 12
 LINE_SEP = "\u2028"
 OBJ = "\ufffc"
 BREAK_TEXT = "──────  page break  ──────"
+
+
+def apply_spacing(bf, f):
+    """Paragraph spacing and indents (points, as in the document model) onto a Qt block format."""
+    bf.setTopMargin(f.get("before", 0.0) * PX)
+    bf.setBottomMargin(f.get("after", 6.0) * PX)
+    bf.setLeftMargin(max(0.0, f.get("left", 0.0)) * PX)
+    bf.setRightMargin(max(0.0, f.get("right", 0.0)) * PX)
+    bf.setTextIndent(f.get("first", 0.0) * PX)
+    if f.get("exact"):
+        bf.setLineHeight(f["exact"] * PX, QTextBlockFormat.FixedHeight.value)
+    elif f.get("line") and abs(f["line"] - 1.0) > 0.01:
+        bf.setLineHeight(f["line"] * 100, QTextBlockFormat.ProportionalHeight.value)
+    else:
+        bf.setLineHeight(100, QTextBlockFormat.ProportionalHeight.value)
+    bf.setProperty(SPACED, True)
+
+
+def spacing_of(bf):
+    """The reverse: -> the fmt dict for a block whose spacing was set explicitly, else {}."""
+    if not bf.hasProperty(SPACED):
+        return {}
+    f = {"before": round(bf.topMargin() / PX, 1), "after": round(bf.bottomMargin() / PX, 1),
+         "left": round(bf.leftMargin() / PX, 1), "right": round(bf.rightMargin() / PX, 1), "first": round(bf.textIndent() / PX, 1)}
+    t = bf.lineHeightType()
+    if t == QTextBlockFormat.FixedHeight.value:
+        f["exact"] = round(bf.lineHeight() / PX, 1)
+    elif t == QTextBlockFormat.ProportionalHeight.value and bf.lineHeight() > 0:
+        f["line"] = round(bf.lineHeight() / 100, 2)
+    return f
 
 
 def default_font():
@@ -55,6 +87,8 @@ class _To:
             f.setForeground(QColor(r.color))
         if r.hl:
             f.setBackground(QColor(r.hl))
+        if r.caps:
+            f.setFontCapitalization(QFont.SmallCaps if r.caps == "small" else QFont.AllUppercase)
         if r.note:
             mark_comment(f, r.note)
         if r.font and not code:
@@ -86,6 +120,8 @@ class _To:
         elif b.kind == "quote":
             bf.setLeftMargin(32)
             bf.setProperty(KIND, "quote")
+        if b.kind in ("p", "quote") and b.fmt and any(k in b.fmt for k in ("before", "after", "line", "exact", "left", "right", "first")):
+            apply_spacing(bf, b.fmt)
         elif b.kind == "code":
             bf.setProperty(KIND, "code")
             bf.setBackground(QColor("#f0f0f0"))
@@ -395,11 +431,12 @@ def _run(cf, text, heading, kind):
     hl = cf.background().color().name() if cf.background().style() != Qt.NoBrush else ""
     size = cf.fontPointSize() if cf.hasProperty(QTextFormat.FontPointSize) else 0.0
     va = cf.verticalAlignment()
+    cap = {QFont.SmallCaps: "small", QFont.AllUppercase: "all"}.get(cf.fontCapitalization(), "")
     u = cf.fontUnderline() and not anchor
     r = Run(text, b=cf.fontWeight() >= QFont.Bold, i=cf.fontItalic(), u=u, s=cf.fontStrikeOut(),
             sup=va == QTextCharFormat.AlignSuperScript, sub=va == QTextCharFormat.AlignSubScript,
             link=cf.anchorHref() if anchor else "", color=color, size=round(size, 1), font=font, hl=hl,
-            note=cf.property(COMMENT) if cf.hasProperty(COMMENT) else "")
+            note=cf.property(COMMENT) if cf.hasProperty(COMMENT) else "", caps=cap)
     if heading:
         r.b, r.size = False, 0.0                # the heading level carries these
     if kind == "code":
@@ -470,7 +507,7 @@ def _para_of(block, images, out, list_cache):
         if kind == "code":
             out.append(Para([Run(text)], "code"))
         else:
-            out.append(Para(runs or [Run("")], kind, level, ordered, al))
+            out.append(Para(runs or [Run("")], kind, level, ordered, al, fmt=spacing_of(bf) if kind in ("p", "quote") else {}))
         first_para = False
     if prev_break and first_para:
         out.append(Rule(True))

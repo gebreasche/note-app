@@ -34,11 +34,12 @@ class Run:
     hl: str = ""               # background / highlight colour "#rrggbb"
     note: str = ""             # a comment attached to this text
     foot: str = ""             # a footnote: this run is its number, `foot` its text
+    caps: str = ""             # "small" (small capitals) or "all" (all capitals)
     field: str = ""            # "PAGE" / "NUMPAGES": a page number that Word keeps up to date (`text` is its stand-in)
 
     def same_style(self, o):
-        return ((self.b, self.i, self.u, self.s, self.sup, self.sub, self.link, self.color, self.size, self.font, self.hl, self.note, self.foot, self.field) ==
-                (o.b, o.i, o.u, o.s, o.sup, o.sub, o.link, o.color, o.size, o.font, o.hl, o.note, o.foot, o.field))
+        return ((self.b, self.i, self.u, self.s, self.sup, self.sub, self.link, self.color, self.size, self.font, self.hl, self.note, self.foot, self.field, self.caps) ==
+                (o.b, o.i, o.u, o.s, o.sup, o.sub, o.link, o.color, o.size, o.font, o.hl, o.note, o.foot, o.field, o.caps))
 
 
 @dataclass
@@ -155,7 +156,7 @@ def merge_runs(runs):
         if out and out[-1].same_style(r):
             out[-1].text += r.text
         else:
-            out.append(Run(r.text, r.b, r.i, r.u, r.s, r.sup, r.sub, r.link, r.color, r.size, r.font, r.hl, r.note, r.foot, field=r.field))
+            out.append(Run(r.text, r.b, r.i, r.u, r.s, r.sup, r.sub, r.link, r.color, r.size, r.font, r.hl, r.note, r.foot, field=r.field, caps=r.caps))
     return out
 
 
@@ -198,8 +199,24 @@ def esc(s):
     return _html.escape(s, quote=False)
 
 
+def _caps_text(text, mode):
+    """Capitals drawn by hand (the PDF engine ignores the CSS ones): all capitals, or small capitals as smaller capitals."""
+    if mode == "all":
+        return esc(text.upper())
+    out, small = [], False
+    for ch in text:
+        low = ch.islower()
+        if low != small:
+            out.append('</span>' if small else '<span style="font-size:82%">')
+            small = low
+        out.append(esc(ch.upper() if low else ch))
+    if small:
+        out.append("</span>")
+    return "".join(out)
+
+
 def run_html(r, fmt=False):
-    t = esc(r.text).replace("\n", "<br/>").replace("\t", "&#160;&#160;&#160;&#160;")
+    t = (_caps_text(r.text, r.caps) if (fmt and r.caps) else esc(r.text)).replace("\n", "<br/>").replace("\t", "&#160;&#160;&#160;&#160;")
     t = re.sub(r"  +", lambda m: " " + "&#160;" * (len(m.group(0)) - 1), t)
     if r.b:
         t = f"<b>{t}</b>"
@@ -222,6 +239,8 @@ def run_html(r, fmt=False):
         css.append(f"background-color:{r.hl}")
     if fmt and r.size:
         css.append(f"font-size:{r.size:g}pt")
+    if r.caps and not fmt:
+        css.append("font-variant:small-caps" if r.caps == "small" else "text-transform:uppercase")
     if fmt and r.font:
         css.append("font-family:'" + _html.escape(r.font.replace("'", ""), quote=True) + "'")
     if css:
@@ -244,7 +263,9 @@ def _para_style(b, fmt):
         css.append("margin:%.1fpt %.1fpt %.1fpt %.1fpt" % (f.get("before", 0), f.get("right", 0), f.get("after", 0), f.get("left", 0)))
         if f.get("first"):
             css.append("text-indent:%.1fpt" % f["first"])
-        if f.get("line") and abs(f["line"] - 1) > 0.03:
+        if f.get("exact"):
+            css.append("line-height:%.1fpt" % f["exact"])
+        elif f.get("line") and abs(f["line"] - 1) > 0.03:
             css.append("line-height:%.2f" % (f["line"] * 1.2))
     return f' style="{";".join(css)}"' if css else ""
 

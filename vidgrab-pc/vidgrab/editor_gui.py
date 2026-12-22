@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, 
                                QToolButton, QVBoxLayout, QWidget)
 
 from . import editor_bridge as eb
+from . import editor_page_gui as pg
 from .books import BOOK_FILTER
 from .docmodel import Doc, Para, Run, make_image
 from .media import MediaError
@@ -65,6 +66,7 @@ class EditorPage(QWidget):
         self.win = win
         self.path, self.images = "", {}
         self.title, self.author, self.lang = "", "", ""
+        self.page, self.header, self.footer = {}, [], []
         self._choice = None            # "overwrite" | "new" once decided for the opened file
         self._last = ""
         self._busy = False
@@ -145,6 +147,17 @@ class EditorPage(QWidget):
         self.hl_btn = self._menu_button("🖍▾", "Highlight", HIGHLIGHTS, self.set_highlight, "No highlight")
         r2.addWidget(self.colour_btn)
         r2.addWidget(self.hl_btn)
+        self.caps_btn = QPushButton("Aa▾")
+        self.caps_btn.setToolTip("Small capitals or all capitals")
+        cm = QMenu(self)
+        for text, mode in (("Normal", ""), ("Small capitals", "small"), ("ALL CAPITALS", "all")):
+            cm.addAction(text, lambda m=mode: self.set_caps(m))
+        self.caps_btn.setMenu(cm)
+        r2.addWidget(self.caps_btn)
+        para_btn = QPushButton("¶ Paragraph…")
+        para_btn.setToolTip("Line spacing, space before and after, indents")
+        para_btn.clicked.connect(self.paragraph_dialog)
+        r2.addWidget(para_btn)
         r2.addSpacing(8)
         for key, text, tip, fn in (("left", "⯇", "Align left", lambda: self.align(Qt.AlignLeft)),
                                    ("center", "☰", "Centre", lambda: self.align(Qt.AlignHCenter)),
@@ -174,6 +187,12 @@ class EditorPage(QWidget):
                               ("💬 All comments", "List, jump to or delete the comments", self.show_comments),
                               ("♿ Accessibility", "Check the document for problems for screen-reader users", self.check_access),
                               ("⌫ Clear formatting", "Remove fonts, colours and sizes from the selection", self.clear_format)):
+            b = QPushButton(text)
+            b.setToolTip(tip)
+            b.clicked.connect(lambda _=False, f=fn: f())
+            r3.addWidget(b)
+        for text, tip, fn in (("📄 Page setup…", "Paper size, orientation and margins", self.page_setup),
+                              ("Header & footer…", "Header, footer and page numbers", self.header_footer)):
             b = QPushButton(text)
             b.setToolTip(tip)
             b.clicked.connect(lambda _=False, f=fn: f())
@@ -341,6 +360,58 @@ class EditorPage(QWidget):
                 self.fmt_btns[other].setChecked(False)
         self._merge(f)
         self.edit.setFocus()
+
+    def set_caps(self, mode):
+        f = QTextCharFormat()
+        f.setFontCapitalization({"small": QFont.SmallCaps, "all": QFont.AllUppercase}.get(mode, QFont.MixedCase))
+        self._merge(f)
+        self.edit.setFocus()
+
+    def paragraph_dialog(self):
+        blocks = [b for b in self._blocks_in_selection() if b.textList() is None]
+        if not blocks:
+            self.info.setText("Spacing and indents apply to ordinary paragraphs, not list items.")
+            return
+        cur = eb.spacing_of(blocks[0].blockFormat())
+        if not cur:                                          # what the paragraph looks like now, in points
+            bf = blocks[0].blockFormat()
+            cur = {"before": round(bf.topMargin() / eb.PX, 1), "after": round(bf.bottomMargin() / eb.PX, 1)}
+        dlg = pg.ParagraphDialog(cur, self)
+        if not dlg.exec():
+            return
+        f = dlg.result_fmt()
+        c = self.edit.textCursor()
+        c.beginEditBlock()
+        for blk in blocks:
+            bc = QTextCursor(blk)
+            bf = bc.blockFormat()
+            eb.apply_spacing(bf, f)
+            bc.setBlockFormat(bf)
+        c.endEditBlock()
+        self.edit.setFocus()
+
+    def page_setup(self):
+        dlg = pg.PageSetupDialog(self.page, self)
+        if dlg.exec():
+            self.page = dlg.result_page(self.page)
+            self.edit.document().setModified(True)
+            self._page_info()
+
+    def header_footer(self):
+        dlg = pg.HeaderFooterDialog(self.header, self.footer, self.page.get("first_blank"), self)
+        if dlg.exec():
+            self.header, self.footer, first = dlg.result()
+            self.page = {**self.page, "first_blank": first} if first else {k: v for k, v in self.page.items() if k != "first_blank"}
+            self.edit.document().setModified(True)
+            self._page_info()
+
+    def _page_info(self):
+        w, h = self.page.get("w", 595.3), self.page.get("h", 841.9)
+        name = next((n for n, (pw, ph) in pg.PAPER.items() if {round(pw), round(ph)} == {round(w), round(h)}), f"{w / 72:.1f} × {h / 72:.1f} in")
+        bits = [f"Page: {name}{' landscape' if w > h else ''}"]
+        if self.header or self.footer:
+            bits.append("header/footer on")
+        self.info.setText(" · ".join(bits))
 
     def set_font(self, family):
         f = QTextCharFormat()
@@ -854,6 +925,7 @@ class EditorPage(QWidget):
         self.path = path
         self._choice = None
         self.title, self.author, self.lang = doc.title, doc.author, doc.lang
+        self.page, self.header, self.footer = dict(doc.page or {}), list(doc.header or []), list(doc.footer or [])
         self._update_count()
         self._sync_toolbar()
         self.edit.moveCursor(QTextCursor.Start)
@@ -864,8 +936,10 @@ class EditorPage(QWidget):
         pass
 
     def current_doc(self):
-        return eb.qt_to_doc(self.edit.document(), self.images, self.title or (Path(self.path).stem if self.path else ""),
-                            self.author, self.lang)
+        d = eb.qt_to_doc(self.edit.document(), self.images, self.title or (Path(self.path).stem if self.path else ""),
+                         self.author, self.lang)
+        d.page, d.header, d.footer = dict(self.page), list(self.header), list(self.footer)
+        return d
 
     def save(self):
         ext = Path(self.path).suffix.lower().lstrip(".") if self.path else ""

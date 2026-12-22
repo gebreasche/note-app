@@ -196,3 +196,14 @@ widths, merged cells, shading and borders, pictures (inline or floating beside t
 converted the same way. Tested by re-drawing the result and comparing word positions with the original PDF: ordinary pages land within
 3 pt for about 97% of the words. Not checked in Microsoft Word itself, only in LibreOffice; very unusual PDFs (heavy graphics, rotated
 text) fall back to plain reading-order text.
+
+## Editor: paragraph and page basics
+
+- **¶ Paragraph…** sets line spacing (single, 1.15, 1.5, double or an exact height), space before and after, left and right indents
+  and a first-line or hanging indent for the selected paragraphs.
+- **Aa▾** switches the selection to small capitals or all capitals.
+- **📄 Page setup…** sets the paper (A4, A5, A3, Letter, Legal or custom), orientation and the four margins.
+- **Header & footer…** sets header text, footer text, and page numbers (top or bottom, left/centre/right; "1", "Page 1" or "Page 1 of N"),
+  with an option to leave the first page bare.
+- All of it is saved in DOCX (live page-number fields), and reopened from DOCX; ODT, RTF and PDF keep it too (the first-page option is
+  not available in ODT). The editing window shows spacing and indents but not the header and footer themselves.

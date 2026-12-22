@@ -209,7 +209,8 @@ class _Docx:
         return d
 
     def _run_basic(self, rpr):
-        return dict(b=_flag(rpr, "b"), i=_flag(rpr, "i"), u=(rpr is not None and rpr.find(W + "u") is not None
+        return dict(caps="small" if _flag(rpr, "smallCaps") else ("all" if _flag(rpr, "caps") else ""),
+                    b=_flag(rpr, "b"), i=_flag(rpr, "i"), u=(rpr is not None and rpr.find(W + "u") is not None
                     and rpr.find(W + "u").get(W + "val") not in (None, "none")), s=_flag(rpr, "strike"),
                     sup=(rpr is not None and (rpr.find(W + "vertAlign") is not None) and
                          rpr.find(W + "vertAlign").get(W + "val") == "superscript"),
@@ -305,9 +306,43 @@ class _Docx:
         elif is_li and text.strip():
             out.append(Para(runs, "li", min(ilvl, 5), ordered))
         elif text or not extra:
-            out.append(Para(runs, "p", 1, False, align))
+            out.append(Para(runs, "p", 1, False, align, fmt=self.para_fmt(ppr)))
         for e in extra:
             out.append(Rule(True) if e == "PAGEBREAK" else e)
+
+    @staticmethod
+    def para_fmt(ppr):
+        """Spacing and indents written in the paragraph itself (points; `line` as a multiple of a single line)."""
+        f = {}
+        if ppr is None:
+            return f
+        sp = ppr.find(W + "spacing")
+        num = lambda v: int(v) if v is not None and re.fullmatch(r"-?\d+", v) else None      # noqa: E731
+        if sp is not None:
+            b, a, ln = num(sp.get(W + "before")), num(sp.get(W + "after")), num(sp.get(W + "line"))
+            if b is not None:
+                f["before"] = b / 20
+            if a is not None:
+                f["after"] = a / 20
+            if ln:
+                if sp.get(W + "lineRule") in ("exact", "atLeast"):
+                    f["exact"] = ln / 20
+                else:
+                    f["line"] = round(ln / 240, 2)
+        ind = ppr.find(W + "ind")
+        if ind is not None:
+            for key, names in (("left", ("left", "start")), ("right", ("right", "end"))):
+                for n in names:
+                    v = num(ind.get(W + n))
+                    if v is not None:
+                        f[key] = v / 20
+                        break
+            fl, hg = num(ind.get(W + "firstLine")), num(ind.get(W + "hanging"))
+            if hg:
+                f["first"] = -hg / 20
+            elif fl:
+                f["first"] = fl / 20
+        return f
 
     def table(self, tbl):
         rows = []
@@ -353,6 +388,73 @@ class _Docx:
                 self.body(ch, out, depth + 1)
 
 
+def _page_and_headers(rd, body, z):
+    """Page size, margins and the default header/footer of the last section (points; page fields kept live)."""
+    sp = body.find(W + "sectPr")
+    if sp is None:
+        return
+    page = {}
+    sz, mar = sp.find(W + "pgSz"), sp.find(W + "pgMar")
+    val = lambda e, n: (int(e.get(W + n)) / 20 if e is not None and re.fullmatch(r"-?\d+", e.get(W + n) or "") else None)   # noqa: E731
+    if sz is not None and val(sz, "w") and val(sz, "h"):
+        page["w"], page["h"] = val(sz, "w"), val(sz, "h")
+        if sz.get(W + "orient") == "landscape" and page["w"] < page["h"]:
+            page["w"], page["h"] = page["h"], page["w"]
+    for key, name in (("mt", "top"), ("mr", "right"), ("mb", "bottom"), ("ml", "left"), ("hdr", "header"), ("ftr", "footer")):
+        v = val(mar, name)
+        if v is not None:
+            page[key] = abs(v)
+    if sp.find(W + "titlePg") is not None:
+        page["first_blank"] = True
+    if page:
+        rd.doc.page = {**rd.doc.page, **page}
+    for tag, target in (("headerReference", rd.doc.header), ("footerReference", rd.doc.footer)):
+        for ref in sp.findall(W + tag):
+            if ref.get(W + "type") not in (None, "default"):
+                continue
+            tgt = rd.rels.get(ref.get(R + "id"))
+            root = _xml(z, tgt[0]) if tgt else None
+            if root is None:
+                continue
+            for p in root.findall(W + "p"):
+                target.append(_hf_para(p))
+            while target and not target[-1].text.strip() and not any(r.field for r in target[-1].runs):
+                target.pop()
+            break
+
+
+def _hf_para(p):
+    ppr = p.find(W + "pPr")
+    jc = ppr.find(W + "jc") if ppr is not None else None
+    align = {"center": "center", "right": "right", "end": "right", "both": "justify"}.get(jc.get(W + "val") if jc is not None else "", "")
+    runs, field = [], ""
+    inside = {id(r) for f in p.iter(W + "fldSimple") for r in f.iter(W + "r")}
+    for el in p.iter():
+        if el.tag == W + "fldSimple":
+            ins = (el.get(W + "instr") or "").strip().upper()
+            fld = "NUMPAGES" if ins.startswith("NUMPAGES") else ("PAGE" if ins.startswith("PAGE") else "")
+            first = el.find(W + "r")
+            st = _Docx._run_basic(None, first.find(W + "rPr")) if first is not None else {}
+            for r in el.findall(W + "r"):
+                t = "".join(x.text or "" for x in r.findall(W + "t"))
+                runs.append(Run(clean(t) or "1", field=fld, **{k: v for k, v in st.items() if k in ("b", "i", "u", "caps")}))
+        elif el.tag == W + "r" and id(el) not in inside:
+            fc = el.find(W + "fldChar")
+            it = el.find(W + "instrText")
+            if fc is not None:
+                field = ""
+                continue
+            if it is not None:
+                ins = (it.text or "").strip().upper()
+                field = "NUMPAGES" if ins.startswith("NUMPAGES") else ("PAGE" if ins.startswith("PAGE") else "")
+                continue
+            t = "".join(("\t" if x.tag == W + "tab" else (x.text or "")) for x in el if x.tag in (W + "t", W + "tab"))
+            if t:
+                st = _Docx._run_basic(None, el.find(W + "rPr"))
+                runs.append(Run(clean(t), field=field, **{k: v for k, v in st.items() if k in ("b", "i", "u", "caps")}))
+    return Para(runs or [Run("")], "p", 1, False, align)
+
+
 def read_docx(path):
     z = _open_zip(path)
     part = "word/document.xml"
@@ -374,6 +476,7 @@ def read_docx(path):
     if body is None:
         raise MediaError("This Word document has no content.")
     rd.body(body, rd.doc.blocks)
+    _page_and_headers(rd, body, z)
     props = _xml(z, "docProps/core.xml")
     if props is not None:
         for e in props:

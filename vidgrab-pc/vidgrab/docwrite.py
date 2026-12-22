@@ -122,6 +122,10 @@ def _docx_run(r):
         pr += "<w:b/><w:bCs/>"
     if r.i:
         pr += "<w:i/><w:iCs/>"
+    if r.caps == "small":
+        pr += "<w:smallCaps/>"
+    elif r.caps == "all":
+        pr += "<w:caps/>"
     if r.color:
         pr += f'<w:color w:val="{r.color.lstrip("#").upper()[:6]}"/>'
     if r.size:
@@ -538,12 +542,52 @@ def write_docx(doc, out, progress=None):
 
 
 # ------------------------------------------------------------------ PDF
+def _pdf_header_footer(d, doc, own, margins):
+    """Draws the header and footer (with live page numbers worked out here) on every page of a finished PDF."""
+    import pymupdf
+    n = d.page_count
+    ml, mr = margins
+    for k, pg in enumerate(d):
+        if own.get("first_blank") and k == 0:
+            continue
+        for zone, paras in (("h", doc.header), ("f", doc.footer)):
+            if not paras:
+                continue
+            html = ""
+            for p in paras:
+                text = ""
+                for r in p.runs:
+                    t = {"PAGE": str(k + 1), "NUMPAGES": str(n)}.get(r.field, r.text)
+                    t = xesc(t)
+                    if r.b:
+                        t = f"<b>{t}</b>"
+                    if r.i:
+                        t = f"<i>{t}</i>"
+                    text += t
+                al = {"center": "center", "right": "right"}.get(p.align, "left")
+                html += f'<p style="margin:0;text-align:{al}">{text or "&#160;"}</p>'
+            height = 12.0 * len(paras) + 4
+            if zone == "h":
+                top = max(8.0, own.get("hdr", 36.0))
+                rect = pymupdf.Rect(ml, top, pg.rect.width - mr, top + height)
+            else:
+                bottom = pg.rect.height - max(8.0, own.get("ftr", 36.0))
+                rect = pymupdf.Rect(ml, bottom - height, pg.rect.width - mr, bottom)
+            pg.insert_htmlbox(rect, html, css="body{font-family:serif;font-size:9pt;color:#444444;}")
+
+
 def write_pdf(doc, out, page="A5 (book)", fontsize=11, progress=None):
     import pymupdf
     w, h = PAGE_SIZES.get(page, PAGE_SIZES["A5 (book)"])
     margin = 46 if w < 450 else 60
+    own = doc.page or {}
+    if own.get("w") and own.get("h"):                    # the document's own page setup wins over the preset
+        w, h = own["w"], own["h"]
+        mt, mb, ml, mr = (own.get(k, margin) for k in ("mt", "mb", "ml", "mr"))
+    else:
+        mt = mb = ml = mr = margin
     mediabox = pymupdf.Rect(0, 0, w, h)
-    where = mediabox + (margin, margin, -margin, -margin)
+    where = mediabox + (ml, mt, -mr, -mb)
     images = {}
 
     def src(k, im):
@@ -582,6 +626,8 @@ def write_pdf(doc, out, page="A5 (book)", fontsize=11, progress=None):
     import gc
     gc.collect()
     d = pymupdf.open("pdf", buf.getvalue())
+    if doc.header or doc.footer:
+        _pdf_header_footer(d, doc, own, (ml, mr))
     toc, last_level = [], 0
     for lvl, text, pno in marks:
         lvl = max(1, min(lvl, last_level + 1)) if toc else 1
@@ -740,6 +786,7 @@ def write_rtf(doc, out, progress=None):
             st += "\\i " if r.i else ""
             st += "\\ul " if r.u else ""
             st += "\\strike " if r.s else ""
+            st += "\\scaps " if r.caps == "small" else ("\\caps " if r.caps == "all" else "")
             st += "\\super " if r.sup else ""
             st += "\\sub " if r.sub else ""
             if r.font:
@@ -750,6 +797,9 @@ def write_rtf(doc, out, progress=None):
                 st += f"\\cf{color_no(r.color)} "
             if r.hl and color_no(r.hl):
                 st += f"\\highlight{color_no(r.hl)} "
+            if r.field:
+                s += "{" + st + "{\\field{\\*\\fldinst " + r.field + "}{\\fldrslt " + t + "}}}"
+                continue
             if r.foot:
                 foot_n[0] += 1
                 s += "{\\super\\chftn}{\\footnote\\pard\\plain{\\super\\chftn} " + _rtf_text(r.foot) + "}"
@@ -848,6 +898,17 @@ def write_rtf(doc, out, progress=None):
     if pg.get("w") and pg.get("h"):
         head.append(f"\\paperw{int(pg['w'] * 20)}\\paperh{int(pg['h'] * 20)}\\margl{int((pg.get('ml') or 72) * 20)}"
                     f"\\margr{int((pg.get('mr') or 72) * 20)}\\margt{int((pg.get('mt') or 72) * 20)}\\margb{int((pg.get('mb') or 72) * 20)}")
+    def hf(paras, kind):
+        x = ""
+        for p in paras:
+            al = {"center": "\\qc", "right": "\\qr", "justify": "\\qj"}.get(p.align, "")
+            x += f"\\pard\\plain{al} " + runs(p.runs) + "\\par"
+        return "{\\" + kind + " " + x + "}" if x else ""
+    if doc.header or doc.footer:
+        head.append(f"\\headery{int((pg.get('hdr') or 36) * 20)}\\footery{int((pg.get('ftr') or 36) * 20)}")
+        if pg.get("first_blank"):
+            head.append("\\titlepg")
+        head.append(hf(doc.header, "header") + hf(doc.footer, "footer"))
     out_text = "".join(head) + "\\uc1\n" + "".join(body) + "}"
     Path(out).write_bytes(out_text.encode("ascii", "replace"))
     return str(out)
