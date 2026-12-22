@@ -58,7 +58,8 @@ def test_geez_numerals_use_a_font_that_has_them(tmp_path):
     d = pymupdf.open()
     pg = d.new_page()
     pg.insert_htmlbox(pymupdf.Rect(50, 50, 500, 200), html, css=css, archive=arch)
-    assert "፩፪፫ ፲ ፻ ፼" in pg.get_text()
+    got = pg.get_text()
+    assert "፩፪፫ ፲ ፻ ፼" in got, (geez._FONT.get("name"), ascii(got))
 
 
 @pytest.mark.parametrize("name,pages", [("sample.docx", None), ("rich.doc", 1), ("deck.pptx", 3), ("styled.xlsx", 2), ("sample.odt", None),

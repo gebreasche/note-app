@@ -8,6 +8,33 @@ FAMILY = "vgGeezNum"
 _FONT = {}
 
 
+def _only_numerals(raw):
+    """A tiny copy of the font holding just the numerals, with no layout rules (some system fonts add extra marks between
+    letters through those rules, which would show up as stray characters when the text is copied or searched)."""
+    try:
+        import io
+        from fontTools import subset
+        from fontTools.ttLib import TTFont
+        opts = subset.Options()
+        opts.layout_features = []
+        opts.hinting = False
+        opts.name_IDs = [1, 2]
+        opts.notdef_outline = True
+        opts.glyph_names = False
+        font = TTFont(io.BytesIO(raw), fontNumber=0)
+        sub = subset.Subsetter(opts)
+        sub.populate(unicodes=range(0x1369, 0x137d))
+        sub.subset(font)
+        for tag in ("GSUB", "GPOS", "GDEF"):
+            if tag in font:
+                del font[tag]
+        out = io.BytesIO()
+        font.save(out)
+        return out.getvalue()
+    except Exception:  # noqa: BLE001
+        return raw
+
+
 def numeral_font():
     """-> (file bytes) of an installed font that has all the Ge'ez numerals, or None."""
     if "d" in _FONT:
@@ -27,7 +54,8 @@ def numeral_font():
                 f = pymupdf.Font(fontfile=p)
                 if all(f.has_glyph(c) for c in range(0x1369, 0x137d)):
                     with open(p, "rb") as fh:
-                        data = fh.read()
+                        data = _only_numerals(fh.read())
+                    _FONT["name"] = fam
                     break
             except Exception:  # noqa: BLE001
                 continue
