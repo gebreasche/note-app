@@ -166,7 +166,10 @@ def render_workbook(book, out, progress=None):
                 wr = pymupdf.DocumentWriter(buf)
                 media = pymupdf.Rect(0, 0, pw0, ph0)
                 where = pymupdf.Rect(ml, mt, pw0 - mr, ph0 - mb - 14)
-                story = pymupdf.Story(html=html, user_css=css, archive=fb.archive({}))
+                from . import geez
+                _a = fb.archive({})
+                html, css = geez.prep(html, css, _a)
+                story = pymupdf.Story(html=html, user_css=css, archive=_a)
                 more = 1
                 guard = 0
                 while more and guard < 20:

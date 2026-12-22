@@ -392,6 +392,8 @@ def write_pdf(doc, out, page="A5 (book)", fontsize=11, progress=None):
     arch = pymupdf.Archive()
     for name, data in images.items():
         arch.add(data, name)
+    from . import geez
+    body, css = geez.prep(body, css, arch)
     story = pymupdf.Story(html=body, user_css=css, archive=arch)
     marks = []
 

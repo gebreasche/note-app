@@ -799,7 +799,10 @@ def render_odt(path, out, progress=None):
             mine = range(n0 + 1, len(od.notes) + 1)
             if mine:
                 html += notes_html({i + 1: t for i, t in enumerate(od.notes)}, mine)
-            story = pymupdf.Story(html=html or "<p> </p>", user_css=css, archive=od.fonts.archive(od.images))
+            from . import geez
+            _a = od.fonts.archive(od.images)
+            html, css = geez.prep(html, css, _a)
+            story = pymupdf.Story(html=html or "<p> </p>", user_css=css, archive=_a)
 
             def rectfn(rect_num, filled, _m=mediabox, _c=content, _n=cols, _w=colw, _g=lay["gap"]):
                 k = rect_num % _n
@@ -828,8 +831,10 @@ def render_odt(path, out, progress=None):
         cont = pymupdf.Rect(ln["ml"], ln["mt"] + ln["hh"], ln["w"] - ln["mr"], ln["h"] - ln["mb"] - ln["fh"])
         eb = io.BytesIO()
         ew = pymupdf.DocumentWriter(eb)
-        es = pymupdf.Story(html="<p style='font-weight:bold'>Notes</p>" + et, user_css=BASE_CSS + od.fonts.stylesheet(),
-                           archive=od.fonts.archive(od.images))
+        from . import geez
+        _a = od.fonts.archive(od.images)
+        _h, _c = geez.prep("<p style='font-weight:bold'>Notes</p>" + et, BASE_CSS + od.fonts.stylesheet(), _a)
+        es = pymupdf.Story(html=_h, user_css=_c, archive=_a)
         es.write(ew, lambda n, f: (pymupdf.Rect(0, 0, ln["w"], ln["h"]), cont, None))
         ew.close()
         ep = pymupdf.open("pdf", eb.getvalue())
@@ -854,7 +859,10 @@ def render_odt(path, out, progress=None):
                 else:
                     r = pymupdf.Rect(lay["ml"], lay["h"] - lay["mb"] - max(lay["fh"], 20), lay["w"] - lay["mr"], lay["h"] - lay["mb"] + 6)
                 try:
-                    final[pno].insert_htmlbox(r, h, css=css, archive=od.fonts.archive(od.images), scale_low=0.4)
+                    from . import geez
+                    _a = od.fonts.archive(od.images)
+                    h, _c = geez.prep(h, css, _a)
+                    final[pno].insert_htmlbox(r, h, css=_c, archive=_a, scale_low=0.4)
                 except Exception:  # noqa: BLE001
                     pass
     if toc:

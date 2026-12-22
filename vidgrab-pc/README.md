@@ -113,6 +113,11 @@ YouTube, Facebook, Instagram, TikTok, X/Twitter, Vimeo, Dailymotion, SoundCloud,
   "Slide 3: Title". Old **PPT** files are shown as plain 4:3 slides (title and bullets), because their design is not read.
   Not drawn: animations and transitions, charts, SmartArt and embedded objects (a labelled box shows where they are), shadows and
   other effects, WordArt, speaker notes pages, EMF/WMF pictures.
+- **Conversions keep the original look and Amharic** (Tools ▸ Books): converting Word, OpenDocument, RTF, DOC, Excel/ODS or
+  PowerPoint/ODP files **to PDF** draws the same pages the Reader shows (page size, fonts, colours, tables, footnotes, slides as
+  landscape pages), instead of re-flowing the text into a book page. Amharic is kept in every direction between EPUB, PDF, DOCX,
+  ODT, TXT, MD, HTML, FB2 and RTF (letters, ። ፤ and the Ge'ez numerals ፩ ፪ ፫ … ፼; the PDF engine's own Ethiopic font lacks the
+  numerals, so they are drawn with an installed font that has them: Nirmala UI or Ebrima on Windows). Permanent tests cover every pair.
 - **Incognito mode (on by default): no history.** The download list and library are never saved to disk, nothing is
   remembered between sessions, and unfinished downloads are deleted when you quit. Your finished files stay in your folder.
 - Dark-green (default) or light theme, one-click **engine update** when a site changes

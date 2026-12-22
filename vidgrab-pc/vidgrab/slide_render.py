@@ -309,15 +309,21 @@ class Drawer:
         counters = {}
         return "".join(self.para_html(p, tb.line_reduce, counters) for p in tb.paras)
 
+    def geez(self, html):
+        from . import geez
+        return geez.prep(html, self.css, self.arch)
+
     def measure(self, html, width):
         m = self.m
-        st = m.Story(html=html, user_css=self.css, archive=self.arch)
+        html, css = self.geez(html)
+        st = m.Story(html=html, user_css=css, archive=self.arch)
         _, filled = st.place(m.Rect(0, 0, max(8.0, width), 20000))
         return filled[3] - filled[1]
 
     def draw_html(self, page, rect, html):
         try:
-            page.insert_htmlbox(rect, html, css=self.css, archive=self.arch, scale_low=1)
+            html, css = self.geez(html)
+            page.insert_htmlbox(rect, html, css=css, archive=self.arch, scale_low=1)
         except Exception:  # noqa: BLE001
             pass
 

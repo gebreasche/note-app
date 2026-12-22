@@ -1108,6 +1108,8 @@ def render_docx(path, out, progress=None):
             mine = range(n0 + 1, len(rd.fn_order) + 1)
             if mine:
                 html += notes_html(notes, mine)
+            from . import geez
+            html, css = geez.prep(html, css, arch)
             story = pymupdf.Story(html=html or "<p> </p>", user_css=css, archive=arch)
 
             def rectfn(rect_num, filled, _m=mediabox, _c=content, _n=sec.cols, _w=colw, _g=sec.col_gap):
@@ -1159,7 +1161,10 @@ def render_docx(path, out, progress=None):
                 else:
                     r = pymupdf.Rect(sec.ml, min(sec.h - sec.mb, sec.h - sec.fd - 20), sec.w - sec.mr, sec.h - max(0, sec.fd) + 6)
                 try:
-                    pg.insert_htmlbox(r, h, css=BASE_CSS + rd.fonts.stylesheet(), archive=rd.fonts.archive(rd.images), scale_low=0.4)
+                    from . import geez
+                    _a = rd.fonts.archive(rd.images)
+                    h, _c = geez.prep(h, BASE_CSS + rd.fonts.stylesheet(), _a)
+                    pg.insert_htmlbox(r, h, css=_c, archive=_a, scale_low=0.4)
                 except Exception:  # noqa: BLE001
                     pass
     if toc:

@@ -128,6 +128,11 @@ def _convert_builtin(src, out, target, page_name, q):
     doc = _open_doc(src, page_name)
     n = doc.page_count
     if target == "pdf":
+        from .geez import NUMERALS
+        if any(NUMERALS.search(pg.get_text("text")) for pg in doc):
+            # the engine's own Ethiopic font lacks the Ge'ez numerals; the document route draws them with a font that has them
+            doc.close()
+            return _convert_doc(src, out, target, page_name, q)
         _progress(q, 0.3, "Building PDF…")
         data = doc.convert_to_pdf() if not doc.is_pdf else None
         if data is None:
@@ -273,6 +278,15 @@ def _remove(p):
 # ------------------------------------------------------------------ own document engine
 def _convert_doc(src, out, target, page_name, q):
     from . import docread, docwrite
+    if target == "pdf":
+        # Word, OpenDocument, RTF, DOC, spreadsheets and slides become a PDF that looks like the original pages
+        try:
+            from .reader_convert import faithful_pdf
+            _progress(q, 0.1, "Drawing the pages…")
+            faithful_pdf(src, out)
+            return str(out)
+        except Exception:  # noqa: BLE001
+            _remove(out)
     _progress(q, 0.02, "Reading…")
     doc = docread.read_any(src, progress=lambda f, t: _progress(q, 0.02 + 0.6 * f, t))
     _progress(q, 0.65, "Writing…")

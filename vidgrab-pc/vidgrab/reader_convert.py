@@ -101,6 +101,46 @@ def convert_for_reading(path):
 FAITHFUL_EXTS = {".docx", ".docm", ".dotx", ".dotm"}
 
 
+def faithful_pdf(path, dest):
+    """Write `dest` (a PDF) the way the Reader shows the file: real pages with the original layout.  Raises when this kind of
+    file has no page-true drawing (the caller then uses the plain converter)."""
+    path = Path(path)
+    ext = path.suffix.lower()
+    if ext in FAITHFUL_EXTS:
+        from .docx_render import render_docx
+        render_docx(path, dest)
+    elif ext in (".odt", ".ott"):
+        from .odt_render import render_odt
+        render_odt(path, dest)
+    elif ext in (".rtf", ".doc", ".dot"):
+        from .docmodel_render import render_model
+        from .docread import read_document
+        doc = read_document(path)
+        if not doc.page:
+            raise MediaError("No page layout in this file.")
+        render_model(doc, dest)
+    elif ext in SHEET_EXTS:
+        from .sheet_render import render_workbook
+        from .sheetmodel import read_ods_sheets, read_xls_sheets, read_xlsx_sheets
+        book = (read_xls_sheets if ext == ".xls" else read_ods_sheets if ext in (".ods", ".ots") else read_xlsx_sheets)(path)
+        book.title = path.stem
+        render_workbook(book, dest)
+    elif ext in SLIDE_EXTS:
+        from .slide_render import render_deck
+        if ext in (".odp", ".otp"):
+            from .slide_odp import read_odp_slides as rd
+        elif ext in (".ppt", ".pps", ".pot"):
+            from .slide_ppt import read_ppt_slides as rd
+        else:
+            from .slide_pptx import read_pptx_slides as rd
+        deck = rd(path)
+        deck.title = path.stem
+        render_deck(deck, dest)
+    else:
+        raise MediaError("No page-true drawing for this kind of file.")
+    return dest
+
+
 def _docx_to_pdf(path, key):
     """Word files open as real pages (page size, fonts, colours, tables, headers…) so they look as in Word."""
     from .docx_render import render_docx

@@ -14,6 +14,8 @@ def notes_html(notes, nums):
 
 def draw_paged(pymupdf, html, css, arch, content, mediabox, wr, notes):
     """One column. Returns the headings as (level, text, page index within this part)."""
+    from . import geez
+    html, css = geez.prep(html, css, arch)
     story = pymupdf.Story(html=html or "<p> </p>", user_css=css, archive=arch)
     heights = {}
 
@@ -22,7 +24,7 @@ def draw_paged(pymupdf, html, css, arch, content, mediabox, wr, notes):
             return 0.0
         key = tuple(sorted(nums))
         if key not in heights:
-            ns = pymupdf.Story(html=notes_html(notes, key), user_css=css, archive=arch)
+            ns = pymupdf.Story(html=geez.prep(notes_html(notes, key), css, arch)[0], user_css=css, archive=arch)
             _, filled = ns.place(pymupdf.Rect(0, 0, content.width, 5000))
             heights[key] = (filled[3] - filled[1]) + 2
         return heights[key]
@@ -49,7 +51,7 @@ def draw_paged(pymupdf, html, css, arch, content, mediabox, wr, notes):
         dev = wr.begin_page(mediabox)
         story.draw(dev)
         if refs:
-            ns = pymupdf.Story(html=notes_html(notes, refs), user_css=css, archive=arch)
+            ns = pymupdf.Story(html=geez.prep(notes_html(notes, refs), css, arch)[0], user_css=css, archive=arch)
             h = height(refs)
             ns.place(pymupdf.Rect(content.x0, content.y1 - h, content.x1, content.y1))
             ns.draw(dev)
