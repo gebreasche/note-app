@@ -9,7 +9,7 @@ import zipfile
 from pathlib import Path
 from xml.sax.saxutils import escape as xesc
 
-from .docmodel import (ETHIOPIC, Cell, Doc, Image, Para, Rule, Run, Table, headings, merge_runs, to_html, to_markdown, to_text)
+from .docmodel import (ETHIOPIC, Cell, ColBreak, Doc, Image, Para, Rule, Run, Section, Table, headings, merge_runs, to_html, to_markdown, to_text)
 from .media import MediaError
 
 PAGE_SIZES = {"A5 (book)": (419.5, 595.3), "A4": (595.3, 841.9), "Letter": (612, 792), "A6 (small)": (297.6, 419.5)}
@@ -139,6 +139,9 @@ def _docx_run(r):
         pr += '<w:vertAlign w:val="subscript"/>'
     if r.link:
         pr += '<w:rStyle w:val="Hyperlink"/>'
+    if r.field:
+        rpr = f"<w:rPr>{pr}</w:rPr>" if pr else ""
+        return f'<w:fldSimple w:instr=" {r.field} "><w:r>{rpr}<w:t>{xesc(t)}</w:t></w:r></w:fldSimple>'
     parts = re.split(r"(\n|\t)", t)
     body = ""
     for p in parts:
@@ -161,6 +164,8 @@ class _DocxBuilder:
         self.num_state = None
         self.comments = []              # (id, text)
         self.author = ""
+        self.sections = []              # Section blocks met while writing
+        self.parts = []                 # (name, xml, content type) header/footer parts
 
     def rel(self, typ, target, ext=False):
         self.rid += 1
@@ -200,22 +205,126 @@ class _DocxBuilder:
         self.media.append((name, im.data))
         rid = self.rel("http://schemas.openxmlformats.org/officeDocument/2006/relationships/image", "media/" + name)
         w, h = (im.width or 400), (im.height or 300)
-        wi = min(max_w_in, w / 96.0)
-        hi = wi * h / w
-        cx, cy = int(wi * 914400), int(hi * 914400)
+        if im.wpt and im.hpt:
+            cx, cy = int(im.wpt * 12700), int(im.hpt * 12700)
+        else:
+            wi = min(max_w_in, w / 96.0)
+            cx, cy = int(wi * 914400), int(wi * h / w * 914400)
         alt = xesc(im.alt or "")
-        return (f'<w:p><w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="{cx}" cy="{cy}"/>'
-                f'<wp:docPr id="{self.img_id}" name="Picture {self.img_id}" descr="{alt}"/><a:graphic><a:graphicData '
-                f'uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:nvPicPr><pic:cNvPr id="{self.img_id}" '
-                f'name="{name}"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="{rid}"/><a:stretch><a:fillRect/>'
-                f'</a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{cx}" cy="{cy}"/></a:xfrm>'
-                f'<a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline>'
-                f'</w:drawing></w:r></w:p>')
+        graphic = (f'<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:nvPicPr>'
+                   f'<pic:cNvPr id="{self.img_id}" name="{name}"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="{rid}"/>'
+                   f'<a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{cx}" cy="{cy}"/>'
+                   f'</a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic>')
+        docpr = f'<wp:docPr id="{self.img_id}" name="Picture {self.img_id}" descr="{alt}"/>'
+        if im.anchor:
+            an = im.anchor
+            wrap = {"square": '<wp:wrapSquare wrapText="bothSides"/>', "top": "<wp:wrapTopAndBottom/>"}.get(an.get("wrap", "square"), "<wp:wrapNone/>")
+            behind = ' behindDoc="1"' if an.get("behind") else ' behindDoc="0"'
+            return (f'<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="20" w:lineRule="exact"/></w:pPr><w:r><w:drawing>'
+                    f'<wp:anchor distT="0" distB="0" distL="91440" distR="91440" simplePos="0" relativeHeight="{self.img_id}"{behind} locked="0" '
+                    f'layoutInCell="1" allowOverlap="1"><wp:simplePos x="0" y="0"/><wp:positionH relativeFrom="page"><wp:posOffset>'
+                    f'{int(an.get("x", 0) * 12700)}</wp:posOffset></wp:positionH><wp:positionV relativeFrom="page"><wp:posOffset>'
+                    f'{int(an.get("y", 0) * 12700)}</wp:posOffset></wp:positionV><wp:extent cx="{cx}" cy="{cy}"/><wp:effectExtent l="0" t="0" r="0" b="0"/>'
+                    f'{wrap}{docpr}<wp:cNvGraphicFramePr/>{graphic}</wp:anchor></w:drawing></w:r></w:p>')
+        jc = f'<w:pPr><w:jc w:val="{im.align}"/></w:pPr>' if im.align in ("center", "right") else ""
+        if im.wpt and im.hpt:
+            jc = (f'<w:pPr><w:spacing w:before="{int(im.before * 20)}" w:after="0"/>' + (f'<w:ind w:left="{int(im.left * 20)}"/>' if im.left else "")
+                  + (f'<w:jc w:val="{im.align}"/>' if im.align in ("center", "right") else "") + "</w:pPr>")
+        return (f'<w:p>{jc}<w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="{cx}" cy="{cy}"/>'
+                f'{docpr}<a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">{graphic[graphic.index("<a:graphicData"):]}'
+                f'</wp:inline></w:drawing></w:r></w:p>')
 
-    def blocks(self, bl, in_cell=False):
+    def table(self, b, in_cell=False, nxt=None):
+        ncols = max((sum(c.colspan for c in r) for r in b.rows), default=1)
+        have_w = bool(b.widths) and len(b.widths) == ncols
+        wid = [int(round(w * 20)) for w in b.widths] if have_w else [9000 // max(1, ncols)] * ncols
+        edge = {None: ('single', "999999"), True: ('single', "000000"), False: ("nil", "auto")}[b.borders if b.borders in (None, True, False) else None]
+        bd = "".join(f'<w:{k} w:val="{edge[0]}" w:sz="4" w:space="0" w:color="{edge[1]}"/>' for k in ("top", "left", "bottom", "right", "insideH", "insideV"))
+        x = ('<w:tbl><w:tblPr><w:tblStyle w:val="TableGrid"/>' + (f'<w:tblW w:w="{sum(wid)}" w:type="dxa"/>' if have_w else '<w:tblW w:w="5000" w:type="pct"/>')
+             + (f'<w:tblInd w:w="{int(round(b.left * 20))}" w:type="dxa"/>' if b.left else "") + f'<w:tblBorders>{bd}</w:tblBorders>'
+             + ('<w:tblLayout w:type="fixed"/>' if have_w else "") + '</w:tblPr><w:tblGrid>' + "".join(f'<w:gridCol w:w="{w}"/>' for w in wid) + "</w:tblGrid>")
+        for ri, r in enumerate(b.rows):
+            trpr = "<w:cantSplit/>" if have_w else ""
+            if ri < len(b.heights) and b.heights[ri]:
+                trpr += f'<w:trHeight w:val="{int(round(b.heights[ri] * 20))}" w:hRule="atLeast"/>'
+            x += "<w:tr>" + (f"<w:trPr>{trpr}</w:trPr>" if trpr else "")
+            col = 0
+            for c in r:
+                inner = self.blocks(c.blocks, True) or "<w:p/>"
+                if not inner.rstrip().endswith("</w:p>"):
+                    inner += "<w:p/>"
+                width = sum(wid[col:col + c.colspan]) if have_w else 0
+                col += c.colspan
+                pr = f'<w:tcW w:w="{width}" w:type="dxa"/>' if width else ""
+                if c.colspan > 1:
+                    pr += f'<w:gridSpan w:val="{c.colspan}"/>'
+                if c.vmerge:
+                    pr += "<w:vMerge/>"
+                elif c.rowspan > 1:
+                    pr += '<w:vMerge w:val="restart"/>'
+                fill = (c.fill or "").lstrip("#").upper()[:6] or ("EEEEEE" if c.header and not have_w else "")
+                if fill:
+                    pr += f'<w:shd w:val="clear" w:color="auto" w:fill="{fill}"/>'
+                if c.valign in ("center", "bottom"):
+                    pr += f'<w:vAlign w:val="{c.valign}"/>'
+                x += f"<w:tc><w:tcPr>{pr}</w:tcPr>{inner}</w:tc>"
+            x += "</w:tr>"
+        if in_cell:
+            return x + "</w:tbl>"
+        if b.widths and isinstance(nxt, (Para, Image, Rule)):
+            return x + "</w:tbl>"                       # a page-true table needs no spacer: the next paragraph follows it directly
+        mini = '<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="20" w:lineRule="exact"/></w:pPr></w:p>'
+        return x + "</w:tbl>" + (mini if b.widths else "<w:p/>")
+
+    def _list_para(self, b, num_id):
+        num = f'<w:numPr><w:ilvl w:val="{min(b.level, 5)}"/><w:numId w:val="{num_id}"/></w:numPr>'
+        return f"<w:p>{self.ppr(b, '<w:pStyle w:val=\"ListParagraph\"/>', extra_before=num)}{self.runs(b.runs)}</w:p>"
+
+    @staticmethod
+    def ppr(b, style="", extra_before="", extra_after=""):
+        """<w:pPr> for a paragraph, its children in the order the format requires."""
+        f = b.fmt or {}
+        x = style
+        if f.get("keep_next"):
+            x += "<w:keepNext/>"
+        if f.get("pagebreak"):
+            x += "<w:pageBreakBefore/>"
+        x += extra_before
+        if f.get("tabs"):
+            x += "<w:tabs>" + "".join(
+                f'<w:tab w:val="{al}" ' + (f'w:leader="{ld}" ' if ld else "") + f'w:pos="{int(round(pos * 20))}"/>' for pos, al, ld in f["tabs"]) + "</w:tabs>"
+        if any(k in f for k in ("before", "after", "line", "exact")):
+            sp = ""
+            if "before" in f:
+                sp += f' w:before="{int(round(f["before"] * 20))}"'
+            if "after" in f:
+                sp += f' w:after="{int(round(f["after"] * 20))}"'
+            if f.get("exact"):
+                sp += f' w:line="{int(round(f["exact"] * 20))}" w:lineRule="exact"'
+            elif f.get("line"):
+                sp += f' w:line="{int(round(f["line"] * 240))}" w:lineRule="auto"'
+            x += f"<w:spacing{sp}/>"
+        if any(k in f for k in ("left", "first", "right")):
+            first = f.get("first", 0.0)
+            ind = f' w:left="{int(round(f.get("left", 0.0) * 20))}"'
+            if "right" in f:
+                ind += f' w:right="{int(round(f["right"] * 20))}"'
+            if first < 0:
+                ind += f' w:hanging="{int(round(-first * 20))}"'
+            elif first > 0:
+                ind += f' w:firstLine="{int(round(first * 20))}"'
+            x += f"<w:ind{ind}/>"
+        if b.align in ("center", "right", "justify"):
+            x += f'<w:jc w:val="{ {"justify": "both"}.get(b.align, b.align) }"/>'
+        if b.kind == "h" and f.get("plain"):
+            x += f'<w:outlineLvl w:val="{max(1, min(6, b.level)) - 1}"/>'
+        x += extra_after
+        return f"<w:pPr>{x}</w:pPr>" if x else ""
+
+    def blocks(self, bl, in_cell=False, raw=False):
         out = []
         prev_li = None
-        for b in bl:
+        for bi, b in enumerate(bl):
             if isinstance(b, Para) and b.kind == "li":
                 key = (b.ordered,)
                 if prev_li is None or prev_li != key:
@@ -226,49 +335,38 @@ class _DocxBuilder:
                         self.num_state = 1
                 prev_li = key
                 num_id = self.num_state
-                out.append(f'<w:p><w:pPr><w:pStyle w:val="ListParagraph"/><w:numPr><w:ilvl w:val="{min(b.level, 5)}"/>'
-                           f'<w:numId w:val="{num_id}"/></w:numPr></w:pPr>{self.runs(b.runs)}</w:p>')
+                out.append(self._list_para(b, num_id))
                 continue
             prev_li = None
-            if isinstance(b, Para):
-                ppr = ""
-                if b.kind == "h":
-                    ppr = f'<w:pStyle w:val="Heading{max(1, min(6, b.level))}"/>'
+            if isinstance(b, Section):
+                self.sections.append(b)
+                out.append(f"\x00SECT{len(self.sections) - 1}\x00")
+            elif isinstance(b, ColBreak):
+                out.append('<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="20" w:lineRule="exact"/></w:pPr><w:r><w:br w:type="column"/></w:r></w:p>')
+            elif isinstance(b, Para):
+                style = ""
+                if b.kind == "h" and (b.fmt or {}).get("plain"):
+                    pass                                                   # keeps its own look; only Word's outline level is set
+                elif b.kind == "h":
+                    style = f'<w:pStyle w:val="Heading{max(1, min(6, b.level))}"/>'
                 elif b.kind == "quote":
-                    ppr = '<w:pStyle w:val="Quote"/>'
+                    style = '<w:pStyle w:val="Quote"/>'
                 elif b.kind == "code":
-                    ppr = '<w:pStyle w:val="Code"/>'
-                if b.align in ("center", "right", "justify"):
-                    ppr += f'<w:jc w:val="{ {"justify": "both"}.get(b.align, b.align) }"/>'
+                    style = '<w:pStyle w:val="Code"/>'
+                ppr = self.ppr(b, style)
                 if b.kind == "code":
-                    out.append(f'<w:p><w:pPr>{ppr}</w:pPr>{_docx_run(Run(b.text))}</w:p>')
+                    out.append(f'<w:p>{ppr}{_docx_run(Run(b.text))}</w:p>')
                 else:
-                    out.append(f'<w:p>{"<w:pPr>" + ppr + "</w:pPr>" if ppr else ""}{self.runs(b.runs)}</w:p>')
+                    out.append(f'<w:p>{ppr}{self.runs(b.runs)}</w:p>')
             elif isinstance(b, Table):
-                ncols = max((sum(c.colspan for c in r) for r in b.rows), default=1)
-                out.append('<w:tbl><w:tblPr><w:tblStyle w:val="TableGrid"/><w:tblW w:w="5000" w:type="pct"/>'
-                           '<w:tblBorders><w:top w:val="single" w:sz="4" w:color="999999"/><w:left w:val="single" w:sz="4" w:color="999999"/>'
-                           '<w:bottom w:val="single" w:sz="4" w:color="999999"/><w:right w:val="single" w:sz="4" w:color="999999"/>'
-                           '<w:insideH w:val="single" w:sz="4" w:color="999999"/><w:insideV w:val="single" w:sz="4" w:color="999999"/>'
-                           '</w:tblBorders></w:tblPr><w:tblGrid>' + "".join('<w:gridCol w:w="%d"/>' % (9000 // max(1, ncols))
-                                                                        for _ in range(ncols)) + "</w:tblGrid>")
-                for r in b.rows:
-                    out.append("<w:tr>")
-                    for c in r:
-                        inner = self.blocks(c.blocks, True) or "<w:p/>"
-                        if not inner.rstrip().endswith("</w:p>"):
-                            inner += "<w:p/>"
-                        span = f'<w:gridSpan w:val="{c.colspan}"/>' if c.colspan > 1 else ""
-                        shade = '<w:shd w:val="clear" w:color="auto" w:fill="EEEEEE"/>' if c.header else ""
-                        out.append(f"<w:tc><w:tcPr>{span}{shade}</w:tcPr>{inner}</w:tc>")
-                    out.append("</w:tr>")
-                out.append("</w:tbl><w:p/>" if not in_cell else "</w:tbl>")
+                nxt = bl[bi + 1] if bi + 1 < len(bl) else None
+                out.append(self.table(b, in_cell, nxt))
             elif isinstance(b, Image):
                 out.append(self.image(b))
             elif isinstance(b, Rule):
                 out.append('<w:p><w:r><w:br w:type="page"/></w:r></w:p>' if b.page and not in_cell else
                            '<w:p><w:pPr><w:pBdr><w:bottom w:val="single" w:sz="6" w:space="1" w:color="999999"/></w:pBdr></w:pPr></w:p>')
-        return "".join(out)
+        return out if raw else "".join(out)
 
 
 def _docx_styles(page=None):
@@ -320,17 +418,76 @@ def _numbering(extra_ordered):
             f'<w:abstractNum w:abstractNumId="1"><w:multiLevelType w:val="hybridMultilevel"/>{lvls(False)}</w:abstractNum>{nums}</w:numbering>')
 
 
+def _sectpr(page, cols, gap, new_page, first, doc_page, hdr_refs):
+    pg = {**(doc_page or {}), **(page or {})}
+    tw = lambda k, d: int(round(float(pg.get(k) or d) * 20))        # noqa: E731  (points -> twips)
+    x = "<w:sectPr>" + hdr_refs
+    if not first and not new_page:
+        x += '<w:type w:val="continuous"/>'
+    x += (f'<w:pgSz w:w="{tw("w", 595.3)}" w:h="{tw("h", 841.9)}"/><w:pgMar w:top="{tw("mt", 72)}" w:right="{tw("mr", 72)}" '
+          f'w:bottom="{tw("mb", 72)}" w:left="{tw("ml", 72)}" w:header="{tw("hdr", 35) if pg.get("hdr") else min(tw("mt", 72) // 2, 708)}" w:footer="{tw("ftr", 35) if pg.get("ftr") else min(tw("mb", 72) // 2, 708)}" w:gutter="0"/>')
+    if len(cols) > 1:
+        equal = max(cols) - min(cols) < 2
+        x += f'<w:cols w:num="{len(cols)}" w:space="{int(gap * 20)}"' + (' w:equalWidth="1"/>' if equal else ' w:equalWidth="0">' + "".join(
+            f'<w:col w:w="{int(w * 20)}"' + (f' w:space="{int(gap * 20)}"' if i < len(cols) - 1 else "") + "/>" for i, w in enumerate(cols)) + "</w:cols>")
+    if first and pg.get("first_blank"):
+        x += "<w:titlePg/>"
+    return x + "</w:sectPr>"
+
+
+def _attach_sectpr(items, idx, sect_xml):
+    """Put the section properties into the last paragraph before items[idx] (a section ends with its last paragraph)."""
+    j = idx - 1
+    while j >= 0 and (not items[j] or items[j].startswith("\x00")):
+        j -= 1
+    if j >= 0 and items[j].startswith("<w:p>") and "</w:p>" == items[j][-6:]:
+        t = items[j]
+        if "<w:pPr>" in t[:60] or t.startswith("<w:p><w:pPr>"):
+            k = t.index("</w:pPr>")
+            items[j] = t[:k] + sect_xml + t[k:]
+        else:
+            items[j] = "<w:p><w:pPr>" + sect_xml + "</w:pPr>" + t[5:]
+        return
+    items.insert(idx, '<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="20" w:lineRule="exact"/>' + sect_xml + "</w:pPr></w:p>")
+
+
 def write_docx(doc, out, progress=None):
     b = _DocxBuilder()
-    body = b.blocks(doc.blocks)
+    items = b.blocks(doc.blocks, raw=True)
+    # header and footer parts
+    hdr_refs = ""
+    for kind, blocks in (("header", doc.header), ("footer", doc.footer)):
+        if not blocks:
+            continue
+        inner = b.blocks(blocks, True) or "<w:p/>"
+        rid = b.rel(f"http://schemas.openxmlformats.org/officeDocument/2006/relationships/{kind}", f"{kind}1.xml")
+        b.parts.append((f"{kind}1.xml", f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:{"hdr" if kind == "header" else "ftr"} {W_NS}>{inner}'
+                        f'</w:{"hdr" if kind == "header" else "ftr"}>', f"application/vnd.openxmlformats-officedocument.wordprocessingml.{kind}+xml"))
+        hdr_refs += f'<w:{kind}Reference w:type="default" r:id="{rid}"/>'
+    # sections: each section's properties go at its end; the last ones are the body's
+    marks = [i for i, t in enumerate(items) if t.startswith("\x00SECT")]
     pg = doc.page or {}
-    tw = lambda k, d: int(round(float(pg.get(k) or d) * 20))        # noqa: E731  (points -> twips)
-    sect = (f'<w:sectPr><w:pgSz w:w="{tw("w", 595.3)}" w:h="{tw("h", 841.9)}"/><w:pgMar w:top="{tw("mt", 72)}" w:right="{tw("mr", 72)}" '
-            f'w:bottom="{tw("mb", 72)}" w:left="{tw("ml", 72)}" w:header="708" w:footer="708" w:gutter="0"/></w:sectPr>')
+    sec = lambda i: b.sections[int(items[i][5:-1])]                  # noqa: E731
+    if marks:
+        if marks[0] == 0:
+            specs, ends = [sec(0)], marks[1:]
+        else:
+            specs, ends = [Section(page=dict(pg))], marks
+        specs += [sec(i) for i in ends]
+        for k in reversed(range(len(ends))):
+            sp = specs[k]
+            _attach_sectpr(items, ends[k], _sectpr(sp.page, sp.cols, sp.gap, sp.new_page, k == 0, pg, hdr_refs))
+        last = specs[-1]
+        sect = _sectpr(last.page, last.cols, last.gap, last.new_page, len(specs) == 1, pg, hdr_refs)
+        items = [t for t in items if not t.startswith("\x00")]
+    else:
+        sect = _sectpr({}, [], 0, True, True, pg, hdr_refs)
+    body = "".join(items)
     document = (f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document {W_NS}><w:body>{body}{sect}</w:body></w:document>')
     rels = "".join(f'<Relationship Id="{i}" Type="{t}" Target="{xesc(tg)}"' + (' TargetMode="External"' if ext else "") + "/>"
                    for i, t, tg, ext in b.rels)
-    rels += ('<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>'
+    rels += ('<Relationship Id="rId4" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/>'
+             '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>'
              '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering" Target="numbering.xml"/>')
     if b.comments:
         rels += ('<Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/comments" Target="comments.xml"/>')
@@ -342,6 +499,8 @@ def write_docx(doc, out, progress=None):
               '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>'
               '<Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>'
               '<Override PartName="/word/numbering.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml"/>'
+              '<Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/>'
+              + "".join(f'<Override PartName="/word/{n}" ContentType="{ct}"/>' for n, _x, ct in b.parts)
               + ('<Override PartName="/word/comments.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.comments+xml"/>'
                  if b.comments else "") +
               '<Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/></Types>')
@@ -360,6 +519,8 @@ def write_docx(doc, out, progress=None):
         z.writestr("word/document.xml", document)
         z.writestr("word/styles.xml", _docx_styles(doc.page))
         z.writestr("word/numbering.xml", _numbering(b.nums))
+        z.writestr("word/settings.xml", '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
+                   '<w:defaultTabStop w:val="720"/></w:settings>')
         if b.comments:
             author = xesc(doc.author or "Author")
             now_c = _dt.datetime.now(_dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -369,6 +530,8 @@ def write_docx(doc, out, progress=None):
                            f'<w:t xml:space="preserve">{xesc(t)}</w:t></w:r></w:p></w:comment>' for i, t in b.comments) + "</w:comments>")
         z.writestr("word/_rels/document.xml.rels", '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships '
                    f'xmlns="http://schemas.openxmlformats.org/package/2006/relationships">{rels}</Relationships>')
+        for name, xml, _ct in b.parts:
+            z.writestr("word/" + name, xml)
         for name, data in b.media:
             z.writestr("word/media/" + name, data)
     return str(out)

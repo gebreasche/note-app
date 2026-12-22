@@ -34,10 +34,11 @@ class Run:
     hl: str = ""               # background / highlight colour "#rrggbb"
     note: str = ""             # a comment attached to this text
     foot: str = ""             # a footnote: this run is its number, `foot` its text
+    field: str = ""            # "PAGE" / "NUMPAGES": a page number that Word keeps up to date (`text` is its stand-in)
 
     def same_style(self, o):
-        return ((self.b, self.i, self.u, self.s, self.sup, self.sub, self.link, self.color, self.size, self.font, self.hl, self.note, self.foot) ==
-                (o.b, o.i, o.u, o.s, o.sup, o.sub, o.link, o.color, o.size, o.font, o.hl, o.note, o.foot))
+        return ((self.b, self.i, self.u, self.s, self.sup, self.sub, self.link, self.color, self.size, self.font, self.hl, self.note, self.foot, self.field) ==
+                (o.b, o.i, o.u, o.s, o.sup, o.sub, o.link, o.color, o.size, o.font, o.hl, o.note, o.foot, o.field))
 
 
 @dataclass
@@ -47,7 +48,8 @@ class Para:
     level: int = 1                 # heading level 1-6, or list depth 0-5
     ordered: bool = False
     align: str = ""
-    fmt: dict = field(default_factory=dict)   # exact spacing from the file: left, first, right, before, after (pt), line (multiple)
+    fmt: dict = field(default_factory=dict)   # exact spacing from the file: left, first, right, before, after (pt), line (multiple),
+    #                                           exact (line height, pt), tabs [(pos pt, "left|right|center", leader)], keep_next, pagebreak
 
     @property
     def text(self):
@@ -59,6 +61,10 @@ class Cell:
     blocks: list
     colspan: int = 1
     header: bool = False
+    fill: str = ""                 # background "#rrggbb"
+    rowspan: int = 1               # the cell below(s) are `vmerge` placeholders
+    vmerge: bool = False           # continues the cell above
+    valign: str = ""               # "" | "center" | "bottom"
 
     @property
     def text(self):
@@ -69,6 +75,9 @@ class Cell:
 class Table:
     rows: list                     # list[list[Cell]]
     widths: list = field(default_factory=list)   # column widths in points, when the file gives them (page view only)
+    heights: list = field(default_factory=list)  # minimum row heights in points
+    borders: Optional[bool] = None               # None = the usual thin grey lines, False = none, True = black lines
+    left: float = 0.0                            # indent of the table from the text margin (pt)
 
 
 @dataclass
@@ -78,12 +87,33 @@ class Image:
     width: int = 0                 # pixels
     height: int = 0
     alt: str = ""
+    wpt: float = 0.0               # size on the page in points (0 = from the pixels)
+    hpt: float = 0.0
+    anchor: Optional[dict] = None  # floating picture: {"x", "y" (pt from the page corner), "wrap": "square"|"none"|"top"}
+    align: str = ""                # when inline: "center" | "right"
+    before: float = 0.0            # space above the picture (pt) when inline
+    left: float = 0.0              # indent from the text margin (pt) when inline
 
 
 @dataclass
 class Rule:
     """A page / slide / chapter divider."""
     page: bool = True
+
+
+@dataclass
+class Section:
+    """A new section begins here: its own page size and margins (`page`), and `cols` = column widths in points ([] = one
+    column) with `gap` between them.  `new_page` False = continues on the same page (a change of columns)."""
+    page: dict = field(default_factory=dict)
+    cols: list = field(default_factory=list)
+    gap: float = 36.0
+    new_page: bool = True
+
+
+@dataclass
+class ColBreak:
+    """The next text goes to the next column of the section."""
 
 
 @dataclass
@@ -94,6 +124,8 @@ class Doc:
     blocks: list = field(default_factory=list)
     notes: list = field(default_factory=list)          # things the reader could not carry over ("pictures were skipped")
     page: dict = field(default_factory=dict)           # the file's own page: w, h, ml, mt, mr, mb (pt), font, size
+    header: list = field(default_factory=list)         # blocks repeated at the top of every page
+    footer: list = field(default_factory=list)
 
     def add(self, b):
         if b is not None:
@@ -123,7 +155,7 @@ def merge_runs(runs):
         if out and out[-1].same_style(r):
             out[-1].text += r.text
         else:
-            out.append(Run(r.text, r.b, r.i, r.u, r.s, r.sup, r.sub, r.link, r.color, r.size, r.font, r.hl, r.note, r.foot))
+            out.append(Run(r.text, r.b, r.i, r.u, r.s, r.sup, r.sub, r.link, r.color, r.size, r.font, r.hl, r.note, r.foot, field=r.field))
     return out
 
 
@@ -425,4 +457,20 @@ def footnotes_of(doc):
                     if r.foot and r.text.strip().isdigit():
                         out[int(r.text)] = r.foot
     walk(doc.blocks)
+    return out
+
+
+def simplify(doc):
+    """A copy for formats that have no sections, columns, headers, merged-cell placeholders or page fields: the same text in
+    reading order, tables with their cells, pictures inline."""
+    out = Doc(doc.title, doc.author, doc.lang, [], list(doc.notes), dict(doc.page))
+    for b in doc.blocks:
+        if isinstance(b, (Section, ColBreak)):
+            continue
+        if isinstance(b, Table):
+            rows = [[c for c in r if not c.vmerge] for r in b.rows]
+            b = Table([r for r in rows if r], list(b.widths), borders=b.borders)
+        elif isinstance(b, Image) and b.anchor:
+            b = Image(b.data, b.ext, b.width, b.height, b.alt)
+        out.blocks.append(b)
     return out

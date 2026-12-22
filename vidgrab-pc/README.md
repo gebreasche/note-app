@@ -185,3 +185,14 @@ view can't read a file, the Reader shows it as reflowable text instead, so it al
 Limits: no text wrapping around floating pictures, footnotes in multi-column sections follow that section (single-column ones sit at the bottom of their page), end notes are listed at the end,
 charts, formulas and drawn shapes are left out, tracked changes are not shown, and a font that is not installed is replaced by a
 look-alike, so line breaks can move a little. Word and ODT tables now keep the exact column widths the file gives.
+
+## PDF to Word that keeps the page
+
+Converting a PDF to **DOCX** (and, with fewer page features, ODT and RTF) now rebuilds the page instead of dumping text in reading order:
+page size and margins, fonts, sizes, colours, bold/italic/underline/highlight, left/centre/right/justified alignment, indents and exact line
+spacing, tab stops with dot leaders (tables of contents), two-or-more column pages (continuing across pages), real tables with column
+widths, merged cells, shading and borders, pictures (inline or floating beside the text), links, repeated headers and footers
+(with a live page-number field), and headings from the PDF outline. A scanned PDF is text-recognised first (English and Amharic), then
+converted the same way. Tested by re-drawing the result and comparing word positions with the original PDF: ordinary pages land within
+3 pt for about 97% of the words. Not checked in Microsoft Word itself, only in LibreOffice; very unusual PDFs (heavy graphics, rotated
+text) fall back to plain reading-order text.

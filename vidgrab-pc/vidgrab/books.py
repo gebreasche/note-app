@@ -50,7 +50,7 @@ def plan(src_ext, target_ext):
         return "doc"
     if target_ext in BUILTIN_WRITE and src_ext in BUILTIN_READ and not (src_ext == ".pdf" and target_ext == "pdf"):
         return "builtin"
-    if target_ext in ("epub", "docx", "pdf", "txt", "md", "html", "fb2", "rtf"):
+    if target_ext in ("epub", "docx", "odt", "pdf", "txt", "md", "html", "fb2", "rtf"):
         return "doc"
     return None
 
@@ -288,7 +288,19 @@ def _convert_doc(src, out, target, page_name, q):
         except Exception:  # noqa: BLE001
             _remove(out)
     _progress(q, 0.02, "Reading…")
-    doc = docread.read_any(src, progress=lambda f, t: _progress(q, 0.02 + 0.6 * f, t))
+    doc = None
+    if Path(src).suffix.lower() == ".pdf" and target in ("docx", "odt", "rtf"):
+        # a PDF keeps its pages: sizes, margins, columns, tables, fonts, headers and footers, page numbers
+        try:
+            from . import pdf_layout
+            doc = pdf_layout.read_for_conversion(src, progress=lambda f, t: _progress(q, 0.02 + 0.6 * f, t))
+            if target != "docx":
+                from .docmodel import simplify
+                doc = simplify(doc)
+        except Exception:  # noqa: BLE001
+            doc = None
+    if doc is None:
+        doc = docread.read_any(src, progress=lambda f, t: _progress(q, 0.02 + 0.6 * f, t))
     _progress(q, 0.65, "Writing…")
     fn = docwrite.WRITERS[target]
     if target == "pdf":
