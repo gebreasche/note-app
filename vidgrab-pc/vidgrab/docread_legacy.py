@@ -563,6 +563,27 @@ def _rtf_extract_footnotes(text, codepage):
     return "".join(out), feet
 
 
+def _rtf_lists(text):
+    """-> {ls number: [True if that level is numbered, ...]} from the list table and the list overrides."""
+    by_id = {}
+    i = text.find("\\listtable")
+    if i >= 0:
+        start = text.rfind("{", 0, i)
+        end = _rtf_group_end(text, start)
+        body = text[start:end]
+        for m in re.finditer(r"\{\\list(?![a-z])", body):
+            ge = _rtf_group_end(body, m.start())
+            g = body[m.start():ge]
+            lid = re.search(r"\\listid(-?\d+)", g)
+            levels = [int(x) not in (23, 255) for x in re.findall(r"\\levelnfc(\d+)", g)]
+            if lid:
+                by_id[int(lid.group(1))] = levels or [False]
+    out = {}
+    for m in re.finditer(r"\{\\listoverride\\listid(-?\d+)[^{}]*?\\ls(\d+)", text):
+        out[int(m.group(2))] = by_id.get(int(m.group(1)), [False])
+    return out
+
+
 def read_rtf(path, data=None):
     if data is None:
         with open(path, "rb") as f:
@@ -582,6 +603,7 @@ def read_rtf(path, data=None):
     doc.page = _rtf_page(text)
     if default_font:
         doc.page["font"] = default_font
+    lists = _rtf_lists(text)
     stylenames = {}                                              # \sN -> name
     # pass 1: paragraph style names (\s1 ... heading 1;)
     for mm in re.finditer(r"\{\\s(\d+)[^{}]*?\s([A-Za-z][A-Za-z0-9 ]*);\}", text):
@@ -593,7 +615,7 @@ def read_rtf(path, data=None):
     row_cells, rows = [], []
     cell_blocks = []
     in_table = False
-    para = {"style": None, "li": False, "outline": None, "align": "", "intbl": False, "fmt": {}}
+    para = {"style": None, "li": False, "outline": None, "align": "", "intbl": False, "fmt": {}, "ls": None, "ilvl": 0, "num": None}
     pend_bytes = bytearray()
     ucskip = 0
     pos, n = 0, len(text)
@@ -640,7 +662,9 @@ def read_rtf(path, data=None):
                     r.b = r.i = False
                 p = Para(rs, "h", min(lv, 6), fmt=dict(para["fmt"]))
             elif para["li"]:
-                p = Para(rs, "li", 0, False, fmt=dict(para["fmt"]))
+                lvls = lists.get(para["ls"]) if para["ls"] is not None else None
+                ordered = bool(para["num"]) if para["num"] is not None else bool(lvls and lvls[min(para["ilvl"], len(lvls) - 1)])
+                p = Para(rs, "li", min(para["ilvl"], 5), ordered, fmt={k: v for k, v in para["fmt"].items() if k not in ("left", "first")})
             else:
                 p = Para(rs, "p", 1, False, para["align"], fmt=dict(para["fmt"]))
         elif cell:
@@ -761,7 +785,7 @@ def read_rtf(path, data=None):
                     flush_table()
                 finish_paragraph()
         elif word == "pard":
-            para = {"style": None, "li": False, "outline": None, "align": "", "intbl": False, "fmt": {}}
+            para = {"style": None, "li": False, "outline": None, "align": "", "intbl": False, "fmt": {}, "ls": None, "ilvl": 0, "num": None}
         elif word == "plain":
             for kk in ("b", "i", "u", "s", "sup", "sub"):
                 state[kk] = False
@@ -825,8 +849,20 @@ def read_rtf(path, data=None):
             para["style"] = k
         elif word == "outlinelevel" and k is not None:
             para["outline"] = k
-        elif word in ("ls", "pnlvl", "pn"):
+        elif word == "ls" and k is not None:
+            if k > 0 and not state["skip"]:
+                para["li"] = True
+                para["ls"] = k
+        elif word == "ilvl" and k is not None:
+            para["ilvl"] = k
+        elif word in ("pnlvl", "pn", "pnlvlbody", "pnlvlblt"):
             para["li"] = True
+            if word == "pnlvlblt":
+                para["num"] = False
+            elif word == "pnlvlbody":
+                para["num"] = True
+        elif word in ("pndec", "pnlcrm", "pnucrm", "pnlcltr", "pnucltr", "pnord"):
+            para["num"] = True
         elif word in ("qc", "qr", "qj"):
             para["align"] = {"qc": "center", "qr": "right", "qj": "justify"}[word]
         elif word == "intbl":

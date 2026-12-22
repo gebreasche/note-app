@@ -118,6 +118,13 @@ YouTube, Facebook, Instagram, TikTok, X/Twitter, Vimeo, Dailymotion, SoundCloud,
   landscape pages), instead of re-flowing the text into a book page. Amharic is kept in every direction between EPUB, PDF, DOCX,
   ODT, TXT, MD, HTML, FB2 and RTF (letters, ። ፤ and the Ge'ez numerals ፩ ፪ ፫ … ፼; the PDF engine's own Ethiopic font lacks the
   numerals, so they are drawn with an installed font that has them: Nirmala UI or Ebrima on Windows). Permanent tests cover every pair.
+- **PDF to editable text, better:** tables in a PDF come out as real tables (ruled tables, and tables of aligned columns without
+  lines; a table that runs over several pages stays one table), and the page size, margins, body font, sizes, colours, centred
+  or right-aligned lines, bold/italic inside lists and nested list levels are carried into DOCX/RTF. A PDF still has no real
+  paragraphs, so the page *layout* (columns, text boxes, exact line breaks) is rebuilt as reading-order text, not copied.
+- **RTF writes and reads real structure:** heading styles (Word's navigation pane lists them), bullet and numbered lists that
+  restart where they should, nested levels, pictures, links, footnotes, colours, fonts, sizes, table header shading and the page
+  size. Not read back yet: the web address of a link inside RTF (its text is kept).
 - **Incognito mode (on by default): no history.** The download list and library are never saved to disk, nothing is
   remembered between sessions, and unfinished downloads are deleted when you quit. Your finished files stay in your folder.
 - Dark-green (default) or light theme, one-click **engine update** when a site changes

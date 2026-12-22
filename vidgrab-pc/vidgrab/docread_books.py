@@ -590,7 +590,128 @@ def _norm_hf(t):
     return re.sub(r"\d+", "#", re.sub(r"\s+", " ", t.strip().lower()))
 
 
-def read_pdf(path, progress=None, max_pages=None, pages=None, password=None, layout=None):
+def _pdf_font(name):
+    """'ABCDEF+Calibri-BoldItalic' -> 'Calibri'."""
+    n = re.sub(r"^[A-Z]{6}\+", "", name or "")
+    n = re.sub(r"[-,](Bold|Italic|Oblique|BoldItalic|BoldOblique|Regular|Roman|Medium|Semibold|Light|MT|PS|PSMT)+.*$", "", n)
+    n = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", n) if " " not in n and not n.islower() else n
+    n = re.sub(r"\s+(Reg\w*|Bold|Italic|Roman|Book)$", "", n.replace("MT", "").strip())
+    return n.strip()
+
+
+def _line_align(ln, page):
+    """'center' or 'right' when a line sits that way on the page, else ''."""
+    pw = ln.get("pw") or page.get("w") or 0
+    if not pw:
+        return ""
+    x0, x1 = ln["bbox"][0], ln["bbox"][2]
+    ml, mr = (page.get("ml") or 0), (page.get("mr") or 0)
+    width = x1 - x0
+    avail = pw - ml - mr
+    if avail <= 0 or width > 0.85 * avail:
+        return ""
+    if abs((x0 + x1) / 2 - pw / 2) < 8 and x0 - ml > 12:
+        return "center"
+    if abs((pw - mr) - x1) < 4 and x0 - ml > 0.35 * avail:
+        return "right"
+    return ""
+
+
+def _group_align(lines, page):
+    al = {_line_align(l, page) for l in lines}
+    return al.pop() if len(al) == 1 else ""
+
+
+def _pdf_tables(pg):
+    """Tables on a PDF page as [(bbox, rows)] (rows = lists of cell text, "" where empty, None where the cell continues the one on
+    its left).  Ruled tables are found from their lines; tables without lines are found from text that sits in aligned columns,
+    and only when it clearly looks like a table (3+ rows, short cells, most of them filled)."""
+    found = []
+
+    def clean_rows(tb):
+        rows = []
+        for r in tb.extract():
+            row, prev_text = [], False
+            for c in r:
+                if c is None:
+                    row.append(None if prev_text else "")
+                else:
+                    row.append(re.sub(r"\s+", " ", c.replace("\n", " ")).strip())
+                    prev_text = True
+            rows.append(row)
+        rows = [r for r in rows if any(c for c in r)]
+        return rows
+
+    try:
+        has_lines = len(pg.get_drawings()) >= 4
+    except Exception:  # noqa: BLE001
+        has_lines = False
+    seen = []
+    if has_lines:
+        try:
+            for tb in pg.find_tables().tables:
+                rows = clean_rows(tb)
+                if len(rows) >= 2 and max(len(r) for r in rows) >= 2:
+                    found.append((tuple(tb.bbox), rows))
+                    seen.append(tuple(tb.bbox))
+        except Exception:  # noqa: BLE001
+            pass
+    # no ruling lines: look for aligned columns of short text
+    try:
+        words = pg.get_text("words")
+        rows_y = {}
+        for w in words:
+            rows_y.setdefault(round(w[3] / 3), []).append(w)
+        gappy = 0
+        for ws in rows_y.values():
+            ws.sort(key=lambda w: w[0])
+            size = max(w[3] - w[1] for w in ws)
+            if any(b[0] - a[2] > size * 1.6 for a, b in zip(ws, ws[1:])):
+                gappy += 1
+        if gappy >= 3:
+            for tb in pg.find_tables(strategy="text", min_words_horizontal=2, min_words_vertical=2).tables:
+                bb = tuple(tb.bbox)
+                if any(abs(bb[1] - o[1]) < 4 and abs(bb[3] - o[3]) < 4 for o in seen):
+                    continue
+                if any(bb[0] >= o[0] - 2 and bb[2] <= o[2] + 2 and bb[1] >= o[1] - 2 and bb[3] <= o[3] + 2 for o in seen):
+                    continue
+                rows = clean_rows(tb)
+                if len(rows) < 3:
+                    continue
+                ncol = max(len(r) for r in rows)
+                cells = [c for r in rows for c in r]
+                filled = [c for c in cells if c]
+                if not (2 <= ncol <= 10) or len(filled) < 0.7 * len(cells):
+                    continue
+                if max((len(c.split()) for c in filled), default=0) > 9 or sum(len(c.split()) for c in filled) / max(1, len(filled)) > 4:
+                    continue
+                if any(len(r) != ncol for r in rows):
+                    continue
+                found.append((bb, rows))
+    except Exception:  # noqa: BLE001
+        pass
+    return found
+
+
+def _table_block(rows):
+    ncol = max(len(r) for r in rows)
+    out = []
+    for r in rows:
+        r = list(r) + [""] * (ncol - len(r))
+        cells = []
+        for c in r:
+            if c is None and cells:
+                cells[-1].colspan += 1
+            else:
+                cells.append(Cell([Para([Run(c or "")])], 1, False))
+        out.append(cells)
+    if len(out) > 1 and all(c.text for c in out[0]):
+        for c in out[0]:
+            c.header = True
+    return Table(out)
+
+
+def read_pdf(path, progress=None, max_pages=None, pages=None, password=None, layout=None, find_tables=True):
     """Rebuild paragraphs and headings from a PDF (or MOBI/XPS/CBZ laid out as pages).  Best effort: a PDF stores where
     letters sit, not paragraphs, so complicated layouts come out simpler."""
     import pymupdf
@@ -612,6 +733,7 @@ def read_pdf(path, progress=None, max_pages=None, pages=None, password=None, lay
     doc.author = (md.get("author") or "").strip()
     # pass 1: collect lines with sizes
     pages_lines, sizes, hf_count = [], Counter(), Counter()
+    fonts_used, page_dims, extents = Counter(), Counter(), []
     toc = src.get_toc() if src.is_pdf or True else []
     toc_titles = {re.sub(r"\s+", " ", t[1]).strip().lower(): min(t[0], 6) for t in toc if t[1].strip()}
     for k, pn in enumerate(rng):
@@ -632,10 +754,36 @@ def read_pdf(path, progress=None, max_pages=None, pages=None, password=None, lay
                                   "bold": bool(big["flags"] & 16) or "bold" in big["font"].lower()})
                     for s in spans:
                         sizes[round(s["size"], 1)] += len(s["text"].strip())
+                        fonts_used[_pdf_font(s["font"])] += len(s["text"].strip())
                 if lines:
                     blocks.append(("t", b["bbox"], lines))
             elif b["type"] == 1 and b.get("image"):
                 blocks.append(("i", b["bbox"], b))
+        page_dims[(round(pg.rect.width), round(pg.rect.height))] += 1
+        for bk in blocks:
+            if bk[0] == "t":
+                for l in bk[2]:
+                    l["pw"] = pg.rect.width
+        tx = [l["bbox"] for bk in blocks if bk[0] == "t" for l in bk[2]]
+        if tx:
+            extents.append((min(b[0] for b in tx), min(b[1] for b in tx), pg.rect.width - max(b[2] for b in tx), pg.rect.height - max(b[3] for b in tx)))
+        tbls = _pdf_tables(pg) if find_tables else []
+        if tbls:
+            def inside(bb):
+                cx, cy = (bb[0] + bb[2]) / 2, (bb[1] + bb[3]) / 2
+                return any(t[0][0] - 2 <= cx <= t[0][2] + 2 and t[0][1] - 2 <= cy <= t[0][3] + 2 for t in tbls)
+            kept = []
+            for bk in blocks:
+                if bk[0] == "t":
+                    ls = [l for l in bk[2] if not inside(l["bbox"])]
+                    if ls:
+                        kept.append(("t", bk[1], ls))
+                elif not inside(bk[1]):
+                    kept.append(bk)
+            blocks = kept
+            for tb_bbox, tb_rows in tbls:
+                pos = next((i for i, bk in enumerate(blocks) if bk[1][1] >= tb_bbox[1]), len(blocks))
+                blocks.insert(pos, ("tbl", tb_bbox, tb_rows))
         seen_x = set()
         for info in pg.get_image_info(xrefs=True):
             xr = info.get("xref") or 0
@@ -656,6 +804,12 @@ def read_pdf(path, progress=None, max_pages=None, pages=None, password=None, lay
         if progress and k % 5 == 0:
             progress(0.45 * (k + 1) / len(rng), f"Reading page {k + 1} of {len(rng)}")
     body_size = sizes.most_common(1)[0][0] if sizes else 11.0
+    body_font = fonts_used.most_common(1)[0][0] if fonts_used else ""
+    if page_dims and len(page_dims) == 1 and extents:
+        (pw0, ph0), = page_dims
+        med = lambda i: sorted(e[i] for e in extents)[len(extents) // 2]            # noqa: E731
+        doc.page = {"w": float(pw0), "h": float(ph0), "ml": max(18.0, min(med(0), 144.0)), "mt": max(18.0, min(med(1), 144.0)),
+                    "mr": max(18.0, min(med(2), 144.0)), "mb": max(18.0, min(med(3), 144.0)), "font": body_font, "size": float(body_size)}
     heading_sizes = sorted({s for s, c in sizes.items() if s >= body_size * 1.22 and c > 3}, reverse=True)[:4]
     hf_min = max(3, int(len(rng) * 0.4))
     prev_open = None
@@ -664,6 +818,9 @@ def read_pdf(path, progress=None, max_pages=None, pages=None, password=None, lay
         H = rect.height
         text_words = sum(len(l["text"].split()) for kd, bb, pl in blocks if kd == "t" for l in pl)
         for kind, bbox, payload in blocks:
+            if kind == "tbl":
+                emit.append(("table", payload, bbox[1] / H, bbox[3] / H))
+                continue
             if kind == "i":
                 w, h = bbox[2] - bbox[0], bbox[3] - bbox[1]
                 if w < 40 or h < 40:
@@ -693,9 +850,9 @@ def read_pdf(path, progress=None, max_pages=None, pages=None, password=None, lay
                         emit.append(("p", cur))
                         cur = []
                     if emit and emit[-1][0] == "h" and emit[-1][1] == head and ln["size"] == emit[-1][3]:
-                        emit[-1] = ("h", head, emit[-1][2] + " " + re.sub(r"\s+", " ", ln["text"]).strip(), ln["size"])
+                        emit[-1] = ("h", head, emit[-1][2] + " " + re.sub(r"\s+", " ", ln["text"]).strip(), ln["size"], emit[-1][4])
                     else:
-                        emit.append(("h", head, re.sub(r"\s+", " ", ln["text"]).strip(), ln["size"]))
+                        emit.append(("h", head, re.sub(r"\s+", " ", ln["text"]).strip(), ln["size"], _line_align(ln, doc.page)))
                 elif li:
                     if cur:
                         emit.append(("p", cur))
@@ -719,8 +876,13 @@ def read_pdf(path, progress=None, max_pages=None, pages=None, password=None, lay
             for sp in ln["spans"]:
                 bold = bool(sp["flags"] & 16) or "bold" in sp["font"].lower()
                 ital = bool(sp["flags"] & 2) or "italic" in sp["font"].lower() or "oblique" in sp["font"].lower()
+                fnt = _pdf_font(sp["font"])
+                col = "#%06x" % sp.get("color", 0) if sp.get("color", 0) not in (0, None) else ""
                 runs.append(Run(sp["text"], b=bold and ln["size"] <= body_size * 1.15, i=ital,
-                                sup=bool(sp["flags"] & 1) and sp["size"] < body_size * 0.85))
+                                sup=bool(sp["flags"] & 1) and sp["size"] < body_size * 0.85,
+                                font=fnt if fnt and fnt != body_font and "mono" not in fnt.lower() else "",
+                                size=round(sp["size"], 1) if abs(sp["size"] - body_size) > 0.6 and ln["size"] <= body_size * 1.15 and not (sp["flags"] & 1) else 0.0,
+                                color=col))
             nxt = lines[j + 1]["text"].lstrip() if j + 1 < len(lines) else ""
             last = runs[-1] if runs else None
             if last is not None and re.search(r"[A-Za-z\u00c0-\u024f]-\s*$", last.text) and nxt[:1].islower():
@@ -732,7 +894,7 @@ def read_pdf(path, progress=None, max_pages=None, pages=None, password=None, lay
     def dehyphen(runs):
         return runs
 
-    def end_para(runs):
+    def end_para(runs, align=""):
         if not runs:
             return
         text = "".join(r.text for r in runs)
@@ -740,12 +902,17 @@ def read_pdf(path, progress=None, max_pages=None, pages=None, password=None, lay
             return
         runs[0].text = runs[0].text.lstrip()
         runs[-1].text = runs[-1].text.rstrip()
-        out.append(Para([r for r in runs if r.text]))
+        out.append(Para([r for r in runs if r.text], align=align))
 
     para_runs = None
+    para_align = ""
+    li_base = None
     last_line_end = False
+    prev_table, page_turned = None, False
     for item in emit:
         kind = item[0]
+        if kind not in ("pagebreak", "table"):
+            page_turned = False
         if kind == "p":
             lines = item[1]
             # split a block into paragraphs where a line is clearly indented or the previous line was short
@@ -774,26 +941,56 @@ def read_pdf(path, progress=None, max_pages=None, pages=None, password=None, lay
                     para_runs.extend(runs)
                 else:
                     if para_runs is not None:
-                        end_para(dehyphen(merge_runs(para_runs)))
+                        end_para(dehyphen(merge_runs(para_runs)), para_align)
                     para_runs = runs
+                    para_align = _group_align(g, doc.page)
         else:
-            if para_runs is not None and kind in ("h", "li", "img"):
-                end_para(dehyphen(merge_runs(para_runs)))
+            if para_runs is not None and kind in ("h", "li", "img", "table"):
+                end_para(dehyphen(merge_runs(para_runs)), para_align)
                 para_runs = None
+            if kind != "li" and kind != "pagebreak":
+                li_base = None
             if kind == "h":
-                out.append(Para([Run(item[2])], "h", item[1]))
+                out.append(Para([Run(item[2])], "h", item[1], align=item[4]))
             elif kind == "li":
                 ln, ordered, cut = item[1], item[2], item[3]
-                t = ln["text"][cut:].strip()
-                out.append(Para([Run(t)], "li", 0, ordered))
+                rs = spans_runs([ln])
+                drop = cut
+                for r in rs:                                                  # remove the bullet or number
+                    if drop <= 0:
+                        break
+                    k = min(drop, len(r.text))
+                    r.text, drop = r.text[k:], drop - k
+                rs = [r for r in rs if r.text]
+                if rs:
+                    rs[0].text = rs[0].text.lstrip()
+                    rs[-1].text = rs[-1].text.rstrip()
+                x0 = ln["bbox"][0]
+                li_base = x0 if li_base is None else min(li_base, x0)
+                out.append(Para(merge_runs(rs) or [Run("")], "li", max(0, min(5, int(round((x0 - li_base) / 18.0)))), ordered))
             elif kind == "img":
                 out.append(item[1])
+            elif kind == "table":
+                rows = item[1]
+                last = out[-1] if out else None
+                if (prev_table is not None and last is prev_table[0] and prev_table[1] > 0.8 and item[2] < 0.2
+                        and len(last.rows[0]) == len(rows[0]) and page_turned):
+                    for r in _table_block(rows).rows:                          # a table that goes on over the page
+                        if [c.text for c in r] != [c.text for c in last.rows[0]]:
+                            last.rows.append(r)
+                else:
+                    tbl = _table_block(rows)
+                    out.append(tbl)
+                    last = tbl
+                prev_table = (last, item[3])
+            elif kind == "pagebreak":
+                page_turned = True
             # "pagebreak": paragraphs may continue across it, nothing to do
     if para_runs is not None:
-        end_para(dehyphen(merge_runs(para_runs)))
+        end_para(dehyphen(merge_runs(para_runs)), para_align)
     if progress:
         progress(1.0, "Done")
     if not doc.blocks:
         raise MediaError("There is no text in this file. If it is a scan, run 🔠 Recognise text first.")
-    doc.notes.append("PDF to editable text is a best effort: complicated layouts (columns, tables) come out simpler.")
+    doc.notes.append("PDF to editable text is a best effort: complicated layouts (columns, complex tables) come out simpler.")
     return doc

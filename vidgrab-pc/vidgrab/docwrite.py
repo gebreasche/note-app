@@ -271,15 +271,18 @@ class _DocxBuilder:
         return "".join(out)
 
 
-def _docx_styles():
+def _docx_styles(page=None):
+    page = page or {}
+    font = xesc(page.get('font') or 'Calibri')
+    hp = max(8, min(72, int(round(float(page.get('size') or 11) * 2))))
     heads = ""
     for k, (sz, before) in enumerate([(40, 360), (34, 300), (30, 260), (27, 220), (25, 200), (24, 180)], 1):
         heads += (f'<w:style w:type="paragraph" w:styleId="Heading{k}"><w:name w:val="heading {k}"/><w:basedOn w:val="Normal"/>'
                   f'<w:next w:val="Normal"/><w:qFormat/><w:pPr><w:keepNext/><w:spacing w:before="{before}" w:after="120"/>'
                   f'<w:outlineLvl w:val="{k - 1}"/></w:pPr><w:rPr><w:b/><w:bCs/><w:sz w:val="{sz}"/><w:szCs w:val="{sz}"/></w:rPr></w:style>')
     return ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
-            '<w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri" w:cs="Nyala" w:eastAsia="Calibri"/>'
-            '<w:sz w:val="22"/><w:szCs w:val="22"/><w:lang w:val="en-US" w:bidi="ar-SA"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr>'
+            '<w:docDefaults><w:rPrDefault><w:rPr><w:rFonts w:ascii="' + font + '" w:hAnsi="' + font + '" w:cs="Nyala" w:eastAsia="' + font + '"/>'
+            '<w:sz w:val="' + str(hp) + '"/><w:szCs w:val="' + str(hp) + '"/><w:lang w:val="en-US" w:bidi="ar-SA"/></w:rPr></w:rPrDefault><w:pPrDefault><w:pPr>'
             '<w:spacing w:after="120" w:line="264" w:lineRule="auto"/></w:pPr></w:pPrDefault></w:docDefaults>'
             '<w:style w:type="paragraph" w:default="1" w:styleId="Normal"><w:name w:val="Normal"/><w:qFormat/></w:style>' + heads +
             '<w:style w:type="paragraph" w:styleId="ListParagraph"><w:name w:val="List Paragraph"/><w:basedOn w:val="Normal"/>'
@@ -320,7 +323,10 @@ def _numbering(extra_ordered):
 def write_docx(doc, out, progress=None):
     b = _DocxBuilder()
     body = b.blocks(doc.blocks)
-    sect = '<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="708" w:footer="708" w:gutter="0"/></w:sectPr>'
+    pg = doc.page or {}
+    tw = lambda k, d: int(round(float(pg.get(k) or d) * 20))        # noqa: E731  (points -> twips)
+    sect = (f'<w:sectPr><w:pgSz w:w="{tw("w", 595.3)}" w:h="{tw("h", 841.9)}"/><w:pgMar w:top="{tw("mt", 72)}" w:right="{tw("mr", 72)}" '
+            f'w:bottom="{tw("mb", 72)}" w:left="{tw("ml", 72)}" w:header="708" w:footer="708" w:gutter="0"/></w:sectPr>')
     document = (f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document {W_NS}><w:body>{body}{sect}</w:body></w:document>')
     rels = "".join(f'<Relationship Id="{i}" Type="{t}" Target="{xesc(tg)}"' + (' TargetMode="External"' if ext else "") + "/>"
                    for i, t, tg, ext in b.rels)
@@ -352,7 +358,7 @@ def write_docx(doc, out, progress=None):
                    '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/></Relationships>')
         z.writestr("docProps/core.xml", core)
         z.writestr("word/document.xml", document)
-        z.writestr("word/styles.xml", _docx_styles())
+        z.writestr("word/styles.xml", _docx_styles(doc.page))
         z.writestr("word/numbering.xml", _numbering(b.nums))
         if b.comments:
             author = xesc(doc.author or "Author")
@@ -539,48 +545,148 @@ def _rtf_text(t):
 
 
 def write_rtf(doc, out, progress=None):
-    parts = ["{\\rtf1\\ansi\\ansicpg1252\\deff0{\\fonttbl{\\f0\\froman Times New Roman;}{\\f1\\fnil Nyala;}}\\uc1\n"]
+    """RTF with real structure: heading styles (Word's navigation pane sees them), real bullet and numbered lists that restart
+    where they should, bold/italic/colour/size/fonts, links, footnotes, tables with their cell text, and pictures."""
+    fonts, colors = ["Times New Roman", "Nyala"], [""]
 
-    def runs(rs):
+    def font_no(name):
+        if not name:
+            return 0
+        if name not in fonts:
+            fonts.append(name)
+        return fonts.index(name)
+
+    def color_no(c):
+        c = (c or "").lower()
+        if not re.fullmatch(r"#[0-9a-f]{6}", c):
+            return 0
+        if c not in colors:
+            colors.append(c)
+        return colors.index(c)
+
+    foot_n = [0]
+
+    def runs(rs, base_size=0.0):
         s = ""
         for r in merge_runs(rs):
             t = _rtf_text(r.text)
             if not t:
                 continue
-            st = ("\\b " if r.b else "") + ("\\i " if r.i else "") + ("\\ul " if r.u else "") + ("\\strike " if r.s else "")
-            en = ("\\strike0 " if r.s else "") + ("\\ulnone " if r.u else "") + ("\\i0 " if r.i else "") + ("\\b0 " if r.b else "")
+            st = ""
+            st += "\\b " if r.b else ""
+            st += "\\i " if r.i else ""
+            st += "\\ul " if r.u else ""
+            st += "\\strike " if r.s else ""
+            st += "\\super " if r.sup else ""
+            st += "\\sub " if r.sub else ""
+            if r.font:
+                st += f"\\f{font_no(r.font)} "
+            if r.size and abs(r.size - base_size) > 0.1:
+                st += f"\\fs{int(round(r.size * 2))} "
+            if r.color and color_no(r.color):
+                st += f"\\cf{color_no(r.color)} "
+            if r.hl and color_no(r.hl):
+                st += f"\\highlight{color_no(r.hl)} "
+            if r.foot:
+                foot_n[0] += 1
+                s += "{\\super\\chftn}{\\footnote\\pard\\plain{\\super\\chftn} " + _rtf_text(r.foot) + "}"
+                continue
+            if r.link:
+                url = r.link.replace("\\", "\\\\").replace('"', "%22")
+                s += '{\\field{\\*\\fldinst HYPERLINK "' + url + '"}{\\fldrslt{\\ul\\cf' + str(color_no("#0563c1") or 1) + " " + st + t + "}}}"
+                color_no("#0563c1")
+                continue
             s += "{" + st + t + "}" if st else t
         return s
 
+    def picture(im):
+        w, h = im.width or 300, im.height or 200
+        wg, hg = w * 15, h * 15
+        if wg > 8800:
+            hg, wg = int(hg * 8800 / wg), 8800
+        kind = "jpegblip" if im.ext in ("jpg", "jpeg") else "pngblip"
+        if im.ext not in ("jpg", "jpeg", "png"):
+            return ""
+        hexs = im.data.hex()
+        hexs = "\n".join(hexs[i:i + 120] for i in range(0, len(hexs), 120))
+        return f"\\pard\\sa120{{\\pict\\{kind}\\picw{w}\\pich{h}\\picwgoal{wg}\\pichgoal{hg}\n{hexs}}}\\par\n"
+
+    body = []
+    lists = []                         # [(listid, ordered)]
+    overrides = []                     # [(ls, listid)]
+    cur_list = {"ordered": None, "ls": 0}
     for b in doc.blocks:
+        if not (isinstance(b, Para) and b.kind == "li"):
+            cur_list["ordered"] = None
         if isinstance(b, Para):
             if b.kind == "h":
-                size = {1: 40, 2: 34, 3: 30}.get(b.level, 26)
-                parts.append(f"\\pard\\sb240\\sa120\\keepn{{\\b\\fs{size} {_rtf_text(b.text)}}}\\par\n")
+                lv = max(1, min(b.level, 6))
+                size = {1: 40, 2: 34, 3: 30, 4: 26, 5: 24, 6: 24}[lv]
+                body.append(f"\\pard\\s{lv}\\outlinelevel{lv - 1}\\sb240\\sa120\\keepn{{\\b\\fs{size} {runs(b.runs, size / 2)}}}\\par\n")
             elif b.kind == "li":
-                bullet = "" if b.ordered else "\\bullet "
-                parts.append(f"\\pard\\li{720 + 360 * b.level}\\fi-360 {bullet}\\tab {runs(b.runs)}\\par\n")
+                if cur_list["ordered"] is None or cur_list["ordered"] != bool(b.ordered) or (b.ordered and False):
+                    lid = len(lists) + 1
+                    if not b.ordered and any(not o for _i, o in lists):
+                        lid = next(i for i, o in lists if not o)          # bullet lists all share one definition
+                    else:
+                        lists.append((lid, bool(b.ordered)))
+                    cur_list = {"ordered": bool(b.ordered), "ls": len(overrides) + 1}
+                    overrides.append((cur_list["ls"], lid))
+                lv = max(0, min(b.level, 8))
+                body.append(f"\\pard\\plain\\ls{cur_list['ls']}\\ilvl{lv}\\li{720 + 360 * lv}\\fi-360\\sa60 {runs(b.runs)}\\par\n")
             elif b.kind == "code":
-                parts.append("\\pard{\\f0\\fs20 " + _rtf_text(b.text).replace("\\line ", "\\line ") + "}\\par\n")
+                body.append("\\pard\\li360{\\f0\\fs20 " + _rtf_text(b.text) + "}\\par\n")
+            elif b.kind == "quote":
+                body.append(f"\\pard\\li720\\ri720\\sa120{{\\i {runs(b.runs)}}}\\par\n")
             else:
                 al = {"center": "\\qc", "right": "\\qr", "justify": "\\qj"}.get(b.align, "")
-                parts.append(f"\\pard{al}\\sa120 {runs(b.runs)}\\par\n")
+                body.append(f"\\pard{al}\\sa120 {runs(b.runs)}\\par\n")
+        elif isinstance(b, Image):
+            body.append(picture(b))
         elif isinstance(b, Table):
             for r in b.rows:
                 total = 0
-                parts.append("\\trowd\\trgaph108")
+                body.append("\\trowd\\trgaph108")
                 ncol = sum(c.colspan for c in r) or 1
                 for c in r:
                     total += 9000 * c.colspan // ncol
-                    parts.append(f"\\clbrdrt\\brdrs\\clbrdrl\\brdrs\\clbrdrb\\brdrs\\clbrdrr\\brdrs\\cellx{total}")
+                    shade = "\\clcbpat" + str(color_no("#eeeeee")) if c.header else ""
+                    body.append(f"\\clbrdrt\\brdrs\\clbrdrl\\brdrs\\clbrdrb\\brdrs\\clbrdrr\\brdrs{shade}\\cellx{total}")
                 for c in r:
-                    parts.append(f"\\pard\\intbl {_rtf_text(c.text)}\\cell")
-                parts.append("\\row\n")
-            parts.append("\\pard\\par\n")
+                    paras = [x for x in c.blocks if isinstance(x, Para)]
+                    inner = "\\par ".join(runs(([Run(x.text, b=True)] if c.header and not any(rr.b for rr in x.runs) else x.runs)) for x in paras) \
+                        if paras else _rtf_text(c.text)
+                    body.append(f"\\pard\\intbl {inner}\\cell")
+                body.append("\\row\n")
+            body.append("\\pard\\par\n")
         elif isinstance(b, Rule):
-            parts.append("\\page\n" if b.page else "\\pard\\brdrb\\brdrs\\brdrw10\\par\n")
-    parts.append("}")
-    Path(out).write_bytes("".join(parts).encode("ascii", "replace"))
+            body.append("\\page\n" if b.page else "\\pard\\brdrb\\brdrs\\brdrw10\\par\n")
+    # header: fonts, colours, heading styles, lists
+    head = ["{\\rtf1\\ansi\\ansicpg1252\\deff0{\\fonttbl" + "".join(f"{{\\f{i}\\fnil {_rtf_text(n)};}}" for i, n in enumerate(fonts)) + "}"]
+    head.append("{\\colortbl;" + "".join(f"\\red{int(c[1:3], 16)}\\green{int(c[3:5], 16)}\\blue{int(c[5:7], 16)};" for c in colors[1:]) + "}")
+    sheet = "{\\stylesheet{\\s0 Normal;}"
+    for lv, size in zip(range(1, 7), (40, 34, 30, 26, 24, 24)):
+        sheet += f"{{\\s{lv}\\sbasedon0\\snext0\\outlinelevel{lv - 1}\\sb240\\sa120\\keepn\\b\\fs{size} heading {lv};}}"
+    head.append(sheet + "}")
+    if lists:
+        lt = "{\\*\\listtable"
+        for lid, ordered in lists:
+            lt += f"{{\\list\\listtemplateid{lid}\\listhybrid" if False else f"{{\\list\\listtemplateid{lid}"
+            for i in range(9):
+                if ordered:
+                    text, nfc = f"{{\\leveltext\\'02\\'0{i}.;}}{{\\levelnumbers\\'01;}}", 0
+                else:
+                    text, nfc = "{\\leveltext\\'01\\u8226 ?;}{\\levelnumbers;}", 23
+                lt += f"{{\\listlevel\\levelnfc{nfc}\\leveljc0\\levelstartat1\\levelfollow0{text}\\fi-360\\li{720 + 360 * i}}}"
+            lt += f"\\listid{lid}}}"
+        lt += "}{\\*\\listoverridetable" + "".join(f"{{\\listoverride\\listid{lid}\\listoverridecount0\\ls{ls}}}" for ls, lid in overrides) + "}"
+        head.append(lt)
+    pg = doc.page or {}
+    if pg.get("w") and pg.get("h"):
+        head.append(f"\\paperw{int(pg['w'] * 20)}\\paperh{int(pg['h'] * 20)}\\margl{int((pg.get('ml') or 72) * 20)}"
+                    f"\\margr{int((pg.get('mr') or 72) * 20)}\\margt{int((pg.get('mt') or 72) * 20)}\\margb{int((pg.get('mb') or 72) * 20)}")
+    out_text = "".join(head) + "\\uc1\n" + "".join(body) + "}"
+    Path(out).write_bytes(out_text.encode("ascii", "replace"))
     return str(out)
 
 
