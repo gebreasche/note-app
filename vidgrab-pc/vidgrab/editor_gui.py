@@ -247,7 +247,7 @@ class EditorPage(QWidget):
         v.addWidget(self.edit, 1)
         self.edit.cursorPositionChanged.connect(self._sync_toolbar)
         self.edit.cursorPositionChanged.connect(lambda: self._page_label())
-        self.edit.document().documentLayout().pageCountChanged.connect(lambda *_: self._page_label())
+        self.edit.pagesChanged.connect(self._page_label)
         self.edit.currentCharFormatChanged.connect(lambda *_: self._sync_toolbar())
         self.edit.undoAvailable.connect(self.buttons["undo"].setEnabled)
         self.edit.redoAvailable.connect(self.buttons["redo"].setEnabled)

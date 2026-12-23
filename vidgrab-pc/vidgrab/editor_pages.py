@@ -5,11 +5,12 @@ hand: a grey desk, white sheets with their edges, the margins, and the header an
 The text itself is still one QTextDocument, so typing, selecting, undo, find and the saved files work as before. Mouse positions are
 converted from the sheets back to the continuous document, and the scroll bar counts the sheets (not the document).
 """
+import bisect
 import copy
-import math
 
-from PySide6.QtCore import QPoint, QPointF, QRectF, QSizeF, Qt, QTimer
-from PySide6.QtGui import QAbstractTextDocumentLayout, QColor, QMouseEvent, QPainter, QPalette, QTextCharFormat, QTextDocument
+from PySide6.QtCore import QPoint, QPointF, QRectF, QSizeF, Qt, QTimer, Signal
+from PySide6.QtGui import (QAbstractTextDocumentLayout, QColor, QMouseEvent, QPainter, QPalette, QTextCharFormat, QTextCursor,
+                           QTextDocument, QTextFormat)
 from PySide6.QtWidgets import QScrollBar, QTextEdit, QToolTip
 
 from . import editor_bridge as eb
@@ -33,6 +34,7 @@ class PageGeometry:
         self.first_blank = bool(p.get("first_blank"))
         self.tw = max(60.0, self.W - self.ml - self.mr)
         self.th = max(60.0, self.H - self.mt - self.mb)
+        self.starts = []                    # document y where each page starts; empty = pages of exactly `th`
 
     def sheet_top(self, i):
         return GAP + i * (self.H + GAP)
@@ -40,20 +42,146 @@ class PageGeometry:
     def total(self, pages):
         return GAP + pages * (self.H + GAP)
 
-    def doc_to_vis(self, x, y):
-        i = max(0, int(y // self.th))
-        return self.ml + x, self.sheet_top(i) + self.mt + (y - i * self.th)
+    def page_of(self, y):
+        if self.starts:
+            return max(0, bisect.bisect_right(self.starts, y + 0.01) - 1)
+        return max(0, int(y // self.th))
 
-    def vis_to_doc(self, vx, vy, pages):
+    def start_of(self, i):
+        if self.starts:
+            return self.starts[min(i, len(self.starts) - 1)] if i < len(self.starts) else self.starts[-1] + (i - len(self.starts) + 1) * self.th
+        return i * self.th
+
+    def end_of(self, i, doc_h):
+        """Where page i's text stops (the next page's start, or the end of the document)."""
+        if self.starts and i + 1 < len(self.starts):
+            return self.starts[i + 1]
+        return max(self.start_of(i) + 1, min(self.start_of(i) + self.th, doc_h)) if self.starts else (i + 1) * self.th
+
+    def doc_to_vis(self, x, y):
+        i = self.page_of(y)
+        return self.ml + x, self.sheet_top(i) + self.mt + (y - self.start_of(i))
+
+    def vis_to_doc(self, vx, vy, pages, doc_h=1e9):
         i = int((vy - GAP) // (self.H + GAP))
         i = max(0, min(pages - 1, i))
         rel = vy - self.sheet_top(i)
-        dy = 0.0 if rel < self.mt else (self.th - 1 if rel >= self.mt + self.th else rel - self.mt)
+        span = max(1.0, min(self.th, self.end_of(i, doc_h) - self.start_of(i)))
+        dy = 0.0 if rel < self.mt else (span - 1 if rel >= self.mt + span else rel - self.mt)
         dx = max(0.0, min(self.tw - 1, vx - self.ml))
-        return dx, i * self.th + dy
+        return dx, self.start_of(i) + dy
+
+
+# ------------------------------------------------------------------ pagination (Word-like page breaks)
+class _Line:
+    __slots__ = ("top", "bottom", "block", "k", "n", "heading", "in_table")
+
+    def __init__(self, top, bottom, block, k, n, heading, in_table):
+        self.top, self.bottom, self.block, self.k, self.n, self.heading, self.in_table = top, bottom, block, k, n, heading, in_table
+
+
+def collect_lines(doc):
+    """Every line box of the document (also inside table cells) in document coordinates, plus the y of each hard page break."""
+    lay = doc.documentLayout()
+    lines, forced = [], []
+    b = doc.begin()
+    n_block = 0
+    while b.isValid():
+        tl = b.layout()
+        if tl is not None and b.isVisible() and tl.lineCount():
+            r = lay.blockBoundingRect(b)
+            heading = b.blockFormat().headingLevel() > 0
+            in_table = QTextCursor(b).currentTable() is not None
+            cnt = tl.lineCount()
+            for k in range(cnt):
+                ln = tl.lineAt(k)
+                top = r.top() + ln.y()
+                lines.append(_Line(top, top + ln.height(), n_block, k, cnt, heading, in_table))
+            if b.blockFormat().pageBreakPolicy() & QTextFormat.PageBreak_AlwaysBefore:
+                nxt = b.next()
+                if nxt.isValid() and nxt.layout() is not None and nxt.layout().lineCount():
+                    forced.append(lay.blockBoundingRect(nxt).top() + nxt.layout().lineAt(0).y())
+        n_block += 1
+        b = b.next()
+    return lines, forced
+
+
+def paginate(doc, th):
+    """Page starts (document y) for pages of text height `th`, breaking only between lines and following Word's habits:
+    no single line of a paragraph left alone at the foot or head of a page, a heading stays with the text after it, hard page
+    breaks end the page, and a table row too tall for the page splits between its lines."""
+    lines, forced = collect_lines(doc)
+    doc_h = doc.size().height()
+    if not lines:
+        return [0.0], doc_h
+    lines.sort(key=lambda l: (l.top, l.bottom))
+    # a break may go at a line's top when no line box (of any table cell) straddles it
+    valid, maxb = {}, -1e9
+    by_top = {}
+    for l in lines:
+        by_top.setdefault(round(l.top, 2), []).append(l)
+    for t in sorted(by_top):
+        valid[t] = maxb <= t + 0.6
+        maxb = max(maxb, max(x.bottom for x in by_top[t]))
+    tops = sorted(valid)
+    forced = sorted(set(round(f, 2) for f in forced))
+    first_of = {}                      # block -> its lines in order (outside tables, for the widow/orphan and heading rules)
+    for l in lines:
+        if not l.in_table:
+            first_of.setdefault(l.block, []).append(l)
+    blocks_in_order = sorted(first_of)
+    prev_block = {blocks_in_order[i]: blocks_in_order[i - 1] for i in range(1, len(blocks_in_order))}
+    top_line = {}
+    for t in tops:
+        for l in by_top[t]:
+            if not l.in_table:
+                top_line.setdefault(t, l)
+
+    starts = [0.0]
+    start = 0.0
+    guard = 0
+    while (doc_h - start > th + 0.5 or any(f > start + 0.5 for f in forced)) and guard < 100000:
+        guard += 1
+        limit = start + th
+        c = None
+        for f in forced:                               # a hard break inside this page ends it
+            if start + 0.5 < f <= limit + 0.5:
+                c = f
+                break
+        if c is None:
+            i = bisect.bisect_right(tops, limit + 0.5) - 1
+            while i >= 0 and (tops[i] <= start + 0.5 or not valid[tops[i]]):
+                i -= 1
+            c = tops[i] if i >= 0 else None
+            for _ in range(6):                          # Word's rules; repeat until nothing moves
+                if c is None:
+                    break
+                l = top_line.get(c)
+                moved = None
+                if l is not None and l.k > 0:           # the break falls inside a paragraph
+                    ls = first_of[l.block]
+                    before, after = l.k, l.n - l.k
+                    if before == 1:
+                        moved = ls[0].top
+                    elif after == 1:
+                        moved = ls[-2].top if before >= 3 else ls[0].top
+                elif l is not None:                     # the break falls before a paragraph: a heading must not be left behind
+                    pb = prev_block.get(l.block)
+                    if pb is not None and first_of[pb][0].heading:
+                        moved = first_of[pb][0].top
+                if moved is None or moved <= start + 0.5 or round(moved, 2) not in valid:
+                    break
+                c = round(moved, 2)
+            if c is None:
+                c = limit                               # nothing fits (one huge picture): cut at the page edge
+        starts.append(float(c))
+        start = float(c)
+    return starts, doc_h
 
 
 class PageEdit(QTextEdit):
+    pagesChanged = Signal()
+
     def __init__(self, parent=None):
         super().__init__(parent)
         self.geo = PageGeometry()
@@ -61,7 +189,12 @@ class PageEdit(QTextEdit):
         self.zoom = 1.0
         self._caret_on = True
         self._pages = 1
+        self._doc_h = 0.0
         self._hf_cache = {}
+        self._paginate_timer = QTimer(self)
+        self._paginate_timer.setSingleShot(True)
+        self._paginate_timer.setInterval(60)
+        self._paginate_timer.timeout.connect(self.repaginate)
         self._doc = None
         self.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
@@ -94,17 +227,17 @@ class PageEdit(QTextEdit):
         lay = doc.documentLayout()
         was = doc.isModified()                          # laying the pages out is not an edit
         doc.setDocumentMargin(0)
-        doc.setPageSize(QSizeF(self.geo.tw, self.geo.th))
+        doc.setPageSize(QSizeF(self.geo.tw, -1))         # one long column as wide as the text area; the pages are cut below
         doc.setModified(was)
         if self._doc is not doc:
             self._doc = doc
-            lay.documentSizeChanged.connect(lambda *_: self._layout_changed())
-            lay.pageCountChanged.connect(lambda *_: self._layout_changed())
-        self._layout_changed()
+            lay.documentSizeChanged.connect(lambda *_: self._paginate_timer.start())
+        self.geo.starts = []
+        self.repaginate()
 
     def _ensure_page_size(self):
         """QTextEdit resets the page size to its own window width whenever it re-lays out; put ours back."""
-        want = QSizeF(self.geo.tw, self.geo.th)
+        want = QSizeF(self.geo.tw, -1)
         doc = self.document()
         if doc.pageSize() != want:
             was = doc.isModified()
@@ -113,16 +246,28 @@ class PageEdit(QTextEdit):
             return True
         return False
 
-    def page_count(self):
+    def repaginate(self):
+        """Work out where each sheet starts (Word-like rules) and refresh the view."""
         self._ensure_page_size()
-        lay = self.document().documentLayout()
-        lay.documentSize()                                # finishes any lazy layout first
-        return max(1, lay.pageCount())
-
-    def _layout_changed(self):
-        self._pages = self.page_count()
+        doc = self.document()
+        doc.documentLayout().documentSize()               # finishes any lazy layout first
+        starts, self._doc_h = paginate(doc, self.geo.th)
+        changed = starts != self.geo.starts
+        self.geo.starts = starts
+        self._pages = max(1, len(starts))
         self._update_bar()
         self.viewport().update()
+        if changed:
+            self.pagesChanged.emit()
+
+    def page_count(self):
+        if self._paginate_timer.isActive():
+            self._paginate_timer.stop()
+            self.repaginate()
+        return self._pages
+
+    def _layout_changed(self):
+        self.repaginate()
 
     def _scale(self):
         avail = max(100.0, self.viewport().width() - 2 * GAP)
@@ -152,7 +297,7 @@ class PageEdit(QTextEdit):
         z = self._scale()
         vx = (pos.x() - self._origin_x()) / z
         vy = (pos.y() + self._bar.value()) / z
-        return self.geo.vis_to_doc(vx, vy, self._pages)
+        return self.geo.vis_to_doc(vx, vy, self._pages, self._doc_h)
 
     def to_view(self, x, y):
         z = self._scale()
@@ -201,7 +346,7 @@ class PageEdit(QTextEdit):
 
     def paintEvent(self, e):                              # noqa: N802
         if self._ensure_page_size():
-            self._layout_changed()
+            self.repaginate()
         p = QPainter(self.viewport())
         p.setRenderHint(QPainter.TextAntialiasing)
         p.fillRect(self.viewport().rect(), QColor(DESK))
@@ -237,9 +382,11 @@ class PageEdit(QTextEdit):
             p.drawRect(sheet)
             # body text of this page
             p.save()
-            p.setClipRect(QRectF(g.ml, top + g.mt, g.tw, g.th))
-            p.translate(g.ml, top + g.mt - i * g.th)
-            ctx.clip = QRectF(0, i * g.th, g.tw, g.th)
+            y0 = g.start_of(i)
+            span = max(1.0, min(g.th, g.end_of(i, self._doc_h) - y0)) if i + 1 < self._pages else g.th
+            p.setClipRect(QRectF(g.ml, top + g.mt, g.tw, span))
+            p.translate(g.ml, top + g.mt - y0)
+            ctx.clip = QRectF(0, y0, g.tw, span)
             lay.draw(p, ctx)
             p.restore()
             # header and footer
@@ -315,8 +462,15 @@ class PageEdit(QTextEdit):
 
     def _cursor_moved(self):
         self._caret_on = True
-        QTimer.singleShot(0, self.ensureCursorVisible)
+        QTimer.singleShot(0, self._after_cursor)
         self.viewport().update()
+
+    def _after_cursor(self):
+        if self._paginate_timer.isActive():
+            self._paginate_timer.stop()
+            self.repaginate()
+        self.ensureCursorVisible()
+        self.pagesChanged.emit()                           # refreshes "Page X of Y"
 
     def ensureCursorVisible(self):                        # noqa: N802
         r = self.cursorRect()
@@ -345,4 +499,4 @@ class PageEdit(QTextEdit):
     def current_page(self):
         r = self.cursorRect()
         dy = r.top() + self.verticalScrollBar().value()
-        return max(0, int(dy // self.geo.th)) + 1
+        return self.geo.page_of(dy) + 1

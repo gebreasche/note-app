@@ -44,7 +44,7 @@ def test_text_is_cut_into_pages_and_survives_a_resize(app):
     assert n >= 3
     p.resize(700, 500)
     app.processEvents()
-    assert p.edit.page_count() == n and p.edit.document().pageSize().height() == pytest.approx(p.edit.geo.th)
+    assert p.edit.page_count() == n and p.edit.document().pageSize().width() == pytest.approx(p.edit.geo.tw)
 
 
 def test_click_lands_on_the_line_drawn_there(app):
@@ -117,3 +117,67 @@ def test_first_page_can_be_left_bare(app):
     assert p.edit.geo.first_blank is False
     p.edit.set_page({"first_blank": True}, [], [])
     assert p.edit.geo.first_blank is True
+
+
+# ------------------------------------------------------------------ Word-like page breaks
+def _paged(doc_model, app):
+    from PySide6.QtCore import QSizeF
+    from vidgrab import editor_bridge as eb
+    from vidgrab.editor_pages import collect_lines, paginate
+    q, _ = eb.doc_to_qt(doc_model)
+    g = PageGeometry({})
+    q.setDocumentMargin(0)
+    q.setPageSize(QSizeF(g.tw, -1))
+    q.documentLayout().documentSize()
+    starts, h = paginate(q, g.th)
+    lines, forced = collect_lines(q)
+    return q, g, starts, h, lines, forced
+
+
+def _words(n, tag="w"):
+    return " ".join(f"{tag}{i}" for i in range(n))
+
+
+def test_no_lone_line_at_the_foot_or_head_of_a_page(app):
+    from vidgrab.docmodel import Doc, Para, Run
+    blocks = [Para([Run(_words(35 + (i * 37) % 120, f"p{i}x"))]) for i in range(40)]
+    q, g, starts, h, lines, _ = _paged(Doc(blocks=blocks), app)
+    assert len(starts) >= 3
+    for s in starts[1:]:
+        at = [l for l in lines if abs(l.top - s) < 0.7]
+        assert at
+        l = at[0]
+        assert l.k == 0 or (l.k >= 2 and l.n - l.k >= 2), (l.k, l.n)
+    for a, b in zip(starts, starts[1:] + [h]):
+        assert b - a <= g.th + 0.6
+
+
+def test_a_heading_is_not_left_alone_at_the_foot_of_a_page(app):
+    from vidgrab.docmodel import Doc, Para, Run
+    blocks = []
+    for i in range(30):
+        blocks.append(Para([Run(f"Heading {i}")], "h", 1))
+        blocks.append(Para([Run(_words(30 + (i * 13) % 50, f"t{i}x"))]))
+    q, g, starts, h, lines, _ = _paged(Doc(blocks=blocks), app)
+    assert len(starts) >= 3
+    for s in starts[1:]:
+        before = [l for l in lines if l.top < s - 0.7 and not l.in_table]
+        last = max(before, key=lambda l: l.top)
+        assert not last.heading
+
+
+def test_a_hard_page_break_ends_the_page(app):
+    from vidgrab.docmodel import Doc, Para, Rule, Run
+    q, g, starts, h, lines, forced = _paged(Doc(blocks=[Para([Run("first page text")]), Rule(True), Para([Run("second page text")])]), app)
+    assert len(starts) == 2 and forced
+    assert abs(starts[1] - forced[0]) < 1
+
+
+def test_a_tall_table_row_splits_between_its_lines(app):
+    from vidgrab.docmodel import Cell, Doc, Para, Run, Table
+    big = Cell([Para([Run(f"cell line {i}")]) for i in range(90)])
+    q, g, starts, h, lines, _ = _paged(Doc(blocks=[Table([[big, Cell([Para([Run("side")])])]])]), app)
+    assert len(starts) >= 2
+    for s in starts[1:]:
+        assert any(abs(l.top - s) < 0.7 for l in lines)                 # a break always falls between lines, never through one
+        assert not any(l.top < s - 0.7 and l.bottom > s + 0.7 for l in lines)
