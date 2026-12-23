@@ -199,6 +199,8 @@ class _DocxBuilder:
                 out += f'<w:r><w:rPr><w:rStyle w:val="{sty}"/></w:rPr><w:{tag}Reference w:id="{len(lst)}"/></w:r>'
                 continue
             x = _docx_run(r)
+            if r.rev:
+                x = self._revision(r.rev, x)
             if r.link and re.match(r"(https?:|mailto:)", r.link):
                 rid = self.rel("http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink", r.link, True)
                 x = f'<w:hyperlink r:id="{rid}">{x}</w:hyperlink>'
@@ -231,6 +233,16 @@ class _DocxBuilder:
         k = f.get("bmruns") or len(b.runs)
         head, tail = self.runs(b.runs[:k]), self.runs(b.runs[k:])
         return (f'<w:bookmarkStart w:id="{self.bm_id}" w:name="{xesc(bm)}"/>{head}<w:bookmarkEnd w:id="{self.bm_id}"/>{tail}')
+
+    def _revision(self, rev, x):
+        """Wrap a run in <w:ins>/<w:del>; deleted text uses w:delText."""
+        kind, _s, rest = rev.partition("|")
+        author, _s, date = rest.partition("|")
+        self.rev_id = getattr(self, "rev_id", 0) + 1
+        if kind == "del":
+            x = x.replace("<w:t ", "<w:delText ").replace("<w:t>", "<w:delText>").replace("</w:t>", "</w:delText>")
+        tag = "w:del" if kind == "del" else "w:ins"
+        return f'<{tag} w:id="{9000 + self.rev_id}" w:author="{xesc(author or "Author")}" w:date="{xesc(date or "2000-01-01T00:00:00Z")}">{x}</{tag}>'
 
     @staticmethod
     def _close_comment(cid):

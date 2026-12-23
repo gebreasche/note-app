@@ -93,6 +93,7 @@ class _Docx:
         self.fstack = []                       # complex fields being read: {"instr", "stage"}
         self.simple = ""                       # the instruction of the fldSimple being read
         self.cite = ""
+        self.rev = ""
         self.bms = []                          # bookmark events of the paragraph being read: [name, start chars, end chars]
         self.toc_end = False
         self.toc_start = ""
@@ -273,7 +274,7 @@ class _Docx:
                     if text:
                         t = clean("".join(text))
                         self.chars += len(t)
-                        runs.append(Run(t, link=link, note=self._note(), field=self.cur_field(), cite=self.cite, **st))
+                        runs.append(Run(t, link=link, note=self._note(), field=self.cur_field(), cite=self.cite, rev=self.rev, **st))
                         text.clear()
 
                 for x in ch:
@@ -307,7 +308,7 @@ class _Docx:
                             mark, body = str(self.fn_n), self.fn.get(nid, "")
                         self.chars += len(mark)
                         runs.append(Run(mark, sup=True, foot=body or "(note)", fend=end, size=st.get("size", 0.0)))
-                    elif x.tag == W + "t":
+                    elif x.tag == W + "t" or (x.tag == W + "delText" and self.rev.startswith("del")):
                         text.append(x.text or "")
                     elif x.tag in (W + "tab", W + "ptab"):
                         text.append("\t")
@@ -354,6 +355,10 @@ class _Docx:
                     self.cite = val[7:]
                 self.inline(ch, runs, blocks, link)
                 self.cite = prev
+            elif t in (W + "ins", W + "del") and KEEP_REVISIONS:
+                prev, self.rev = self.rev, f"{'ins' if t == W + 'ins' else 'del'}|{ch.get(W + 'author') or ''}|{ch.get(W + 'date') or ''}"
+                self.inline(ch, runs, blocks, link)
+                self.rev = prev
             elif t in (W + "ins", W + "smartTag", W + "sdtContent", W + "customXml"):
                 self.inline(ch, runs, blocks, link)
             elif t == "{http://schemas.openxmlformats.org/markup-compatibility/2006}AlternateContent":
@@ -599,6 +604,9 @@ def _hf_para(p):
                 st = _Docx._run_basic(None, el.find(W + "rPr"))
                 runs.append(Run(clean(t), field=field, **{k: v for k, v in st.items() if k in ("b", "i", "u", "caps")}))
     return Para(runs or [Run("")], "p", 1, False, align)
+
+
+KEEP_REVISIONS = False        # the Editor sets this while it reads a file, to keep tracked changes; everyone else sees the final text
 
 
 def read_docx(path):

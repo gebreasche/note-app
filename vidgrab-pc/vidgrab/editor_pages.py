@@ -9,7 +9,7 @@ import bisect
 import copy
 
 from PySide6.QtCore import QPoint, QPointF, QRectF, QSizeF, Qt, QTimer, Signal
-from PySide6.QtGui import (QAbstractTextDocumentLayout, QColor, QFont, QMouseEvent, QPainter, QPalette, QTextCharFormat, QTextCursor,
+from PySide6.QtGui import (QAbstractTextDocumentLayout, QColor, QFont, QKeySequence, QMouseEvent, QPainter, QPalette, QTextCharFormat, QTextCursor,
                            QTextDocument, QTextFormat)
 from PySide6.QtWidgets import QScrollBar, QTextEdit, QToolTip
 
@@ -237,6 +237,9 @@ class PageEdit(QTextEdit):
         self._doc_h = 0.0
         self._hf_cache = {}
         self._notes = []
+        self.context_hook = None         # function(menu, text position) that adds items to the right-click menu
+        self.track = ""                  # author name while tracked changes are on, "" otherwise
+        self.painter = None              # a function run after a mouse selection (format painter)
         self._paginate_timer = QTimer(self)
         self._paginate_timer.setSingleShot(True)
         self._paginate_timer.setInterval(60)
@@ -490,6 +493,11 @@ class PageEdit(QTextEdit):
         self._forward(e, super().mouseDoubleClickEvent)
 
     def mouseReleaseEvent(self, e):                       # noqa: N802
+        if self.painter is not None and e.button() == Qt.LeftButton:
+            self._forward(e, super().mouseReleaseEvent)
+            fn, self.painter = self.painter, None
+            fn()
+            return
         if e.button() == Qt.LeftButton and e.modifiers() & Qt.ControlModifier:
             href = self.anchorAt(self._as_base(e.position().toPoint()))
             if href.startswith("#"):                      # Ctrl+click on a cross-reference or contents entry jumps to it
@@ -516,6 +524,8 @@ class PageEdit(QTextEdit):
     def contextMenuEvent(self, e):                        # noqa: N802
         pt = self._as_base(self.viewport().mapFromGlobal(e.globalPos())).toPoint()
         menu = self.createStandardContextMenu(pt)
+        if self.context_hook is not None:
+            self.context_hook(menu, self.cursorForPosition(pt).position())
         menu.exec(e.globalPos())
 
     def viewportEvent(self, e):                           # noqa: N802
@@ -534,8 +544,94 @@ class PageEdit(QTextEdit):
         return super().viewportEvent(e)
 
     # ------------------------------------------------------------------ cursor and scrolling
+    # ------------------------------------------------------------------ tracked changes
+    def _track_delete(self, a, b, cursor_after):
+        """Mark [a, b) as deleted instead of removing it; the cursor goes to the end (or start) of the range."""
+        from . import editor_review as rv
+        doc = self.document()
+        c = self.textCursor()
+        c.beginEditBlock()
+        end = rv.mark_range(doc, a, b, "del", self.track)
+        c.endEditBlock()
+        c = QTextCursor(doc)
+        c.setPosition(end if cursor_after else a)
+        self.setTextCursor(c)
+
+    def _clean_format(self):
+        """The format new text takes: the neighbour's, without its tracked-change marks."""
+        from . import editor_bridge as eb
+        f = QTextCharFormat(self.textCursor().charFormat())
+        if f.hasProperty(eb.REV):
+            eb.unmark_revision(f)
+        return f
+
+    def _track_key(self, e):
+        """Handle a key while changes are tracked; True when it was handled here."""
+        from PySide6.QtCore import Qt as _Qt
+        from . import editor_bridge as eb
+        k, c = e.key(), self.textCursor()
+        mods = e.modifiers()
+        if e.matches(QKeySequence.Cut):
+            if c.hasSelection():
+                self.copy()
+                self._track_delete(c.selectionStart(), c.selectionEnd(), True)
+            return True
+        if k in (_Qt.Key_Backspace, _Qt.Key_Delete):
+            if not c.hasSelection():
+                step = QTextCursor.PreviousWord if mods & _Qt.ControlModifier else QTextCursor.PreviousCharacter
+                if k == _Qt.Key_Delete:
+                    step = QTextCursor.NextWord if mods & _Qt.ControlModifier else QTextCursor.NextCharacter
+                c.movePosition(step, QTextCursor.KeepAnchor)
+            if not c.hasSelection():
+                return True
+            a, b = c.selectionStart(), c.selectionEnd()
+            self._track_delete(a, b, k == _Qt.Key_Delete)
+            if k == _Qt.Key_Backspace:
+                cc = self.textCursor()
+                cc.setPosition(min(a, self.document().characterCount() - 1))
+                self.setTextCursor(cc)
+            return True
+        text = e.text()
+        if text and text.isprintable() and not (mods & _Qt.ControlModifier):
+            c.beginEditBlock()
+            if c.hasSelection():
+                a, b = c.selectionStart(), c.selectionEnd()
+                self._track_delete(a, b, True)
+                c = self.textCursor()
+            f = self._clean_format()
+            from . import editor_review as rv
+            eb.mark_revision(f, rv.new_rev("ins", self.track))
+            c.insertText(text, f)
+            c.endEditBlock()
+            self.setTextCursor(c)
+            return True
+        return False
+
+    def insertFromMimeData(self, source):                 # noqa: N802
+        if not self.track or not (source.hasText() or source.hasHtml()):
+            return super().insertFromMimeData(source)
+        from . import editor_bridge as eb, editor_review as rv
+        c = self.textCursor()
+        c.beginEditBlock()
+        if c.hasSelection():
+            self._track_delete(c.selectionStart(), c.selectionEnd(), True)
+        start = self.textCursor().position()
+        super().insertFromMimeData(source)
+        end = self.textCursor().position()
+        rv_doc = self.document()
+        for s, en, f in rv._frags(rv_doc, start, end):
+            f2 = QTextCharFormat(f)
+            if f2.hasProperty(eb.REV):
+                eb.unmark_revision(f2)
+            eb.mark_revision(f2, rv.new_rev("ins", self.track))
+            rv._set(rv_doc, s, en, f2)
+        c.endEditBlock()
+        return None
+
     def keyPressEvent(self, e):                           # noqa: N802
         self._caret_on = True
+        if self.track and not self.isReadOnly() and self._track_key(e):
+            return
         super().keyPressEvent(e)
 
     def _cursor_moved(self):

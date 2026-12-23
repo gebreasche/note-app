@@ -112,7 +112,7 @@ jobs:
           python -m pytest -q tests --ignore=tests/live_check.py
 
       - name: Build app
-        run: pyinstaller --noconfirm --windowed --name VidGrab --icon assets/icon.ico main.py
+        run: pyinstaller --noconfirm --windowed --name VidGrab --icon assets/icon.ico --collect-data spellchecker main.py
 
       - name: Add helper programs and assets (DjVuLibre goes inside the app, so DjVu books just open)
         shell: pwsh

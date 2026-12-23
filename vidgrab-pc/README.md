@@ -227,3 +227,10 @@ The Editor toolbar has a **References ▾** menu:
 - **Update fields** renumbers everything and refreshes page numbers, cross-references, contents, citations and the bibliography.
 
 Saved in DOCX as real footnotes/endnotes, bookmarks, SEQ/REF/PAGEREF fields and a TOC field; checked by opening the files in LibreOffice, not in Microsoft Word itself. Endnotes are not drawn on the editing pages, only in the saved file.
+
+## Editor: review tools
+- **Review ▾:** *Track changes* (what you type, paste or delete is marked with your name and date; deleted text stays visible, struck through; next/previous/accept/reject one or all; also on the right-click menu), *Spelling…*, *Bookmarks…* (mark a paragraph, jump to it), *Symbols…* (including Ge'ez punctuation), *Format painter* (copy the look of the text under the cursor, then select the target), *Document inspector…* (counts, comments, tracked changes, author; buttons to remove comments, accept all changes or clear author and title before sharing).
+- **View ▾:** *Show marks* (¶, spaces, tabs), *Navigation pane* (the headings; click to jump; search box), *Check spelling as I type* (red wavy line, right-click for suggestions, Ignore all, Add to dictionary).
+- **Find bar:** *Plain text*, *Wildcards* like Word's (`?` one letter, `*` any text, `< >` word edges, `[!a-z]`, `@`, `(group)` with `\1` in Replace with) or *Regular expression*.
+- **Autosave:** every 90 seconds a recovery copy is written for a document with unsaved changes; after a crash the Editor offers to open it. Nothing is written while Incognito is on; the copy is deleted when you save or discard.
+- Tracked changes are saved only in DOCX (as real Word changes). Saving as another format gives a copy with the changes accepted. Deleting across a paragraph break is not tracked (it is removed at once), and paragraph breaks you insert are not marked. Spelling uses English and a few European word lists (not Amharic); it is checked in the app's own tests, not against Word.

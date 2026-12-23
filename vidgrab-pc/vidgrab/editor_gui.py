@@ -4,15 +4,17 @@ from pathlib import Path
 
 from PySide6.QtCore import QRegularExpression, Qt, QTimer
 from PySide6.QtGui import (QAction, QColor, QFont, QFontDatabase, QIcon, QKeySequence, QPainter, QPixmap, QTextBlockFormat,
-                           QTextCharFormat, QTextCursor, QTextDocument, QTextFormat, QTextListFormat)
+                           QTextCharFormat, QTextCursor, QTextDocument, QTextFormat, QTextListFormat, QTextOption)
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFontComboBox, QFormLayout, QFrame,
-                               QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMenu, QMessageBox, QPushButton, QSpinBox, QTextEdit,
+                               QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMenu, QMessageBox, QPushButton, QSpinBox, QTextEdit,
                                QToolButton, QVBoxLayout, QWidget)
 
 from . import editor_bridge as eb
 from . import editor_page_gui as pg
 from . import editor_refs as er
 from . import editor_refs_gui as rg
+from . import editor_review as rv
+from . import editor_review_gui as rvg
 from .editor_pages import PageEdit, PageGeometry
 from .books import BOOK_FILTER
 from .docmodel import Doc, Para, Run, make_image
@@ -200,6 +202,38 @@ class EditorPage(QWidget):
             b.setToolTip(tip)
             b.clicked.connect(lambda _=False, f=fn: f())
             r3.addWidget(b)
+        self.review_btn = QPushButton("Review ▾")
+        self.review_btn.setToolTip("Tracked changes, spelling, bookmarks, symbols, format painter, inspector")
+        mm = QMenu(self)
+        self.track_act = mm.addAction("Track changes")
+        self.track_act.setCheckable(True)
+        self.track_act.toggled.connect(self.set_tracking)
+        for text, fn in (("Next change", lambda: self.go_change(True)), ("Previous change", lambda: self.go_change(False)),
+                         ("Accept change", lambda: self.resolve_here(True)), ("Reject change", lambda: self.resolve_here(False)),
+                         ("Accept all changes", lambda: self.resolve_all(True)), ("Reject all changes", lambda: self.resolve_all(False)),
+                         (None, None), ("Spelling…", self.run_spelling), (None, None), ("Bookmarks…", self.bookmarks),
+                         ("Symbols…", self.symbols), ("Format painter", self.format_painter), (None, None),
+                         ("Document inspector…", self.inspector)):
+            if text is None:
+                mm.addSeparator()
+            else:
+                mm.addAction(text, fn)
+        self.review_btn.setMenu(mm)
+        r3.addWidget(self.review_btn)
+        self.view_btn = QPushButton("View ▾")
+        vm = QMenu(self)
+        self.marks_act = vm.addAction("Show marks (¶ and spaces)")
+        self.marks_act.setCheckable(True)
+        self.marks_act.toggled.connect(self.show_marks)
+        self.nav_act = vm.addAction("Navigation pane")
+        self.nav_act.setCheckable(True)
+        self.nav_act.toggled.connect(self.show_nav)
+        self.spell_act = vm.addAction("Check spelling as I type")
+        self.spell_act.setCheckable(True)
+        self.spell_act.setChecked(self.win is not None)
+        self.spell_act.toggled.connect(self.set_spell)
+        self.view_btn.setMenu(vm)
+        r3.addWidget(self.view_btn)
         self.refs_btn = QPushButton("References ▾")
         self.refs_btn.setToolTip("Footnotes, contents, captions, cross-references and citations")
         rm = QMenu(self)
@@ -238,6 +272,9 @@ class EditorPage(QWidget):
         self.repl_edit = QLineEdit()
         self.repl_edit.setPlaceholderText("Replace with")
         self.case_box = QCheckBox("Match case")
+        self.mode_box = QComboBox()
+        self.mode_box.addItems(["Plain text", "Wildcards (? * < > [!a-z] (..) \\1)", "Regular expression"])
+        self.mode_box.setToolTip("Wildcards work like Word's: ? is any letter, * any text, < > word edges, \\1 the first (group) in Replace with")
         self.find_msg = QLabel("")
         fl.addWidget(self.find_edit, 2)
         fl.addWidget(self.repl_edit, 2)
@@ -247,6 +284,7 @@ class EditorPage(QWidget):
             b.clicked.connect(lambda _=False, f=fn: f())
             fl.addWidget(b)
         fl.addWidget(self.case_box)
+        fl.addWidget(self.mode_box)
         fl.addWidget(self.find_msg)
         close = QPushButton("✕")
         close.setFixedWidth(30)
@@ -262,7 +300,28 @@ class EditorPage(QWidget):
         self.edit.setTabStopDistance(40)
         self.edit.setStyleSheet("QTextEdit { background: #3a443f; color: #111111; border: 1px solid #25382e; border-radius: 6px; "
                                 "selection-background-color: #9ccfa8; selection-color: #000000; }")
-        v.addWidget(self.edit, 1)
+        body = QHBoxLayout()
+        self.navpane = card()
+        nl = QVBoxLayout(self.navpane)
+        nl.setContentsMargins(8, 8, 8, 8)
+        nl.addWidget(label("Navigation"))
+        self.nav_filter = QLineEdit()
+        self.nav_filter.setPlaceholderText("Search headings")
+        self.nav_list = QListWidget()
+        nl.addWidget(self.nav_filter)
+        nl.addWidget(self.nav_list, 1)
+        self.navpane.setFixedWidth(230)
+        self.navpane.hide()
+        body.addWidget(self.navpane)
+        body.addWidget(self.edit, 1)
+        v.addLayout(body, 1)
+        self.nav_filter.textChanged.connect(lambda _t: self._refresh_nav())
+        self.nav_list.itemClicked.connect(self._nav_go)
+        self._nav_timer = QTimer(self)
+        self._nav_timer.setSingleShot(True)
+        self._nav_timer.setInterval(500)
+        self._nav_timer.timeout.connect(self._refresh_nav)
+        self.edit.context_hook = self._context_extras
         self.edit.cursorPositionChanged.connect(self._sync_toolbar)
         self.edit.cursorPositionChanged.connect(lambda: self._page_label())
         self.edit.pagesChanged.connect(self._page_label)
@@ -290,6 +349,15 @@ class EditorPage(QWidget):
         self.result.hide()
         v.addWidget(self.result)
 
+        import uuid
+        self._sid = uuid.uuid4().hex
+        self._auto_rev = -1
+        self._autosave_timer = QTimer(self)
+        self._autosave_timer.setInterval(90000)
+        self._autosave_timer.timeout.connect(self._autosave)
+        self._autosave_timer.start()
+        if self.win is not None:
+            QTimer.singleShot(1500, self._offer_recovery)
         self._count_timer = QTimer(self)
         self._count_timer.setSingleShot(True)
         self._count_timer.setInterval(300)
@@ -427,6 +495,273 @@ class EditorPage(QWidget):
             self.edit.set_page(self.page, self.header, self.footer)
             self.edit.document().setModified(True)
             self._page_info()
+
+    # ------------------------------------------------------------------ review
+    def _author(self):
+        if not self.author:
+            name, ok = QInputDialog.getText(self, "Track changes", "Your name (kept with each change):")
+            self.author = name.strip() if ok and name.strip() else "Author"
+        return self.author
+
+    def set_tracking(self, on):
+        self.edit.track = self._author() if on else ""
+        self.info.setText("Tracking changes: what you type or delete is marked." if on else "Tracking is off.")
+
+    def go_change(self, fwd):
+        if rv.goto_change(self.edit, fwd) is None:
+            self.info.setText("There are no tracked changes.")
+
+    def _change_range(self):
+        c = self.edit.textCursor()
+        if c.hasSelection():
+            return c.selectionStart(), c.selectionEnd()
+        p = c.position()
+        for s, e, *_x in rv.revisions(self.edit.document()):
+            if s <= p <= e:
+                return s, e
+        return None
+
+    def resolve_here(self, accept):
+        r = self._change_range()
+        if r is None or not rv.resolve(self.edit.document(), r[0], r[1], accept):
+            self.info.setText("Put the cursor in a tracked change (or select text) first.")
+
+    def resolve_all(self, accept):
+        n = rv.resolve(self.edit.document(), 0, self.edit.document().characterCount(), accept)
+        self.info.setText(f"{'Accepted' if accept else 'Rejected'} {n} change(s)." if n else "There are no tracked changes.")
+
+    def _spell_code(self):
+        return rv.lang_code(self.lang) if self.spell_act.isChecked() else None
+
+    def _personal_path(self):
+        return str(self._versions_dir().parent / "dictionary.txt") if self._persist_versions() else None
+
+    def _attach_spell(self, qdoc):
+        self._spell_hl = None
+        if self.spell_act.isChecked() and rv.lang_code(self.lang):
+            try:
+                if self._personal_path():
+                    rv.load_personal(self._personal_path())
+                self._spell_hl = rv.SpellHighlighter(qdoc, self._spell_code)
+            except Exception:                         # the word list is missing: no underlining, the rest works
+                self._spell_hl = None
+
+    def set_spell(self, on):
+        if on:
+            self._attach_spell(self.edit.document())
+        elif getattr(self, "_spell_hl", None) is not None:
+            self._spell_hl.setDocument(None)
+            self._spell_hl = None
+
+    def run_spelling(self):
+        code = rv.lang_code(self.lang)
+        if not code:
+            QMessageBox.information(self, "Spelling", "There is no spelling dictionary for this document's language "
+                                    "(English and several European languages are included; Amharic is not).")
+            return
+        try:
+            if self._personal_path():
+                rv.load_personal(self._personal_path())
+            rvg.SpellDialog(self.edit, code, self._personal_path(), self).exec()
+        except ImportError:
+            QMessageBox.information(self, "Spelling", "The spelling word list is not installed.")
+            return
+        if getattr(self, "_spell_hl", None) is not None:
+            self._spell_hl.rehighlight()
+
+    def _context_extras(self, menu, pos):
+        doc = self.edit.document()
+        first = menu.actions()[0] if menu.actions() else None
+        code = self._spell_code()
+        if code:
+            blk = doc.findBlock(pos)
+            for m in rv.WORD.finditer(blk.text()):
+                a = blk.position() + m.start()
+                if a <= pos <= a + len(m.group()) and rv.is_misspelled(m.group(), code):
+                    word, start = m.group(), a
+                    for s in rv.suggestions(word, code, 5) or []:
+                        act = QAction(s, menu)
+                        act.triggered.connect(lambda _=False, s=s, a=start, n=len(word): self._replace_word(a, n, s))
+                        menu.insertAction(first, act)
+                    act = QAction("Ignore all", menu)
+                    act.triggered.connect(lambda _=False, w=word: (rv.ignored.add(w.lower()), self._spell_hl and self._spell_hl.rehighlight()))
+                    menu.insertAction(first, act)
+                    act = QAction("Add to dictionary", menu)
+                    act.triggered.connect(lambda _=False, w=word: (rv.add_personal(w, self._personal_path()),
+                                                                    self._spell_hl and self._spell_hl.rehighlight()))
+                    menu.insertAction(first, act)
+                    menu.insertSeparator(first)
+                    break
+        for s, e, *_x in rv.revisions(doc):
+            if s <= pos <= e:
+                for text, acc in (("Accept change", True), ("Reject change", False)):
+                    act = QAction(text, menu)
+                    act.triggered.connect(lambda _=False, a=s, b=e, acc=acc: rv.resolve(doc, a, b, acc))
+                    menu.insertAction(first, act)
+                menu.insertSeparator(first)
+                break
+
+    def _replace_word(self, start, n, text):
+        c = self.edit.textCursor()
+        c.setPosition(start)
+        c.setPosition(start + n, QTextCursor.KeepAnchor)
+        c.insertText(text)
+
+    def bookmarks(self):
+        d = rvg.BookmarksDialog(self.edit.document(), self.edit.textCursor().block(), self)
+        d.exec()
+        if d.goto_block is not None:
+            self.edit.setTextCursor(QTextCursor(d.goto_block))
+            self.edit.ensureCursorVisible()
+
+    def symbols(self):
+        def ins(ch):
+            self.edit.textCursor().insertText(ch)
+            self.edit.setFocus()
+        self._sym = rvg.SymbolsDialog(ins, self)
+        self._sym.show()
+
+    def format_painter(self):
+        saved = rv.capture_format(self.edit)
+        self.info.setText("Format painter: now select the text to give this format to.")
+
+        def apply():
+            rv.apply_format(self.edit, saved)
+            self.info.setText("Format applied.")
+        self.edit.painter = apply
+
+    def show_marks(self, on):
+        doc = self.edit.document()
+        opt = doc.defaultTextOption()
+        fl = opt.flags()
+        flag = QTextOption.ShowTabsAndSpaces | QTextOption.ShowLineAndParagraphSeparators
+        opt.setFlags(fl | flag if on else fl & ~flag)
+        doc.setDefaultTextOption(opt)
+        self.edit.viewport().update()
+
+    def show_nav(self, on):
+        self.navpane.setVisible(on)
+        if on:
+            self._refresh_nav()
+
+    def _refresh_nav(self):
+        if self.navpane.isHidden():
+            return
+        want = self.nav_filter.text().strip().lower()
+        self.nav_list.clear()
+        for b in er.heading_blocks(self.edit.document(), 9):
+            t = b.text().strip()
+            if want and want not in t.lower():
+                continue
+            it = QListWidgetItem("    " * (b.blockFormat().headingLevel() - 1) + t)
+            it.setData(Qt.UserRole, b.position())
+            self.nav_list.addItem(it)
+
+    def _nav_go(self, item):
+        c = QTextCursor(self.edit.document())
+        c.setPosition(item.data(Qt.UserRole))
+        self.edit.setTextCursor(c)
+        self.edit.ensureCursorVisible()
+        self.edit.setFocus()
+
+    def inspector(self):
+        d = self.current_doc()
+        stats, comments = rv.inspect_model(d, self.author, self.title)
+        dlg = rvg.InspectorDialog(stats, comments, self.author, self.title, self)
+        dlg.exec()
+        doc = self.edit.document()
+        if "comments" in dlg.actions:
+            rv.strip_comments(doc)
+        if "changes" in dlg.actions:
+            rv.resolve(doc, 0, doc.characterCount(), True)
+        if "author" in dlg.actions:
+            self.author, self.title = "", ""
+            if self.track_act.isChecked():
+                self.track_act.setChecked(False)
+        if dlg.actions:
+            doc.setModified(True)
+
+    # ------------------------------------------------------------------ autosave (never while Incognito is on)
+    def _autosave_dir(self):
+        d = self._versions_dir().parent / "autosave"
+        d.mkdir(parents=True, exist_ok=True)
+        return d
+
+    def _autosave_ok(self):
+        return self._persist_versions()
+
+    def _remove_autosave(self):
+        try:
+            for ext in ("docx", "json"):
+                p = self._autosave_dir() / f"{self._sid}.{ext}"
+                if p.exists():
+                    p.unlink()
+        except OSError:
+            pass
+        self._auto_rev = -1
+
+    def _autosave(self):
+        if not self._autosave_ok():
+            if self.win is not None:
+                self._remove_autosave()               # Incognito leaves nothing behind
+            return
+        doc = self.edit.document()
+        if not doc.isModified() or doc.revision() == self._auto_rev or self._busy:
+            return
+        import json
+        from . import docwrite
+        d = self.current_doc()
+        base = self._autosave_dir() / self._sid
+        self._auto_rev = doc.revision()
+
+        def work():
+            docwrite.WRITERS["docx"](d, str(base) + ".part")
+            import os
+            os.replace(str(base) + ".part", str(base) + ".docx")
+            Path(str(base) + ".json").write_text(json.dumps({"path": self.path, "name": Path(self.path).name if self.path else ""}),
+                                                 encoding="utf-8")
+
+        run_bg(work, lambda _r: None, lambda _e: None)
+
+    def _offer_recovery(self):
+        if not self._autosave_ok():
+            return
+        import json
+        files = [p for p in self._autosave_dir().glob("*.docx") if p.stem != self._sid]
+        if not files:
+            return
+        newest = max(files, key=lambda p: p.stat().st_mtime)
+        try:
+            meta = json.loads(newest.with_suffix(".json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            meta = {}
+        name = meta.get("name") or "an unsaved document"
+        r = QMessageBox.question(self, "Recover work", f"VidGrab closed before {name} was saved. Open the recovered copy?",
+                                 QMessageBox.Yes | QMessageBox.No, QMessageBox.Yes)
+        if r == QMessageBox.Yes:
+            self._open_recovered(newest, meta.get("path", ""))
+        for p in files:
+            if r != QMessageBox.Yes or p != newest:
+                self._discard_files(p)
+
+    def _discard_files(self, p):
+        for q in (p, p.with_suffix(".json")):
+            try:
+                q.unlink()
+            except OSError:
+                pass
+
+    def _open_recovered(self, p, orig):
+        from . import docread, docread_ooxml
+        docread_ooxml.KEEP_REVISIONS = True
+        try:
+            doc = docread.read_any(str(p))
+        finally:
+            docread_ooxml.KEEP_REVISIONS = False
+        self._load(doc, orig if orig and Path(orig).suffix.lower().lstrip(".") in DIRECT else "")
+        self.edit.document().setModified(True)
+        self.info.setText("Recovered copy: save it to keep it.")
+        self._discard_files(p)
 
     # ------------------------------------------------------------------ references
     def _refs_done(self, msg=""):
@@ -939,6 +1274,20 @@ class EditorPage(QWidget):
             self.find_edit.setFocus()
             self.find_edit.selectAll()
 
+    def _mode(self):
+        return ("plain", "wildcard", "regex")[self.mode_box.currentIndex()]
+
+    def _search(self):
+        """(text to find, compiled search or None for a plain search); False when the pattern is invalid."""
+        t = self.find_edit.text()
+        if self._mode() == "plain":
+            return t, None
+        s = rv.compile_search(t, self._mode(), self.case_box.isChecked())
+        if s is None:
+            self.find_msg.setText("Invalid pattern")
+            return False
+        return t, s
+
     def _flags(self, back=False):
         fl = QTextDocument.FindFlag(0)
         if self.case_box.isChecked():
@@ -951,13 +1300,17 @@ class EditorPage(QWidget):
         t = self.find_edit.text()
         if not t:
             return False
-        if self.edit.find(t, self._flags(back)):
+        s = self._search()
+        if s is False:
+            return False
+        target = s[1][0] if s[1] else t
+        if self.edit.find(target, self._flags(back)):
             self.find_msg.setText("")
             return True
         cur = self.edit.textCursor()
         cur.movePosition(QTextCursor.End if back else QTextCursor.Start)
         self.edit.setTextCursor(cur)
-        ok = self.edit.find(t, self._flags(back))
+        ok = self.edit.find(target, self._flags(back))
         self.find_msg.setText("" if ok else "Not found")
         return ok
 
@@ -965,7 +1318,13 @@ class EditorPage(QWidget):
         t = self.find_edit.text()
         cur = self.edit.textCursor()
         sel = cur.selectedText()
-        if t and (sel == t or (not self.case_box.isChecked() and sel.lower() == t.lower())):
+        s = self._search()
+        if s is False:
+            return
+        if s[1]:
+            if sel and s[1][1].fullmatch(sel):
+                cur.insertText(rv.expand(s[1][1], sel, self.repl_edit.text(), self._mode()))
+        elif t and (sel == t or (not self.case_box.isChecked() and sel.lower() == t.lower())):
             cur.insertText(self.repl_edit.text())
         self.find_next(False)
 
@@ -973,18 +1332,23 @@ class EditorPage(QWidget):
         t = self.find_edit.text()
         if not t:
             return
+        s = self._search()
+        if s is False:
+            return
         doc = self.edit.document()
         cur = QTextCursor(doc)
         cur.beginEditBlock()
         n = 0
         pos = QTextCursor(doc)
         while True:
-            found = doc.find(t, pos, self._flags())
-            if found.isNull():
+            found = doc.find(s[1][0], pos, self._flags()) if s[1] else doc.find(t, pos, self._flags())
+            if found.isNull() or (s[1] and not found.hasSelection()):
                 break
-            found.insertText(self.repl_edit.text())
+            found.insertText(rv.expand(s[1][1], found.selectedText(), self.repl_edit.text(), self._mode()) if s[1] else self.repl_edit.text())
             pos = found
             n += 1
+            if n > 200000:
+                break
         cur.endEditBlock()
         self.find_msg.setText(f"Replaced {n}" if n else "Not found")
 
@@ -1003,6 +1367,7 @@ class EditorPage(QWidget):
         if r == QMessageBox.Save:
             self.save()
             return not self.has_unsaved()
+        self._remove_autosave()
         return True
 
     def new_doc(self, force=False):
@@ -1024,8 +1389,12 @@ class EditorPage(QWidget):
         self.result.hide()
 
         def read():
-            from . import docread
-            return docread.read_any(path)
+            from . import docread, docread_ooxml
+            docread_ooxml.KEEP_REVISIONS = True          # the Editor shows tracked changes; other tools see the final text
+            try:
+                return docread.read_any(path)
+            finally:
+                docread_ooxml.KEEP_REVISIONS = False
 
         run_bg(read, lambda d: self._loaded(path, d), lambda e: self.info.setText("⚠ " + e))
 
@@ -1050,6 +1419,13 @@ class EditorPage(QWidget):
         self.sources = [dict(s) for s in (doc.sources or [])]
         self.edit.sources = self.sources
         self.edit.window_images = self.images
+        self.edit.track = self.author or "Author" if self.track_act.isChecked() else ""
+        self._attach_spell(qdoc)
+        self._remove_autosave()
+        qdoc.contentsChanged.connect(self._nav_timer.start)
+        self._refresh_nav()
+        if self.marks_act.isChecked():
+            self.show_marks(True)
         self._update_count()
         self._sync_toolbar()
         self.edit.moveCursor(QTextCursor.Start)
@@ -1109,6 +1485,9 @@ class EditorPage(QWidget):
             self.info.setText(f"⚠ Can't save as .{ext}")
             return
         doc = self.current_doc()
+        if ext != "docx" and rv.model_has_revisions(doc):
+            rv.resolve_model(doc)                     # only DOCX can hold tracked changes: this copy has them accepted
+            self.info.setText("Saving… (tracked changes are accepted in this copy; use DOCX to keep them)")
         if not doc.title:
             doc.title = Path(dest).stem
         try:
@@ -1138,6 +1517,7 @@ class EditorPage(QWidget):
         except OSError:
             pass
         self._last = path
+        self._remove_autosave()
         self.result_text.setText(f"✓ Saved {Path(path).name}" + (" — " + LOSSY[ext] if ext in LOSSY else ""))
         self.result.show()
         self.info.setText(Path(path).name)

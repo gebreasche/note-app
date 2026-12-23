@@ -21,6 +21,9 @@ FEND = QTextFormat.UserProperty + 11         # ... whether it is an endnote,
 FIELD = QTextFormat.UserProperty + 12        # a field ("SEQ Figure", "REF name \\h", "PAGEREF name \\h"),
 CITE = QTextFormat.UserProperty + 13         # and the source a citation refers to
 REFFMT = QTextFormat.UserProperty + 14       # block property: JSON of the reference keys of Para.fmt (bm, cap, toc, tof, bib, ...)
+REV = QTextFormat.UserProperty + 16         # char property: a tracked change "ins|author|date" or "del|author|date"
+REVORIG = QTextFormat.UserProperty + 17      # char property: JSON of the underline/strike/colour the text had before it was marked
+INS_COLOUR, DEL_COLOUR = "#1565c0", "#c62828"
 TOCRAW = QTextFormat.UserProperty + 15       # block property: JSON [entry, page, shown text] of a contents entry
 REF_KEYS = ("bm", "bmruns", "cap", "toc", "tof", "tocbm", "bib", "tocstart", "tocend", "tabs")
 HEADER = QTextFormat.UserProperty + 2        # table cell property: header cell
@@ -125,6 +128,8 @@ class _To:
             if not r.color:
                 f.setForeground(QColor(LINK_COLOR))
             f.setFontUnderline(True)
+        if r.rev:
+            mark_revision(f, r.rev)
         return f
 
     def block_format(self, b, kind=""):
@@ -484,6 +489,13 @@ def _run(cf, text, heading, kind):
             note=cf.property(COMMENT) if cf.hasProperty(COMMENT) else "", caps=cap,
             foot=cf.property(FOOT) if cf.hasProperty(FOOT) else "", fend=bool(cf.property(FEND)) if cf.hasProperty(FEND) else False,
             field=cf.property(FIELD) if cf.hasProperty(FIELD) else "", cite=cf.property(CITE) if cf.hasProperty(CITE) else "")
+    if cf.hasProperty(REV) and cf.property(REV):
+        r.rev = cf.property(REV)
+        try:
+            o = json.loads(cf.property(REVORIG))
+        except (TypeError, ValueError):
+            o = {}
+        r.u, r.s, r.color = bool(o.get("u")), bool(o.get("s")), o.get("c", "")
     if heading:
         r.b, r.size = False, 0.0                # the heading level carries these
     if kind == "code":
@@ -510,6 +522,37 @@ def _image_of(fmt, qdoc, images):
         q.save(buf, "PNG")
         return make_image(bytes(buf.data()), fmt.property(QTextFormat.ImageAltText) or "")
     return None
+
+
+def mark_revision(f, rev):
+    """Show a tracked change on a char format: inserted text blue and underlined, deleted text red and struck through."""
+    orig = {"u": f.fontUnderline(), "s": f.fontStrikeOut(),
+            "c": f.foreground().color().name() if f.foreground().style() != Qt.NoBrush else ""}
+    if not f.hasProperty(REV):
+        f.setProperty(REVORIG, json.dumps(orig))
+    f.setProperty(REV, rev)
+    if rev.startswith("del"):
+        f.setFontStrikeOut(True)
+        f.setForeground(QColor(DEL_COLOUR))
+    else:
+        f.setFontUnderline(True)
+        f.setForeground(QColor(INS_COLOUR))
+
+
+def unmark_revision(f):
+    """Back to the formatting the text had before it was marked."""
+    try:
+        o = json.loads(f.property(REVORIG)) if f.hasProperty(REVORIG) else {}
+    except (TypeError, ValueError):
+        o = {}
+    f.clearProperty(REV)
+    f.clearProperty(REVORIG)
+    f.setFontUnderline(bool(o.get("u")))
+    f.setFontStrikeOut(bool(o.get("s")))
+    if o.get("c"):
+        f.setForeground(QColor(o["c"]))
+    else:
+        f.clearForeground()
 
 
 def ref_fmt_of(bf):
