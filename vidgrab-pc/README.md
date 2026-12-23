@@ -207,3 +207,12 @@ text) fall back to plain reading-order text.
   with an option to leave the first page bare.
 - All of it is saved in DOCX (live page-number fields), and reopened from DOCX; ODT, RTF and PDF keep it too (the first-page option is
   not available in ODT). The editing window shows spacing and indents but not the header and footer themselves.
+
+## Editor: real pages
+
+The Editor now shows the document as separate **A4 sheets** (A4 is the default paper everywhere) on a dark desk: page edges, the margins
+from Page setup, the header and footer on every sheet with live page numbers ("Page 2 of 5"), and "no header on the first page" honoured.
+Text flows from one sheet to the next as you type; clicking, dragging a selection across the page edge, the arrow keys, Page Up/Down,
+Ctrl+End and the wheel all work on the sheets, and the status line shows "Page X of Y". In a narrow window the sheet shrinks to fit.
+Page breaks follow Qt's text layout, so they can differ from Word's by a line or so; a table row or picture that does not fit at the
+bottom moves to the next sheet whole.

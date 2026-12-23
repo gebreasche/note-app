@@ -228,8 +228,8 @@ class _To:
         fmt.setName(name)
         w = im.width or q.width()
         h = im.height or q.height()
-        if w > 640:
-            h, w = h * 640 / w, 640
+        if w > 600:
+            h, w = h * 600 / w, 600
         fmt.setWidth(w)
         fmt.setHeight(h)
         if im.alt:
@@ -285,7 +285,7 @@ class _To:
         cur.setPosition(qt.lastPosition() + 1) if qt.lastPosition() + 1 <= self.doc.characterCount() - 1 else cur.movePosition(QTextCursor.End)
 
 
-def insert_image(qdoc, images, cur, im, max_width=640):
+def insert_image(qdoc, images, cur, im, max_width=600):
     """Puts a picture at the cursor (inline); remembers its original bytes in `images`."""
     to = _To(qdoc)
     to.images = images

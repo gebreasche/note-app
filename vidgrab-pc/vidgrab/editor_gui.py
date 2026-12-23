@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, 
 
 from . import editor_bridge as eb
 from . import editor_page_gui as pg
+from .editor_pages import PageEdit, PageGeometry
 from .books import BOOK_FILTER
 from .docmodel import Doc, Para, Run, make_image
 from .media import MediaError
@@ -238,13 +239,15 @@ class EditorPage(QWidget):
         v.addWidget(self.findbar)
 
         # ---- the page
-        self.edit = QTextEdit()
+        self.edit = PageEdit()
         self.edit.setAcceptRichText(True)
         self.edit.setTabStopDistance(40)
-        self.edit.setStyleSheet("QTextEdit { background: #ffffff; color: #111111; border: 1px solid #25382e; border-radius: 6px; "
+        self.edit.setStyleSheet("QTextEdit { background: #3a443f; color: #111111; border: 1px solid #25382e; border-radius: 6px; "
                                 "selection-background-color: #9ccfa8; selection-color: #000000; }")
         v.addWidget(self.edit, 1)
         self.edit.cursorPositionChanged.connect(self._sync_toolbar)
+        self.edit.cursorPositionChanged.connect(lambda: self._page_label())
+        self.edit.document().documentLayout().pageCountChanged.connect(lambda *_: self._page_label())
         self.edit.currentCharFormatChanged.connect(lambda *_: self._sync_toolbar())
         self.edit.undoAvailable.connect(self.buttons["undo"].setEnabled)
         self.edit.redoAvailable.connect(self.buttons["redo"].setEnabled)
@@ -394,6 +397,7 @@ class EditorPage(QWidget):
         dlg = pg.PageSetupDialog(self.page, self)
         if dlg.exec():
             self.page = dlg.result_page(self.page)
+            self.edit.set_page(self.page, self.header, self.footer)
             self.edit.document().setModified(True)
             self._page_info()
 
@@ -402,6 +406,7 @@ class EditorPage(QWidget):
         if dlg.exec():
             self.header, self.footer, first = dlg.result()
             self.page = {**self.page, "first_blank": first} if first else {k: v for k, v in self.page.items() if k != "first_blank"}
+            self.edit.set_page(self.page, self.header, self.footer)
             self.edit.document().setModified(True)
             self._page_info()
 
@@ -806,7 +811,11 @@ class EditorPage(QWidget):
     def _update_count(self):
         text = self.edit.toPlainText()
         words = len(text.split())
-        self.count.setText(f"{words:,} word{'s' if words != 1 else ''} · {len(text):,} characters")
+        self._count_tail = f"{words:,} word{'s' if words != 1 else ''} · {len(text):,} characters"
+        self._page_label()
+
+    def _page_label(self):
+        self.count.setText(f"Page {self.edit.current_page()} of {self.edit.page_count()} · {getattr(self, '_count_tail', '')}")
 
     # ------------------------------------------------------------------ find / replace
     def toggle_find(self):
@@ -919,6 +928,8 @@ class EditorPage(QWidget):
 
     def _load(self, doc, path):
         qdoc, self.images = eb.doc_to_qt(doc)
+        self.edit.geo = PageGeometry(doc.page)               # the sheets are sized before the text is laid out
+        self.edit.header, self.edit.footer = list(doc.header or []), list(doc.footer or [])
         self.edit.setDocument(qdoc)
         qdoc.modificationChanged.connect(lambda _=False: self._title_changed())
         qdoc.contentsChanged.connect(self._count_timer.start)
