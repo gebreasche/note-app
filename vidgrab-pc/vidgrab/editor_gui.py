@@ -6,7 +6,7 @@ from PySide6.QtCore import QRegularExpression, Qt, QTimer
 from PySide6.QtGui import (QAction, QColor, QFont, QFontDatabase, QIcon, QKeySequence, QPainter, QPixmap, QTextBlockFormat,
                            QTextCharFormat, QTextCursor, QTextDocument, QTextFormat, QTextListFormat, QTextOption)
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFontComboBox, QFormLayout, QFrame,
-                               QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMenu, QMessageBox, QPushButton, QSpinBox, QTextEdit,
+                               QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMenu, QMessageBox, QPushButton, QSpinBox, QSplitter, QTextEdit,
                                QToolButton, QVBoxLayout, QWidget)
 
 from . import editor_bridge as eb
@@ -15,6 +15,8 @@ from . import editor_refs as er
 from . import editor_refs_gui as rg
 from . import editor_review as rv
 from . import editor_review_gui as rvg
+from . import editor_objects as eo
+from . import editor_objects_gui as eog
 from .editor_pages import PageEdit, PageGeometry
 from .books import BOOK_FILTER
 from .docmodel import Doc, Para, Run, make_image
@@ -228,12 +230,23 @@ class EditorPage(QWidget):
         self.nav_act = vm.addAction("Navigation pane")
         self.nav_act.setCheckable(True)
         self.nav_act.toggled.connect(self.show_nav)
+        self.split_act = vm.addAction("Split view (two views of this document)")
+        self.split_act.setCheckable(True)
+        self.split_act.toggled.connect(self.set_split)
         self.spell_act = vm.addAction("Check spelling as I type")
         self.spell_act.setCheckable(True)
         self.spell_act.setChecked(self.win is not None)
         self.spell_act.toggled.connect(self.set_spell)
         self.view_btn.setMenu(vm)
         r3.addWidget(self.view_btn)
+        self.obj_btn = QPushButton("Equation / Shape / Chart ▾")
+        om = QMenu(self)
+        for text, kind in (("Equation…", "equation"), ("Shape…", "shape"), ("Chart…", "chart")):
+            om.addAction(text, lambda k=kind: self.insert_object(k))
+        om.addSeparator()
+        om.addAction("Edit selected equation, shape or chart…", self.edit_object)
+        self.obj_btn.setMenu(om)
+        r3.addWidget(self.obj_btn)
         self.refs_btn = QPushButton("References ▾")
         self.refs_btn.setToolTip("Footnotes, contents, captions, cross-references and citations")
         rm = QMenu(self)
@@ -313,7 +326,11 @@ class EditorPage(QWidget):
         self.navpane.setFixedWidth(230)
         self.navpane.hide()
         body.addWidget(self.navpane)
-        body.addWidget(self.edit, 1)
+        self.split = QSplitter(Qt.Vertical)
+        self.split.setChildrenCollapsible(False)
+        self.split.addWidget(self.edit)
+        self.edit2 = None
+        body.addWidget(self.split, 1)
         v.addLayout(body, 1)
         self.nav_filter.textChanged.connect(lambda _t: self._refresh_nav())
         self.nav_list.itemClicked.connect(self._nav_go)
@@ -322,6 +339,7 @@ class EditorPage(QWidget):
         self._nav_timer.setInterval(500)
         self._nav_timer.timeout.connect(self._refresh_nav)
         self.edit.context_hook = self._context_extras
+        self.edit.double_hook = self._double_clicked
         self.edit.cursorPositionChanged.connect(self._sync_toolbar)
         self.edit.cursorPositionChanged.connect(lambda: self._page_label())
         self.edit.pagesChanged.connect(self._page_label)
@@ -505,6 +523,8 @@ class EditorPage(QWidget):
 
     def set_tracking(self, on):
         self.edit.track = self._author() if on else ""
+        if self.edit2 is not None:
+            self.edit2.track = self.edit.track
         self.info.setText("Tracking changes: what you type or delete is marked." if on else "Tracking is off.")
 
     def go_change(self, fwd):
@@ -592,6 +612,12 @@ class EditorPage(QWidget):
                     menu.insertAction(first, act)
                     menu.insertSeparator(first)
                     break
+        hit = self.object_at(pos)
+        if hit is not None:
+            act = QAction({"equation": "Edit equation…", "shape": "Edit shape…", "chart": "Edit chart…"}[hit[1]], menu)
+            act.triggered.connect(lambda _=False, h=hit: self.insert_object(h[1], h[2], replace=h[0]))
+            menu.insertAction(first, act)
+            menu.insertSeparator(first)
         for s, e, *_x in rv.revisions(doc):
             if s <= pos <= e:
                 for text, acc in (("Accept change", True), ("Reject change", False)):
@@ -639,6 +665,31 @@ class EditorPage(QWidget):
         doc.setDefaultTextOption(opt)
         self.edit.viewport().update()
 
+    def set_split(self, on):
+        """A second view of the same document below the first (read one part while writing another)."""
+        if on and self.edit2 is None:
+            e2 = PageEdit()
+            e2.setStyleSheet(self.edit.styleSheet())
+            e2.setAcceptRichText(True)
+            e2.setTabStopDistance(40)
+            e2.geo = PageGeometry(self.page)
+            e2.header, e2.footer = list(self.header), list(self.footer)
+            e2.setDocument(self.edit.document())
+            e2.context_hook = self._context_extras
+            e2.double_hook = self._double_clicked
+            e2.track = self.edit.track
+            self.edit2 = e2
+            self.split.addWidget(e2)
+            self.split.setSizes([1, 1])
+        elif not on and self.edit2 is not None:
+            e2, self.edit2 = self.edit2, None
+            e2.setParent(None)
+            e2.deleteLater()
+        if self.split_act.isChecked() != (self.edit2 is not None):
+            self.split_act.blockSignals(True)
+            self.split_act.setChecked(self.edit2 is not None)
+            self.split_act.blockSignals(False)
+
     def show_nav(self, on):
         self.navpane.setVisible(on)
         if on:
@@ -680,6 +731,58 @@ class EditorPage(QWidget):
                 self.track_act.setChecked(False)
         if dlg.actions:
             doc.setModified(True)
+
+    # ------------------------------------------------------------------ equations, shapes, charts
+    _DIALOGS = {"equation": eog.EquationDialog, "shape": eog.ShapeDialog, "chart": eog.ChartDialog}
+
+    def insert_object(self, kind, spec=None, replace=None):
+        d = self._DIALOGS[kind](spec, self)
+        if not d.exec() or not d.ok_ready:
+            return
+        try:
+            im = eo.make_object(kind, d.spec())
+        except Exception as e:
+            QMessageBox.warning(self, "Cannot draw this", str(e).splitlines()[0] if str(e) else "Cannot draw this.")
+            return
+        doc = self.edit.document()
+        cur = self.edit.textCursor() if replace is None else replace
+        cur.beginEditBlock()
+        if replace is not None:
+            cur.removeSelectedText()
+        eb.insert_image(doc, self.images, cur, im)
+        cur.endEditBlock()
+        self.edit.setFocus()
+
+    def object_at(self, pos):
+        """(cursor selecting the picture, kind, spec) of an equation, shape or chart at or next to a position, or None."""
+        doc = self.edit.document()
+        for p in (pos, pos - 1):
+            if p < 0:
+                continue
+            c = QTextCursor(doc)
+            c.setPosition(p)
+            c.movePosition(QTextCursor.NextCharacter, QTextCursor.KeepAnchor)
+            f = c.charFormat()
+            if f.isImageFormat():
+                got = eo.unpack(f.toImageFormat().property(QTextFormat.ImageAltText) or "")
+                if got:
+                    return c, got[0], got[1]
+        return None
+
+    def _double_clicked(self, pos):
+        hit = self.object_at(pos)
+        if hit is None:
+            return False
+        self.insert_object(hit[1], hit[2], replace=hit[0])
+        return True
+
+    def edit_object(self):
+        c = self.edit.textCursor()
+        hit = self.object_at(c.selectionStart() if c.hasSelection() else c.position())
+        if hit is None:
+            self.info.setText("Click next to (or select) an equation, shape or chart first.")
+            return
+        self.insert_object(hit[1], hit[2], replace=hit[0])
 
     # ------------------------------------------------------------------ autosave (never while Incognito is on)
     def _autosave_dir(self):
@@ -1426,6 +1529,9 @@ class EditorPage(QWidget):
         self._refresh_nav()
         if self.marks_act.isChecked():
             self.show_marks(True)
+        if self.edit2 is not None:                    # the lower view follows the newly opened document
+            self.set_split(False)
+            self.set_split(True)
         self._update_count()
         self._sync_toolbar()
         self.edit.moveCursor(QTextCursor.Start)

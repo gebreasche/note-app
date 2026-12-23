@@ -237,6 +237,7 @@ class PageEdit(QTextEdit):
         self._doc_h = 0.0
         self._hf_cache = {}
         self._notes = []
+        self.double_hook = None          # function(text position) -> True when a double-click was handled (opens equations, charts)
         self.context_hook = None         # function(menu, text position) that adds items to the right-click menu
         self.track = ""                  # author name while tracked changes are on, "" otherwise
         self.painter = None              # a function run after a mouse selection (format painter)
@@ -490,6 +491,9 @@ class PageEdit(QTextEdit):
         self._forward(e, super().mousePressEvent)
 
     def mouseDoubleClickEvent(self, e):                   # noqa: N802
+        if self.double_hook is not None and e.button() == Qt.LeftButton:
+            if self.double_hook(self.cursorForPosition(self._as_base(e.position().toPoint()).toPoint()).position()):
+                return
         self._forward(e, super().mouseDoubleClickEvent)
 
     def mouseReleaseEvent(self, e):                       # noqa: N802

@@ -260,7 +260,7 @@ class _DocxBuilder:
         else:
             wi = min(max_w_in, w / 96.0)
             cx, cy = int(wi * 914400), int(wi * h / w * 914400)
-        alt = xesc(im.alt or "")
+        alt = xesc(im.alt or "").replace('"', "&quot;")
         graphic = (f'<a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:nvPicPr>'
                    f'<pic:cNvPr id="{self.img_id}" name="{name}"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="{rid}"/>'
                    f'<a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="{cx}" cy="{cy}"/>'

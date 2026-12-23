@@ -377,6 +377,7 @@ class _Docx:
             if tgt and not tgt[1]:
                 im = _image_from(self.z, tgt[0])
                 if im:
+                    _picture_details(el, im)
                     blocks.append(im)
                 else:
                     self.skipped_images += 1
@@ -607,6 +608,21 @@ def _hf_para(p):
 
 
 KEEP_REVISIONS = False        # the Editor sets this while it reads a file, to keep tracked changes; everyone else sees the final text
+
+
+def _picture_details(el, im):
+    """The description and the size on the page that the file gives for a picture."""
+    wp = "{http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing}"
+    pr = next(el.iter(wp + "docPr"), None)
+    if pr is not None and pr.get("descr"):
+        im.alt = pr.get("descr")
+    ext = next(el.iter(wp + "extent"), None)
+    try:
+        if ext is not None and int(ext.get("cx")) > 0 and int(ext.get("cy")) > 0:
+            im.wpt, im.hpt = int(ext.get("cx")) / 12700, int(ext.get("cy")) / 12700
+            im.width, im.height = max(1, round(im.wpt / 0.75)), max(1, round(im.hpt / 0.75))
+    except (TypeError, ValueError):
+        pass
 
 
 def read_docx(path):

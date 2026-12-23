@@ -234,3 +234,9 @@ Saved in DOCX as real footnotes/endnotes, bookmarks, SEQ/REF/PAGEREF fields and 
 - **Find bar:** *Plain text*, *Wildcards* like Word's (`?` one letter, `*` any text, `< >` word edges, `[!a-z]`, `@`, `(group)` with `\1` in Replace with) or *Regular expression*.
 - **Autosave:** every 90 seconds a recovery copy is written for a document with unsaved changes; after a crash the Editor offers to open it. Nothing is written while Incognito is on; the copy is deleted when you save or discard.
 - Tracked changes are saved only in DOCX (as real Word changes). Saving as another format gives a copy with the changes accepted. Deleting across a paragraph break is not tracked (it is removed at once), and paragraph breaks you insert are not marked. Spelling uses English and a few European word lists (not Amharic); it is checked in the app's own tests, not against Word.
+
+## Editor: equations, shapes, charts, split view
+- **Equation / Shape / Chart ▾** on the Editor toolbar. *Equation…*: TeX-style formula with buttons for fractions, roots, sums, integrals, Greek letters and symbols, and a live preview. *Shape…*: rectangle, rounded rectangle, ellipse, triangle, diamond, pentagon, hexagon, star, four arrows, lines, speech bubble, cross, with fill, outline and text. *Chart…*: column, bar, line or pie from a small data table.
+- Each one is put into the document as a picture that keeps its description, so **double-click it** (or right-click → Edit…) to change it again, also after saving as DOCX and reopening. Because they are pictures, Word shows them as pictures (not as Word's own equation, shape or chart objects); the description is in the picture's alt text.
+- Chart text uses a font with Ethiopic letters when the computer has one (Nyala on Windows).
+- **View ▾ → Split view** shows the same document in two panes under each other, each with its own scroll position, for reading one part while writing another.
