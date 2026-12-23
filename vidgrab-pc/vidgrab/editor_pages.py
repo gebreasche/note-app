@@ -9,7 +9,7 @@ import bisect
 import copy
 
 from PySide6.QtCore import QPoint, QPointF, QRectF, QSizeF, Qt, QTimer, Signal
-from PySide6.QtGui import (QAbstractTextDocumentLayout, QColor, QMouseEvent, QPainter, QPalette, QTextCharFormat, QTextCursor,
+from PySide6.QtGui import (QAbstractTextDocumentLayout, QColor, QFont, QMouseEvent, QPainter, QPalette, QTextCharFormat, QTextCursor,
                            QTextDocument, QTextFormat)
 from PySide6.QtWidgets import QScrollBar, QTextEdit, QToolTip
 
@@ -106,7 +106,38 @@ def collect_lines(doc):
     return lines, forced
 
 
-def paginate(doc, th):
+NOTE_SEP = 14.0                             # room for the rule above the footnotes of a page (px)
+
+
+def collect_notes(doc, tw):
+    """Footnotes of the document as (y of the line holding the mark, height, mark, text) in reading order."""
+    lay = doc.documentLayout()
+    out = []
+    font = QFont(doc.defaultFont())
+    font.setPointSizeF(max(6.0, (font.pointSizeF() if font.pointSizeF() > 0 else 11.0) * 0.82))
+    b = doc.begin()
+    while b.isValid():
+        tl = b.layout()
+        it = b.begin()
+        while not it.atEnd():
+            fr = it.fragment()
+            f = fr.charFormat() if fr.isValid() else None
+            if f is not None and f.hasProperty(eb.FOOT) and not f.property(eb.FEND) and tl is not None and tl.lineCount():
+                ln = tl.lineForTextPosition(fr.position() - b.position())
+                y = lay.blockBoundingRect(b).top() + (ln.y() if ln.isValid() else 0.0)
+                mark, text = fr.text(), f.property(eb.FOOT)
+                d = QTextDocument()
+                d.setDefaultFont(font)
+                d.setDocumentMargin(0)
+                d.setPlainText(f"{mark} {text}")
+                d.setTextWidth(tw)
+                out.append((y, d.size().height() + 2.0, mark, text))
+            it += 1
+        b = b.next()
+    return out
+
+
+def paginate(doc, th, notes=()):
     """Page starts (document y) for pages of text height `th`, breaking only between lines and following Word's habits:
     no single line of a paragraph left alone at the foot or head of a page, a heading stays with the text after it, hard page
     breaks end the page, and a table row too tall for the page splits between its lines."""
@@ -137,12 +168,26 @@ def paginate(doc, th):
             if not l.in_table:
                 top_line.setdefault(t, l)
 
+    def reserve(start, limit):
+        mine = [n[1] for n in notes if start - 0.5 <= n[0] < limit]
+        return sum(mine) + NOTE_SEP if mine else 0.0
+
+    def room(start):
+        """Page height left for text once the footnotes of the lines on this page are set aside."""
+        lim = start + th
+        for _ in range(12):
+            nl = start + th - reserve(start, lim)
+            if nl >= lim - 0.01:
+                break
+            lim = max(nl, start + 24.0)
+        return lim - start
+
     starts = [0.0]
     start = 0.0
     guard = 0
-    while (doc_h - start > th + 0.5 or any(f > start + 0.5 for f in forced)) and guard < 100000:
+    while (doc_h - start > room(start) + 0.5 or any(f > start + 0.5 for f in forced)) and guard < 100000:
         guard += 1
-        limit = start + th
+        limit = start + room(start)
         c = None
         for f in forced:                               # a hard break inside this page ends it
             if start + 0.5 < f <= limit + 0.5:
@@ -191,6 +236,7 @@ class PageEdit(QTextEdit):
         self._pages = 1
         self._doc_h = 0.0
         self._hf_cache = {}
+        self._notes = []
         self._paginate_timer = QTimer(self)
         self._paginate_timer.setSingleShot(True)
         self._paginate_timer.setInterval(60)
@@ -251,7 +297,8 @@ class PageEdit(QTextEdit):
         self._ensure_page_size()
         doc = self.document()
         doc.documentLayout().documentSize()               # finishes any lazy layout first
-        starts, self._doc_h = paginate(doc, self.geo.th)
+        self._notes = collect_notes(doc, self.geo.tw)
+        starts, self._doc_h = paginate(doc, self.geo.th, self._notes)
         changed = starts != self.geo.starts
         self.geo.starts = starts
         self._pages = max(1, len(starts))
@@ -389,6 +436,7 @@ class PageEdit(QTextEdit):
             ctx.clip = QRectF(0, y0, g.tw, span)
             lay.draw(p, ctx)
             p.restore()
+            self._paint_notes(p, i, top, y0, g.end_of(i, self._doc_h) if i + 1 < self._pages else 1e12)
             # header and footer
             if not (g.first_blank and i == 0):
                 for paras, is_head in ((self.header, True), (self.footer, False)):
@@ -404,6 +452,30 @@ class PageEdit(QTextEdit):
         p.restore()
         p.end()
 
+    def _paint_notes(self, p, i, top, y0, y1):
+        """The footnotes of page i at the foot of its text area, under a short rule."""
+        mine = [n for n in self._notes if y0 - 0.5 <= n[0] < y1 - 0.5]
+        if not mine:
+            return
+        g = self.geo
+        font = QFont(self.document().defaultFont())
+        font.setPointSizeF(max(6.0, (font.pointSizeF() if font.pointSizeF() > 0 else 11.0) * 0.82))
+        total = sum(n[1] for n in mine)
+        y = top + g.mt + g.th - total
+        p.setPen(QColor("#555555"))
+        p.drawLine(QPointF(g.ml, y - NOTE_SEP / 2), QPointF(g.ml + g.tw / 3, y - NOTE_SEP / 2))
+        for _y, h, mark, text in mine:
+            d = QTextDocument()
+            d.setDefaultFont(font)
+            d.setDocumentMargin(0)
+            d.setPlainText(f"{mark} {text}")
+            d.setTextWidth(g.tw)
+            p.save()
+            p.translate(g.ml, y)
+            d.drawContents(p, QRectF(0, 0, g.tw, h))
+            p.restore()
+            y += h
+
     # ------------------------------------------------------------------ mouse
     def _forward(self, e, base):
         pos = self._as_base(e.position().toPoint())
@@ -418,6 +490,12 @@ class PageEdit(QTextEdit):
         self._forward(e, super().mouseDoubleClickEvent)
 
     def mouseReleaseEvent(self, e):                       # noqa: N802
+        if e.button() == Qt.LeftButton and e.modifiers() & Qt.ControlModifier:
+            href = self.anchorAt(self._as_base(e.position().toPoint()))
+            if href.startswith("#"):                      # Ctrl+click on a cross-reference or contents entry jumps to it
+                from . import editor_refs
+                if editor_refs.goto_bookmark(self, href[1:]):
+                    return
         self._forward(e, super().mouseReleaseEvent)
 
     def mouseMoveEvent(self, e):                          # noqa: N802

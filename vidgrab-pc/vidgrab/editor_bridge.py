@@ -3,8 +3,10 @@
 doc_to_qt  : Doc -> QTextDocument (headings, lists, tables, pictures, links, run styles, page breaks)
 qt_to_doc  : QTextDocument -> Doc (so any writer — DOCX, ODT, RTF, EPUB, PDF, Markdown… — can save it)
 """
+import json
+
 from PySide6.QtCore import QBuffer, QIODevice, QUrl, Qt
-from PySide6.QtGui import (QColor, QFont, QImage, QTextBlockFormat, QTextCharFormat, QTextCursor, QTextDocument,
+from PySide6.QtGui import (QColor, QFont, QFontMetricsF, QImage, QTextBlockFormat, QTextCharFormat, QTextCursor, QTextDocument,
                            QTextFormat, QTextImageFormat, QTextLength, QTextList, QTextListFormat, QTextTable, QTextTableCellFormat,
                            QTextTableFormat)
 
@@ -14,6 +16,13 @@ KIND = QTextFormat.UserProperty + 1          # block property: "quote" | "code" 
 SPACED = QTextFormat.UserProperty + 4        # block property: spacing/indents were set explicitly (they are saved with the paragraph)
 PX = 96 / 72                                 # the editor measures in pixels; documents in points
 COMMENT = QTextFormat.UserProperty + 3       # char property: the comment text
+FOOT = QTextFormat.UserProperty + 10         # char properties of a footnote/endnote mark: the note's text, ...
+FEND = QTextFormat.UserProperty + 11         # ... whether it is an endnote,
+FIELD = QTextFormat.UserProperty + 12        # a field ("SEQ Figure", "REF name \\h", "PAGEREF name \\h"),
+CITE = QTextFormat.UserProperty + 13         # and the source a citation refers to
+REFFMT = QTextFormat.UserProperty + 14       # block property: JSON of the reference keys of Para.fmt (bm, cap, toc, tof, bib, ...)
+TOCRAW = QTextFormat.UserProperty + 15       # block property: JSON [entry, page, shown text] of a contents entry
+REF_KEYS = ("bm", "bmruns", "cap", "toc", "tof", "tocbm", "bib", "tocstart", "tocend", "tabs")
 HEADER = QTextFormat.UserProperty + 2        # table cell property: header cell
 LINK_COLOR = "#1a5fb4"
 HEADER_BG = "#eceeed"        # header cells are recognised by this shading
@@ -68,6 +77,7 @@ class _To:
         self.doc = qdoc
         self.images = {}            # resource name -> Image (original bytes are kept for saving)
         self.n = 0
+        self.text_px = 601.0        # width of the text area (px), for the dots of a contents entry
 
     def char_format(self, r, heading=0, code=False):
         f = QTextCharFormat()
@@ -91,6 +101,14 @@ class _To:
             f.setFontCapitalization(QFont.SmallCaps if r.caps == "small" else QFont.AllUppercase)
         if r.note:
             mark_comment(f, r.note)
+        if r.foot:
+            f.setProperty(FOOT, r.foot)
+            f.setProperty(FEND, bool(r.fend))
+            f.setVerticalAlignment(QTextCharFormat.AlignSuperScript)
+        if r.field:
+            f.setProperty(FIELD, r.field)
+        if r.cite:
+            f.setProperty(CITE, r.cite)
         if r.font and not code:
             f.setFontFamilies([r.font])
         if r.size and not heading:
@@ -122,6 +140,12 @@ class _To:
             bf.setProperty(KIND, "quote")
         if b.kind in ("p", "quote") and b.fmt and any(k in b.fmt for k in ("before", "after", "line", "exact", "left", "right", "first")):
             apply_spacing(bf, b.fmt)
+        refs = {k: b.fmt[k] for k in REF_KEYS if b.fmt and k in b.fmt}
+        if refs:
+            bf.setProperty(REFFMT, json.dumps(refs))
+        if b.fmt and (b.fmt.get("toc") or b.fmt.get("tof")):
+            bf.setLeftMargin(max(0, (int(b.fmt.get("toc") or 1) - 1)) * 11 * PX if b.fmt.get("toc") else 0)
+            bf.setBottomMargin(4)
         elif b.kind == "code":
             bf.setProperty(KIND, "code")
             bf.setBackground(QColor("#f0f0f0"))
@@ -139,6 +163,8 @@ class _To:
             cur.insertBlock(bf)
         cur.setBlockCharFormat(QTextCharFormat())
         runs = p.runs if p.runs else [Run("")]
+        if p.fmt and (p.fmt.get("toc") or p.fmt.get("tof")) and p.kind == "p":
+            runs = self.toc_runs(cur, p, runs)
         for r in merge_runs(runs):
             text = r.text.replace("\n", LINE_SEP)
             if not text:
@@ -146,6 +172,23 @@ class _To:
             cur.insertText(text, self.char_format(r, heading, code))
         if heading:                                 # an empty heading still shows at heading size
             cur.setBlockCharFormat(self.char_format(Run(""), heading))
+
+    def toc_runs(self, cur, p, runs):
+        """A contents entry is shown as `entry ........ page` (dots filled to the line); the raw parts are kept for saving."""
+        text = "".join(r.text for r in runs)
+        entry, _t, page = text.partition("\t")
+        entry, page = entry.strip(), page.strip()
+        font = self.doc.defaultFont()
+        fm = QFontMetricsF(font)
+        indent = (max(1, int(p.fmt.get("toc") or 1)) - 1) * 11 * PX if p.fmt.get("toc") else 0
+        room = max(60.0, self.text_px - indent) * 0.97
+        dot, sp = fm.horizontalAdvance("."), fm.horizontalAdvance(" ")
+        n = max(2, int((room - fm.horizontalAdvance(entry) - fm.horizontalAdvance(page) - 2 * sp) / max(1.0, dot)))
+        shown = f"{entry} {'.' * n} {page}"
+        bf = cur.blockFormat()
+        bf.setProperty(TOCRAW, json.dumps([entry, page, shown]))
+        cur.setBlockFormat(bf)
+        return [Run(shown, field="", link="")]
 
     def blocks(self, cur, blocks, first_block=True):
         """Insert all blocks at `cur`; `first_block` = the cursor sits in an empty first block to reuse."""
@@ -334,6 +377,8 @@ def doc_to_qt(doc, qdoc=None):
     qdoc.setUndoRedoEnabled(False)
     cur = QTextCursor(qdoc)
     to = _To(qdoc)
+    pg = doc.page or {}
+    to.text_px = max(120.0, ((pg.get("w") or 595.3) - (pg.get("ml") or 72.0) - (pg.get("mr") or 72.0)) * PX)
     to.blocks(cur, doc.blocks or [Para([Run("")])], True)
     qdoc.setUndoRedoEnabled(True)
     qdoc.setModified(False)
@@ -436,7 +481,9 @@ def _run(cf, text, heading, kind):
     r = Run(text, b=cf.fontWeight() >= QFont.Bold, i=cf.fontItalic(), u=u, s=cf.fontStrikeOut(),
             sup=va == QTextCharFormat.AlignSuperScript, sub=va == QTextCharFormat.AlignSubScript,
             link=cf.anchorHref() if anchor else "", color=color, size=round(size, 1), font=font, hl=hl,
-            note=cf.property(COMMENT) if cf.hasProperty(COMMENT) else "", caps=cap)
+            note=cf.property(COMMENT) if cf.hasProperty(COMMENT) else "", caps=cap,
+            foot=cf.property(FOOT) if cf.hasProperty(FOOT) else "", fend=bool(cf.property(FEND)) if cf.hasProperty(FEND) else False,
+            field=cf.property(FIELD) if cf.hasProperty(FIELD) else "", cite=cf.property(CITE) if cf.hasProperty(CITE) else "")
     if heading:
         r.b, r.size = False, 0.0                # the heading level carries these
     if kind == "code":
@@ -463,6 +510,33 @@ def _image_of(fmt, qdoc, images):
         q.save(buf, "PNG")
         return make_image(bytes(buf.data()), fmt.property(QTextFormat.ImageAltText) or "")
     return None
+
+
+def ref_fmt_of(bf):
+    """The reference keys of Para.fmt kept on a block (bookmark, caption label, contents entry, bibliography entry)."""
+    if not bf.hasProperty(REFFMT):
+        return {}
+    try:
+        d = json.loads(bf.property(REFFMT))
+    except (TypeError, ValueError):
+        return {}
+    if "tabs" in d:
+        d["tabs"] = [tuple(t) for t in d["tabs"]]
+    return d
+
+
+def toc_runs_of(block, bf, refs):
+    """A contents entry whose shown text is still what was generated goes back to entry + tab + page number."""
+    if not bf.hasProperty(TOCRAW) or not (refs.get("toc") or refs.get("tof")):
+        return None
+    try:
+        entry, page, shown = json.loads(bf.property(TOCRAW))
+    except (TypeError, ValueError):
+        return None
+    if block.text() != shown:
+        return None
+    fld = f"PAGEREF {refs['tocbm']} \\h" if refs.get("tocbm") else ""
+    return [Run(entry), Run("\t"), Run(page, field=fld)]
 
 
 def _para_of(block, images, out, list_cache):
@@ -492,7 +566,9 @@ def _para_of(block, images, out, list_cache):
     al = {Qt.AlignHCenter: "center", Qt.AlignRight: "right", Qt.AlignJustify: "justify"}.get(
         bf.alignment() & (Qt.AlignHCenter | Qt.AlignRight | Qt.AlignJustify), "")
     prev_break = bf.pageBreakPolicy() & QTextFormat.PageBreak_AlwaysBefore
-    order = _runs_of(block, images, out, heading, kind_prop)
+    refs = ref_fmt_of(bf)
+    toc = toc_runs_of(block, bf, refs)
+    order = [("runs", toc)] if toc else _runs_of(block, images, out, heading, kind_prop)
     first_para = True
     for what, val in order:
         if what == "image":
@@ -507,7 +583,10 @@ def _para_of(block, images, out, list_cache):
         if kind == "code":
             out.append(Para([Run(text)], "code"))
         else:
-            out.append(Para(runs or [Run("")], kind, level, ordered, al, fmt=spacing_of(bf) if kind in ("p", "quote") else {}))
+            fmt = {**(spacing_of(bf) if kind in ("p", "quote") else {}), **(refs if kind in ("p", "quote", "h") else {})}
+            if toc:
+                fmt.pop("before", None)
+            out.append(Para(runs or [Run("")], kind, level, ordered, al, fmt=fmt))
         first_para = False
     if prev_break and first_para:
         out.append(Rule(True))

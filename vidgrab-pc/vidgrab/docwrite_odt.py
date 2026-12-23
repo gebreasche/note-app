@@ -111,6 +111,12 @@ class _Builder:
                 open_note = (r.note, self.ncomments)
                 paras = "".join(f"<text:p>{escape(_BAD.sub('', x))}</text:p>" for x in r.note.split("\n"))
                 out.append(f'<office:annotation office:name="c{self.ncomments}"><dc:creator>{escape(self.author or "Author")}</dc:creator>{paras}</office:annotation>')
+            if r.foot:
+                self.nnote = getattr(self, "nnote", 0) + 1
+                cls = "endnote" if r.fend else "footnote"
+                out.append(f'<text:note text:id="n{self.nnote}" text:note-class="{cls}"><text:note-citation>{escape(t)}</text:note-citation>'
+                           f'<text:note-body><text:p text:style-name="Standard">{escape(_BAD.sub("", r.foot))}</text:p></text:note-body></text:note>')
+                continue
             parts = re.split(r"(\n|\t| {2,})", t)
             body = ""
             for p in parts:
@@ -123,7 +129,7 @@ class _Builder:
                 elif p:
                     body += escape(p)
             if ETHIOPIC.search(t) and not r.font:
-                r = Run(r.text, r.b, r.i, r.u, r.s, r.sup, r.sub, r.link, r.color, r.size, "Nyala", r.hl, r.note)
+                r = Run(r.text, r.b, r.i, r.u, r.s, r.sup, r.sub, r.link, r.color, r.size, "Nyala", r.hl, r.note, caps=r.caps)
             st = self.run_style(r)
             if st:
                 body = f'<text:span text:style-name="{st}">{body}</text:span>'

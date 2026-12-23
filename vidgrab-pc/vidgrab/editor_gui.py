@@ -11,6 +11,8 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, 
 
 from . import editor_bridge as eb
 from . import editor_page_gui as pg
+from . import editor_refs as er
+from . import editor_refs_gui as rg
 from .editor_pages import PageEdit, PageGeometry
 from .books import BOOK_FILTER
 from .docmodel import Doc, Para, Run, make_image
@@ -198,6 +200,22 @@ class EditorPage(QWidget):
             b.setToolTip(tip)
             b.clicked.connect(lambda _=False, f=fn: f())
             r3.addWidget(b)
+        self.refs_btn = QPushButton("References ▾")
+        self.refs_btn.setToolTip("Footnotes, contents, captions, cross-references and citations")
+        rm = QMenu(self)
+        for text, fn in (("Insert footnote", lambda: self.add_note(False)), ("Insert endnote", lambda: self.add_note(True)),
+                         ("Edit note here…", self.edit_note_here), (None, None),
+                         ("Table of contents…", self.insert_toc), ("Insert caption…", self.insert_caption),
+                         ("Cross-reference…", self.insert_xref), ("Table of figures…", self.insert_tof), (None, None),
+                         ("Sources…", self.manage_sources), ("Insert citation…", self.insert_citation),
+                         ("Bibliography", self.insert_bibliography), (None, None),
+                         ("Update fields", self.update_fields)):
+            if text is None:
+                rm.addSeparator()
+            else:
+                rm.addAction(text, fn)
+        self.refs_btn.setMenu(rm)
+        r3.addWidget(self.refs_btn)
         self.table_btn = QPushButton("Table tools ▾")
         m = QMenu(self)
         for text, fn in (("Insert row above", lambda: self.table_op("row_above")), ("Insert row below", lambda: self.table_op("row_below")),
@@ -409,6 +427,98 @@ class EditorPage(QWidget):
             self.edit.set_page(self.page, self.header, self.footer)
             self.edit.document().setModified(True)
             self._page_info()
+
+    # ------------------------------------------------------------------ references
+    def _refs_done(self, msg=""):
+        self.edit.document().setModified(True)
+        self._update_count()
+        if msg:
+            self.info.setText(msg)
+
+    def add_note(self, end):
+        text, ok = QInputDialog.getMultiLineText(self, "Endnote" if end else "Footnote", "Note text:")
+        if ok and text.strip():
+            er.insert_note(self.edit, text.strip(), end)
+            self._refs_done("Endnotes are listed at the end of a saved DOCX/ODT; footnotes are shown at the foot of the page here."
+                            if end else "")
+
+    def edit_note_here(self):
+        hit = er.note_at(self.edit.document(), self.edit.textCursor().position())
+        if hit is None:
+            QMessageBox.information(self, "Edit note", "Put the cursor next to a footnote or endnote number first.")
+            return
+        text, ok = QInputDialog.getMultiLineText(self, "Edit note", "Note text:", hit[2])
+        if ok and er.edit_note(self.edit.document(), hit[0], text.strip()):
+            self.edit.repaginate()
+            self._refs_done()
+
+    def insert_toc(self):
+        d = rg.TocDialog(er._toc_levels(self.edit.document()), self)
+        if d.exec():
+            n = er.build_toc(self.edit, d.levels.value())
+            er.update_fields(self.edit, self.sources)
+            self._refs_done(f"Table of contents: {n} entries." if n else "No headings found: give the headings a Heading style first.")
+
+    def insert_caption(self):
+        d = rg.CaptionDialog(er.caption_labels(self.edit.document()), self)
+        if d.exec():
+            label, text, below = d.result_values()
+            er.insert_caption(self.edit, label, text, below)
+            self._refs_done()
+
+    def insert_xref(self):
+        targets = er.ref_targets(self.edit.document())
+        if not targets:
+            QMessageBox.information(self, "Cross-reference", "There are no headings or captions to refer to yet.")
+            return
+        d = rg.CrossRefDialog(targets, self)
+        if d.exec():
+            block, page = d.result_values()
+            if block is not None:
+                er.insert_xref(self.edit, block, page)
+                self._refs_done()
+
+    def insert_tof(self):
+        d = rg.CaptionDialog(er.caption_labels(self.edit.document()), self)
+        d.setWindowTitle("Table of figures")
+        d.text.setEnabled(False)
+        d.below.setEnabled(False)
+        d.label.lineEdit().setPlaceholderText("Label of the captions to list")
+        if d.exec():
+            n = er.build_tof(self.edit, d.label.currentText().strip() or "Figure")
+            er.update_fields(self.edit, self.sources)
+            self._refs_done(f"Table of figures: {n} entries.")
+
+    def manage_sources(self):
+        d = rg.SourcesDialog(self.sources, self)
+        if d.exec():
+            self.sources[:] = d.result_sources()
+            er.update_fields(self.edit, self.sources)
+            self._refs_done()
+
+    def insert_citation(self):
+        real = er.real_sources(self.sources)
+        if not real:
+            self.manage_sources()
+            real = er.real_sources(self.sources)
+            if not real:
+                return
+        names = [f"{s.get('author', '')} ({s.get('year', '')}) — {s.get('title', '')}" for s in real]
+        pick, ok = QInputDialog.getItem(self, "Insert citation", "Source:", names, 0, False)
+        if ok:
+            er.insert_citation(self.edit, real[names.index(pick)]["id"], self.sources)
+            self._refs_done()
+
+    def insert_bibliography(self):
+        if not er.real_sources(self.sources):
+            self.manage_sources()
+        if er.real_sources(self.sources):
+            er.insert_bibliography(self.edit, self.sources)
+            self._refs_done()
+
+    def update_fields(self):
+        er.update_fields(self.edit, self.sources)
+        self._refs_done("Fields updated: notes, captions, cross-references, contents, citations and the bibliography.")
 
     def _page_info(self):
         w, h = self.page.get("w", 595.3), self.page.get("h", 841.9)
@@ -937,6 +1047,9 @@ class EditorPage(QWidget):
         self._choice = None
         self.title, self.author, self.lang = doc.title, doc.author, doc.lang
         self.page, self.header, self.footer = dict(doc.page or {}), list(doc.header or []), list(doc.footer or [])
+        self.sources = [dict(s) for s in (doc.sources or [])]
+        self.edit.sources = self.sources
+        self.edit.window_images = self.images
         self._update_count()
         self._sync_toolbar()
         self.edit.moveCursor(QTextCursor.Start)
@@ -950,6 +1063,7 @@ class EditorPage(QWidget):
         d = eb.qt_to_doc(self.edit.document(), self.images, self.title or (Path(self.path).stem if self.path else ""),
                          self.author, self.lang)
         d.page, d.header, d.footer = dict(self.page), list(self.header), list(self.footer)
+        d.sources = [dict(s) for s in self.sources]
         return d
 
     def save(self):

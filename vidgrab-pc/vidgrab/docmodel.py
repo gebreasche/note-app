@@ -35,11 +35,14 @@ class Run:
     note: str = ""             # a comment attached to this text
     foot: str = ""             # a footnote: this run is its number, `foot` its text
     caps: str = ""             # "small" (small capitals) or "all" (all capitals)
-    field: str = ""            # "PAGE" / "NUMPAGES": a page number that Word keeps up to date (`text` is its stand-in)
+    field: str = ""            # a field Word keeps up to date, as its instruction ("PAGE", "NUMPAGES", "SEQ Figure", "REF name \\h",
+    #                            "PAGEREF name \\h"); `text` is the result shown meanwhile
+    fend: bool = False         # a footnote marker that is an endnote (its text goes at the end of the document)
+    cite: str = ""             # this text is a citation of the source with this id
 
     def same_style(self, o):
-        return ((self.b, self.i, self.u, self.s, self.sup, self.sub, self.link, self.color, self.size, self.font, self.hl, self.note, self.foot, self.field, self.caps) ==
-                (o.b, o.i, o.u, o.s, o.sup, o.sub, o.link, o.color, o.size, o.font, o.hl, o.note, o.foot, o.field, o.caps))
+        return ((self.b, self.i, self.u, self.s, self.sup, self.sub, self.link, self.color, self.size, self.font, self.hl, self.note, self.foot, self.field, self.caps, self.fend, self.cite) ==
+                (o.b, o.i, o.u, o.s, o.sup, o.sub, o.link, o.color, o.size, o.font, o.hl, o.note, o.foot, o.field, o.caps, o.fend, o.cite))
 
 
 @dataclass
@@ -127,6 +130,7 @@ class Doc:
     page: dict = field(default_factory=dict)           # the file's own page: w, h, ml, mt, mr, mb (pt), font, size
     header: list = field(default_factory=list)         # blocks repeated at the top of every page
     footer: list = field(default_factory=list)
+    sources: list = field(default_factory=list)        # bibliography sources: dicts with id, kind, author, title, year, publisher, url, ...
 
     def add(self, b):
         if b is not None:
@@ -156,7 +160,7 @@ def merge_runs(runs):
         if out and out[-1].same_style(r):
             out[-1].text += r.text
         else:
-            out.append(Run(r.text, r.b, r.i, r.u, r.s, r.sup, r.sub, r.link, r.color, r.size, r.font, r.hl, r.note, r.foot, field=r.field, caps=r.caps))
+            out.append(Run(r.text, r.b, r.i, r.u, r.s, r.sup, r.sub, r.link, r.color, r.size, r.font, r.hl, r.note, r.foot, field=r.field, caps=r.caps, fend=r.fend, cite=r.cite))
     return out
 
 
@@ -352,7 +356,7 @@ def to_html(doc, image_src=None, full=True, css=True, title=None, fmt=False):
         feet = footnotes_of(doc)
         if feet:
             out.append("<hr/>")
-            out.extend(f"<p><sup>{n}</sup> {_html.escape(t)}</p>" for n, t in sorted(feet.items()))
+            out.extend(f"<p><sup>{note_label(n)}</sup> {_html.escape(t)}</p>" for n, t in sorted(feet.items()))
     body = "\n".join(out)
     if not full:
         return body
@@ -463,9 +467,27 @@ def headings(doc):
     return [(b.level, b.text.strip()) for b in doc.blocks if isinstance(b, Para) and b.kind == "h" and b.text.strip()]
 
 
+def roman(n):
+    out = ""
+    for v, s in ((1000, "m"), (900, "cm"), (500, "d"), (400, "cd"), (100, "c"), (90, "xc"), (50, "l"), (40, "xl"), (10, "x"), (9, "ix"), (5, "v"), (4, "iv"), (1, "i")):
+        while n >= v:
+            out += s
+            n -= v
+    return out
+
+
+ENDNOTE_BASE = 100000
+
+
+def note_label(n):
+    """The mark shown for a key of footnotes_of: a number for footnotes, lower-case roman for endnotes."""
+    return roman(n - ENDNOTE_BASE) if n >= ENDNOTE_BASE else str(n)
+
+
 def footnotes_of(doc):
-    """{number: text} for every footnote run in the document (tables included)."""
+    """{key: text} for every footnote run in the document (tables included); endnotes have keys from ENDNOTE_BASE up, in order."""
     out = {}
+    ends = [0]
 
     def walk(blocks):
         for b in blocks:
@@ -475,7 +497,10 @@ def footnotes_of(doc):
                         walk(c.blocks)
             elif isinstance(b, Para):
                 for r in b.runs:
-                    if r.foot and r.text.strip().isdigit():
+                    if r.foot and r.fend:
+                        ends[0] += 1
+                        out[ENDNOTE_BASE + ends[0]] = r.foot
+                    elif r.foot and r.text.strip().isdigit():
                         out[int(r.text)] = r.foot
     walk(doc.blocks)
     return out

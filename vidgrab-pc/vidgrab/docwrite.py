@@ -1,4 +1,5 @@
 """Writers: turn a document (docmodel.Doc) into EPUB, DOCX, PDF, FB2, RTF, HTML, Markdown or plain text — all built in."""
+import json
 import time
 import base64
 import datetime as _dt
@@ -170,6 +171,9 @@ class _DocxBuilder:
         self.author = ""
         self.sections = []              # Section blocks met while writing
         self.parts = []                 # (name, xml, content type) header/footer parts
+        self.foots = []                 # (id, text) footnotes
+        self.ends = []                  # (id, text) endnotes
+        self.bm_id = 0
 
     def rel(self, typ, target, ext=False):
         self.rid += 1
@@ -189,14 +193,44 @@ class _DocxBuilder:
                 self.comments.append((cid, r.note))
                 out += f'<w:commentRangeStart w:id="{cid}"/>'
                 open_note = r.note
+            if r.foot:
+                lst, tag, sty = (self.ends, "endnote", "EndnoteReference") if r.fend else (self.foots, "footnote", "FootnoteReference")
+                lst.append((len(lst) + 1, r.foot))
+                out += f'<w:r><w:rPr><w:rStyle w:val="{sty}"/></w:rPr><w:{tag}Reference w:id="{len(lst)}"/></w:r>'
+                continue
             x = _docx_run(r)
             if r.link and re.match(r"(https?:|mailto:)", r.link):
                 rid = self.rel("http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink", r.link, True)
                 x = f'<w:hyperlink r:id="{rid}">{x}</w:hyperlink>'
+            elif r.link.startswith("#") and len(r.link) > 1:
+                x = f'<w:hyperlink w:anchor="{xesc(r.link[1:])}" w:history="1">{x}</w:hyperlink>'
+            if r.cite:
+                x = f'<w:sdt><w:sdtPr><w:tag w:val="vgcite:{xesc(r.cite)}"/></w:sdtPr><w:sdtContent>{x}</w:sdtContent></w:sdt>'
             out += x
         if open_note:
             out += self._close_comment(cid)
         return out
+
+    def para_body(self, b):
+        """The runs of a paragraph with its bookmark, table-of-contents link and field wrapper, when it has them."""
+        f = b.fmt or {}
+        if f.get("toc") or f.get("tof"):
+            x = self.runs(b.runs)
+            if f.get("tocbm"):
+                x = f'<w:hyperlink w:anchor="{xesc(f["tocbm"])}" w:history="1">{x}</w:hyperlink>'
+            if f.get("tocstart"):
+                x = ('<w:r><w:fldChar w:fldCharType="begin"/></w:r><w:r><w:instrText xml:space="preserve"> ' + xesc(f["tocstart"])
+                     + ' </w:instrText></w:r><w:r><w:fldChar w:fldCharType="separate"/></w:r>') + x
+            if f.get("tocend"):
+                x += '<w:r><w:fldChar w:fldCharType="end"/></w:r>'
+            return x
+        bm = f.get("bm")
+        if not bm:
+            return self.runs(b.runs)
+        self.bm_id += 1
+        k = f.get("bmruns") or len(b.runs)
+        head, tail = self.runs(b.runs[:k]), self.runs(b.runs[k:])
+        return (f'<w:bookmarkStart w:id="{self.bm_id}" w:name="{xesc(bm)}"/>{head}<w:bookmarkEnd w:id="{self.bm_id}"/>{tail}')
 
     @staticmethod
     def _close_comment(cid):
@@ -357,11 +391,20 @@ class _DocxBuilder:
                     style = '<w:pStyle w:val="Quote"/>'
                 elif b.kind == "code":
                     style = '<w:pStyle w:val="Code"/>'
+                f = b.fmt or {}
+                if f.get("cap"):
+                    style = '<w:pStyle w:val="Caption"/>'
+                elif f.get("toc"):
+                    style = f'<w:pStyle w:val="TOC{max(1, min(3, int(f["toc"])))}"/>'
+                elif f.get("tof"):
+                    style = '<w:pStyle w:val="TableofFigures"/>'
+                elif f.get("bib"):
+                    style = '<w:pStyle w:val="Bibliography"/>'
                 ppr = self.ppr(b, style)
                 if b.kind == "code":
                     out.append(f'<w:p>{ppr}{_docx_run(Run(b.text))}</w:p>')
                 else:
-                    out.append(f'<w:p>{ppr}{self.runs(b.runs)}</w:p>')
+                    out.append(f'<w:p>{ppr}{self.para_body(b)}</w:p>')
             elif isinstance(b, Table):
                 nxt = bl[bi + 1] if bi + 1 < len(bl) else None
                 out.append(self.table(b, in_cell, nxt))
@@ -395,6 +438,21 @@ def _docx_styles(page=None):
             '<w:rFonts w:ascii="Consolas" w:hAnsi="Consolas"/><w:sz w:val="20"/></w:rPr></w:style>'
             '<w:style w:type="character" w:styleId="Hyperlink"><w:name w:val="Hyperlink"/><w:rPr><w:color w:val="0563C1"/>'
             '<w:u w:val="single"/></w:rPr></w:style>'
+            '<w:style w:type="paragraph" w:styleId="Caption"><w:name w:val="caption"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/><w:qFormat/>'
+            '<w:pPr><w:spacing w:before="60" w:after="200"/></w:pPr><w:rPr><w:i/><w:iCs/><w:color w:val="44546A"/><w:sz w:val="18"/></w:rPr></w:style>'
+            + "".join(f'<w:style w:type="paragraph" w:styleId="TOC{k}"><w:name w:val="toc {k}"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/>'
+                      f'<w:pPr><w:tabs><w:tab w:val="right" w:leader="dot" w:pos="9020"/></w:tabs><w:spacing w:after="100"/><w:ind w:left="{(k - 1) * 220}"/></w:pPr></w:style>'
+                      for k in (1, 2, 3)) +
+            '<w:style w:type="paragraph" w:styleId="TableofFigures"><w:name w:val="table of figures"/><w:basedOn w:val="Normal"/><w:next w:val="Normal"/>'
+            '<w:pPr><w:tabs><w:tab w:val="right" w:leader="dot" w:pos="9020"/></w:tabs><w:spacing w:after="100"/></w:pPr></w:style>'
+            '<w:style w:type="paragraph" w:styleId="Bibliography"><w:name w:val="Bibliography"/><w:basedOn w:val="Normal"/>'
+            '<w:pPr><w:spacing w:after="120"/><w:ind w:left="720" w:hanging="720"/></w:pPr></w:style>'
+            '<w:style w:type="paragraph" w:styleId="FootnoteText"><w:name w:val="footnote text"/><w:basedOn w:val="Normal"/>'
+            '<w:pPr><w:spacing w:after="0" w:line="240" w:lineRule="auto"/></w:pPr><w:rPr><w:sz w:val="20"/></w:rPr></w:style>'
+            '<w:style w:type="character" w:styleId="FootnoteReference"><w:name w:val="footnote reference"/><w:rPr><w:vertAlign w:val="superscript"/></w:rPr></w:style>'
+            '<w:style w:type="paragraph" w:styleId="EndnoteText"><w:name w:val="endnote text"/><w:basedOn w:val="Normal"/>'
+            '<w:pPr><w:spacing w:after="0" w:line="240" w:lineRule="auto"/></w:pPr><w:rPr><w:sz w:val="20"/></w:rPr></w:style>'
+            '<w:style w:type="character" w:styleId="EndnoteReference"><w:name w:val="endnote reference"/><w:rPr><w:vertAlign w:val="superscript"/></w:rPr></w:style>'
             '<w:style w:type="table" w:default="1" w:styleId="TableNormal"><w:name w:val="Normal Table"/><w:tblPr><w:tblInd w:w="0" w:type="dxa"/>'
             '<w:tblCellMar><w:top w:w="0" w:type="dxa"/><w:left w:w="108" w:type="dxa"/><w:bottom w:w="0" w:type="dxa"/>'
             '<w:right w:w="108" w:type="dxa"/></w:tblCellMar></w:tblPr></w:style>'
@@ -486,6 +544,22 @@ def write_docx(doc, out, progress=None):
         items = [t for t in items if not t.startswith("\x00")]
     else:
         sect = _sectpr({}, [], 0, True, True, pg, hdr_refs)
+    # footnotes and endnotes: their own parts, with the separators Word expects
+    note_parts = []
+    for kind, lst in (("footnote", b.foots), ("endnote", b.ends)):
+        if not lst:
+            continue
+        body_notes = (f'<w:{kind} w:type="separator" w:id="-1"><w:p><w:pPr><w:spacing w:after="0" w:line="240" w:lineRule="auto"/></w:pPr><w:r><w:separator/></w:r></w:p></w:{kind}>'
+                      f'<w:{kind} w:type="continuationSeparator" w:id="0"><w:p><w:pPr><w:spacing w:after="0" w:line="240" w:lineRule="auto"/></w:pPr><w:r><w:continuationSeparator/></w:r></w:p></w:{kind}>')
+        cap = kind.capitalize()
+        for nid, text in lst:
+            body_notes += (f'<w:{kind} w:id="{nid}"><w:p><w:pPr><w:pStyle w:val="{cap}Text"/></w:pPr><w:r><w:rPr><w:rStyle w:val="{cap}Reference"/></w:rPr>'
+                           f'<w:{kind}Ref/></w:r><w:r><w:t xml:space="preserve"> {xesc(_XML_BAD.sub("", text))}</w:t></w:r></w:p></w:{kind}>')
+        part = f"{kind}s.xml"
+        b.parts.append((part, f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:{kind}s {W_NS}>{body_notes}</w:{kind}s>',
+                        f"application/vnd.openxmlformats-officedocument.wordprocessingml.{kind}s+xml"))
+        b.rel(f"http://schemas.openxmlformats.org/officeDocument/2006/relationships/{kind}s", part)
+        note_parts.append(kind)
     body = "".join(items)
     document = (f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document {W_NS}><w:body>{body}{sect}</w:body></w:document>')
     rels = "".join(f'<Relationship Id="{i}" Type="{t}" Target="{xesc(tg)}"' + (' TargetMode="External"' if ext else "") + "/>"
@@ -498,7 +572,7 @@ def write_docx(doc, out, progress=None):
     exts = {n.rsplit(".", 1)[1] for n, _d in b.media}
     ctypes = ('<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">'
               '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>'
-              '<Default Extension="xml" ContentType="application/xml"/>'
+              '<Default Extension="xml" ContentType="application/xml"/><Default Extension="json" ContentType="application/json"/>'
               + "".join(f'<Default Extension="{e}" ContentType="image/{"jpeg" if e == "jpg" else e}"/>' for e in sorted(exts)) +
               '<Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>'
               '<Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>'
@@ -518,13 +592,19 @@ def write_docx(doc, out, progress=None):
         z.writestr("[Content_Types].xml", ctypes)
         z.writestr("_rels/.rels", '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
                    '<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>'
-                   '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/></Relationships>')
+                   '<Relationship Id="rId2" Type="http://schemas.openxmlformats.org/package/2006/relationships/metadata/core-properties" Target="docProps/core.xml"/>'
+                   + ('<Relationship Id="rId9" Type="http://vidgrab.local/relationships/sources" Target="customXml/vidgrab-sources.json"/>' if doc.sources else "")
+                   + '</Relationships>')
         z.writestr("docProps/core.xml", core)
         z.writestr("word/document.xml", document)
         z.writestr("word/styles.xml", _docx_styles(doc.page))
         z.writestr("word/numbering.xml", _numbering(b.nums))
         z.writestr("word/settings.xml", '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
-                   '<w:defaultTabStop w:val="720"/></w:settings>')
+                   '<w:defaultTabStop w:val="720"/>'
+                   + ('<w:footnotePr><w:footnote w:id="-1"/><w:footnote w:id="0"/></w:footnotePr>' if "footnote" in note_parts else "")
+                   + ('<w:endnotePr><w:endnote w:id="-1"/><w:endnote w:id="0"/></w:endnotePr>' if "endnote" in note_parts else "") + '</w:settings>')
+        if doc.sources:
+            z.writestr("customXml/vidgrab-sources.json", json.dumps(doc.sources, ensure_ascii=False))
         if b.comments:
             author = xesc(doc.author or "Author")
             now_c = _dt.datetime.now(_dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")

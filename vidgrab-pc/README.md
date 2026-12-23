@@ -218,3 +218,12 @@ Page breaks are worked out by VidGrab (not by Qt) with Word's habits: a paragrap
 at the bottom or top of a page, a heading stays with the text after it, a hard page break ends the page, and a table row taller than
 the room left splits between its lines. They can still differ from Word's by a line, because Word's own line measuring is not public;
 a table's header row is not repeated on the next sheet yet.
+
+## Editor: references
+The Editor toolbar has a **References ▾** menu:
+- **Footnote / endnote**: a superscript number in the text; footnotes are shown at the foot of the page they belong to (the page view reserves room for them, like Word), endnotes are numbered i, ii, iii and saved as real endnotes in DOCX and ODT. *Edit note here…* changes the text.
+- **Table of contents** (heading levels 1–9) and **Table of figures** with dot leaders and page numbers; **Caption** (Figure 1, Table 2 … numbered automatically); **Cross-reference** to a heading or caption, as its text or its page number (Ctrl+click jumps to it).
+- **Sources**, **citation** and **bibliography** in APA, MLA or numbered style.
+- **Update fields** renumbers everything and refreshes page numbers, cross-references, contents, citations and the bibliography.
+
+Saved in DOCX as real footnotes/endnotes, bookmarks, SEQ/REF/PAGEREF fields and a TOC field; checked by opening the files in LibreOffice, not in Microsoft Word itself. Endnotes are not drawn on the editing pages, only in the saved file.

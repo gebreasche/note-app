@@ -4,7 +4,7 @@ import re
 import zipfile
 import xml.etree.ElementTree as ET
 
-from .docmodel import Cell, Doc, Image, Para, Rule, Run, Table, clean, make_image, merge_runs
+from .docmodel import Cell, Doc, Image, Para, Rule, Run, Table, clean, make_image, merge_runs, roman
 from .media import MediaError
 
 NS = {"office": "urn:oasis:names:tc:opendocument:xmlns:office:1.0", "text": "urn:oasis:names:tc:opendocument:xmlns:text:1.0",
@@ -136,7 +136,18 @@ def _inline(ctx, el, runs, base, link=""):
             runs.append(Run("", note="\x00S" + (ctx.at(ch, "office:name") or "") + "\x00" + "\n".join(x for x in parts if x)))
         elif t == q("office:annotation-end"):
             runs.append(Run("", note="\x00E" + (ctx.at(ch, "office:name") or "") + "\x00"))
-        elif t in (q("text:note"), q("text:bookmark"), q("text:sequence-decls"), q("svg:desc"), q("svg:title")):
+        elif t == q("text:note"):
+            end = ctx.at(ch, "text:note-class") == "endnote"
+            body = ch.find(q("text:note-body"))
+            text = " ".join("".join(p.itertext()).strip() for p in body.iter(q("text:p"))).strip() if body is not None else ""
+            if end:
+                ctx.en_n = getattr(ctx, "en_n", 0) + 1
+                mark = roman(ctx.en_n)
+            else:
+                ctx.fn_n = getattr(ctx, "fn_n", 0) + 1
+                mark = str(ctx.fn_n)
+            runs.append(Run(mark, sup=True, foot=text or "(note)", fend=end, size=base.get("size", 0.0)))
+        elif t in (q("text:bookmark"), q("text:sequence-decls"), q("svg:desc"), q("svg:title")):
             pass
         else:
             _inline(ctx, ch, runs, base, link)

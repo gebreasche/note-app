@@ -1,11 +1,12 @@
 """Readers for the modern Office files: DOCX (Word), PPTX (PowerPoint), XLSX (Excel) — no outside program needed."""
 import datetime as _dt
+import json
 import posixpath
 import re
 import zipfile
 import xml.etree.ElementTree as ET
 
-from .docmodel import Cell, Doc, Image, Para, Rule, Run, Table, clean, make_image, merge_runs, para
+from .docmodel import Cell, Doc, Image, Para, Rule, Run, Table, clean, make_image, merge_runs, para, roman
 from .media import MediaError
 
 W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
@@ -87,6 +88,50 @@ class _Docx:
         self.open_comments = []                # ids of comment ranges currently open while reading
         self._load_styles()
         self._load_numbering()
+        self.fn, self.en = self._load_notes("word/footnotes.xml"), self._load_notes("word/endnotes.xml")
+        self.fn_n = self.en_n = 0
+        self.fstack = []                       # complex fields being read: {"instr", "stage"}
+        self.simple = ""                       # the instruction of the fldSimple being read
+        self.cite = ""
+        self.bms = []                          # bookmark events of the paragraph being read: [name, start chars, end chars]
+        self.toc_end = False
+        self.toc_start = ""
+        self.chars = 0
+
+    def _load_notes(self, part):
+        root = _xml(self.z, part)
+        out = {}
+        if root is not None:
+            for n in list(root):
+                if n.get(W + "type") in ("separator", "continuationSeparator", "continuationNotice"):
+                    continue
+                text = " ".join("".join(t.text or "" for t in p.iter(W + "t")) for p in n.findall(W + "p")).strip()
+                if n.get(W + "id") is not None:
+                    out[n.get(W + "id")] = text
+        return out
+
+    @staticmethod
+    def field_of(instr):
+        """The instruction worth keeping from a field's code ("" for any other kind of field)."""
+        toks = instr.strip().split()
+        if not toks:
+            return ""
+        k = toks[0].upper()
+        if k in ("PAGE", "NUMPAGES"):
+            return k
+        if k == "SEQ" and len(toks) > 1:
+            return f"SEQ {toks[1]}"
+        if k in ("REF", "PAGEREF") and len(toks) > 1:
+            return f"{k} {toks[1]} \\h"
+        return ""
+
+    def cur_field(self):
+        if self.simple:
+            return self.simple
+        for f in reversed(self.fstack):
+            if f["stage"] == "result" and f["field"]:
+                return f["field"]
+        return ""
 
     def _load_comments(self):
         root = _xml(self.z, "word/comments.xml")
@@ -226,11 +271,43 @@ class _Docx:
 
                 def flush():
                     if text:
-                        runs.append(Run(clean("".join(text)), link=link, note=self._note(), **st))
+                        t = clean("".join(text))
+                        self.chars += len(t)
+                        runs.append(Run(t, link=link, note=self._note(), field=self.cur_field(), cite=self.cite, **st))
                         text.clear()
 
                 for x in ch:
-                    if x.tag == W + "t":
+                    if x.tag == W + "fldChar":
+                        flush()
+                        kind = x.get(W + "fldCharType")
+                        if kind == "begin":
+                            self.fstack.append({"instr": "", "stage": "instr", "field": ""})
+                        elif kind == "separate" and self.fstack:
+                            f = self.fstack[-1]
+                            f["stage"] = "result"
+                            f["field"] = self.field_of(f["instr"])
+                            if f["instr"].strip().upper().startswith("TOC"):
+                                self.toc_start = f["instr"].strip()
+                        elif kind == "end" and self.fstack:
+                            f = self.fstack.pop()
+                            if f["instr"].strip().upper().startswith("TOC"):
+                                self.toc_end = True
+                    elif x.tag == W + "instrText":
+                        if self.fstack and self.fstack[-1]["stage"] == "instr":
+                            self.fstack[-1]["instr"] += x.text or ""
+                    elif x.tag in (W + "footnoteReference", W + "endnoteReference"):
+                        flush()
+                        end = x.tag == W + "endnoteReference"
+                        nid = x.get(W + "id")
+                        if end:
+                            self.en_n += 1
+                            mark, body = roman(self.en_n), self.en.get(nid, "")
+                        else:
+                            self.fn_n += 1
+                            mark, body = str(self.fn_n), self.fn.get(nid, "")
+                        self.chars += len(mark)
+                        runs.append(Run(mark, sup=True, foot=body or "(note)", fend=end, size=st.get("size", 0.0)))
+                    elif x.tag == W + "t":
                         text.append(x.text or "")
                     elif x.tag in (W + "tab", W + "ptab"):
                         text.append("\t")
@@ -248,6 +325,14 @@ class _Docx:
                         flush()
                         self.picture(x, blocks)
                 flush()
+            elif t == W + "bookmarkStart":
+                name = ch.get(W + "name") or ""
+                if name and not name.startswith("_GoBack"):
+                    self.bms.append([name, self.chars, None, ch.get(W + "id")])
+            elif t == W + "bookmarkEnd":
+                for b in self.bms:
+                    if b[2] is None and b[3] == ch.get(W + "id"):
+                        b[2] = self.chars
             elif t == W + "commentRangeStart":
                 self.open_comments.append(ch.get(W + "id"))
             elif t == W + "commentRangeEnd":
@@ -257,7 +342,19 @@ class _Docx:
                 rid = ch.get(R + "id")
                 target = self.rels.get(rid, ("", True, ""))[0] if rid else ("#" + (ch.get(W + "anchor") or ""))
                 self.inline(ch, runs, blocks, target if isinstance(target, str) else "")
-            elif t in (W + "ins", W + "smartTag", W + "fldSimple", W + "sdt", W + "sdtContent", W + "customXml"):
+            elif t == W + "fldSimple":
+                prev, self.simple = self.simple, self.field_of(ch.get(W + "instr") or "")
+                self.inline(ch, runs, blocks, link)
+                self.simple = prev
+            elif t == W + "sdt":
+                tag = ch.find(f"{W}sdtPr/{W}tag")
+                val = (tag.get(W + "val") or "") if tag is not None else ""
+                prev = self.cite
+                if val.startswith("vgcite:"):
+                    self.cite = val[7:]
+                self.inline(ch, runs, blocks, link)
+                self.cite = prev
+            elif t in (W + "ins", W + "smartTag", W + "sdtContent", W + "customXml"):
                 self.inline(ch, runs, blocks, link)
             elif t == "{http://schemas.openxmlformats.org/markup-compatibility/2006}AlternateContent":
                 self.picture(ch, blocks)
@@ -292,8 +389,11 @@ class _Docx:
     def paragraph(self, p, out):
         ppr = p.find(W + "pPr")
         runs, extra = [], []
+        self.bms, self.chars, self.toc_start, self.toc_end = [], 0, "", False
         self.inline(p, runs, extra)
+        total_chars = sum(len(r.text) for r in runs)
         runs = merge_runs(runs)
+        extra_fmt = self._ref_fmt(ppr, runs, total_chars, out)
         lvl = self.heading_level(ppr)
         is_li, ordered, ilvl = self.list_info(ppr)
         jc = ppr.find(W + "jc") if ppr is not None else None
@@ -302,13 +402,59 @@ class _Docx:
         if lvl and text.strip():
             for r in runs:
                 r.b = r.i = False
-            out.append(Para(runs, "h", min(lvl, 6)))
+            out.append(Para(runs, "h", min(lvl, 6), fmt={k: v for k, v in extra_fmt.items() if k in ("bm", "bmruns")}))
         elif is_li and text.strip():
             out.append(Para(runs, "li", min(ilvl, 5), ordered))
         elif text or not extra:
-            out.append(Para(runs, "p", 1, False, align, fmt=self.para_fmt(ppr)))
+            out.append(Para(runs, "p", 1, False, align, fmt={**self.para_fmt(ppr), **extra_fmt}))
         for e in extra:
             out.append(Rule(True) if e == "PAGEBREAK" else e)
+
+    def _style_name(self, ppr):
+        e = ppr.find(W + "pStyle") if ppr is not None else None
+        sid = e.get(W + "val") if e is not None else ""
+        info = self.styles.get(sid)
+        return ((info[0] if info else "") or sid or "").lower().replace("_", " ")
+
+    def _ref_fmt(self, ppr, runs, total_chars, out):
+        """Bookmarks, captions, contents entries, bibliography entries: the reference features of one paragraph."""
+        f = {}
+        if self.bms:
+            name, start, end, _i = self.bms[0]
+            f["bm"] = name
+            if start == 0 and end is not None and 0 < end < total_chars:
+                k, acc = 0, 0
+                for r in runs:
+                    acc += len(r.text)
+                    k += 1
+                    if acc >= end:
+                        break
+                if acc == end:
+                    f["bmruns"] = k
+        sn = self._style_name(ppr)
+        text = "".join(r.text for r in runs).strip()
+        if sn == "caption":
+            m = re.match(r"([^\d:.\-\u2013]+?)\s*\d", text)
+            f["cap"] = (m.group(1).strip() if m else "Figure") or "Figure"
+        elif re.fullmatch(r"toc \d", sn):
+            f["toc"] = int(sn[-1])
+        elif sn == "table of figures":
+            f["tof"] = True
+        elif sn == "bibliography":
+            f["bib"] = True
+        if f.get("toc") or f.get("tof"):
+            link = next((r.link for r in runs if r.link.startswith("#")), "")
+            if link:
+                f["tocbm"] = link[1:]
+            for r in runs:
+                r.link = ""
+            if self.toc_start:
+                f["tocstart"] = self.toc_start
+        if self.toc_end:
+            tgt = f if (f.get("toc") or f.get("tof")) else (out[-1].fmt if out and isinstance(out[-1], Para) else None)
+            if tgt is not None:
+                tgt["tocend"] = True
+        return f
 
     @staticmethod
     def para_fmt(ppr):
@@ -477,6 +623,12 @@ def read_docx(path):
         raise MediaError("This Word document has no content.")
     rd.body(body, rd.doc.blocks)
     _page_and_headers(rd, body, z)
+    if "customXml/vidgrab-sources.json" in z.namelist():
+        try:
+            data = json.loads(z.read("customXml/vidgrab-sources.json").decode("utf8"))
+            rd.doc.sources = [s for s in data if isinstance(s, dict) and s.get("id")] if isinstance(data, list) else []
+        except (ValueError, UnicodeDecodeError):
+            rd.doc.sources = []
     props = _xml(z, "docProps/core.xml")
     if props is not None:
         for e in props:
