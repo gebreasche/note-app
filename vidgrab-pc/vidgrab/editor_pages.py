@@ -138,6 +138,40 @@ def collect_heads(doc):
 NOTE_SEP = 14.0                             # room for the rule above the footnotes of a page (px)
 
 
+END_GAP = 18.0                              # space above the endnotes list at the end of the document (px)
+END_TITLE = 26.0                            # the "Endnotes" heading line
+
+
+def _note_font(doc):
+    font = QFont(doc.defaultFont())
+    font.setPointSizeF(max(6.0, (font.pointSizeF() if font.pointSizeF() > 0 else 11.0) * 0.82))
+    return font
+
+
+def collect_endnotes(doc, tw):
+    """Endnotes in reading order as (height, mark, text); the first one's height includes the "Endnotes" heading."""
+    font = _note_font(doc)
+    out = []
+    b = doc.begin()
+    while b.isValid():
+        it = b.begin()
+        while not it.atEnd():
+            fr = it.fragment()
+            f = fr.charFormat() if fr.isValid() else None
+            if f is not None and f.hasProperty(eb.FOOT) and f.property(eb.FEND):
+                d = QTextDocument()
+                d.setDefaultFont(font)
+                d.setDocumentMargin(0)
+                d.setPlainText(f"{fr.text()} {f.property(eb.FOOT)}")
+                d.setTextWidth(tw)
+                out.append([d.size().height() + 2.0, fr.text(), f.property(eb.FOOT)])
+            it += 1
+        b = b.next()
+    if out:
+        out[0][0] += END_TITLE
+    return [tuple(x) for x in out]
+
+
 def collect_notes(doc, tw):
     """Footnotes of the document as (y of the line holding the mark, height, mark, text) in reading order."""
     lay = doc.documentLayout()
@@ -166,7 +200,7 @@ def collect_notes(doc, tw):
     return out
 
 
-def paginate(doc, th, notes=(), heads_out=None):
+def paginate(doc, th, notes=(), heads_out=None, ends=()):
     """Page starts (document y) for pages of text height `th`, breaking only between lines and following Word's habits:
     no single line of a paragraph left alone at the foot or head of a page, a heading stays with the text after it, hard page
     breaks end the page, and a table row too tall for the page splits between its lines."""
@@ -179,6 +213,12 @@ def paginate(doc, th, notes=(), heads_out=None):
             heads_out.append(None)
         return [0.0], doc_h
     heads = collect_heads(doc)
+    if ends:                                           # the endnotes list after the last paragraph: one pseudo line per note
+        y = doc_h + END_GAP
+        for k, e in enumerate(ends):
+            lines.append(_Line(y, y + e[0], -1 - k, 0, 1, False, False))
+            y += e[0]
+        doc_h = y
     lines.sort(key=lambda l: (l.top, l.bottom))
     # a break may go at a line's top when no line box (of any table cell) straddles it
     valid, maxb = {}, -1e9
@@ -282,6 +322,8 @@ class PageEdit(QTextEdit):
         self._doc_h = 0.0
         self._hf_cache = {}
         self._notes = []
+        self._ends = []
+        self._real_h = 0.0
         self.double_hook = None          # function(text position) -> True when a double-click was handled (opens equations, charts)
         self.geez_table = ""             # an old Ethiopic keyboard layout (a legacy_geez table) to type with; "" = off
         self._geez_prev = None           # (cursor position, old-font keys) of the letter just typed, so a mark key can modify it
@@ -350,8 +392,10 @@ class PageEdit(QTextEdit):
         doc = self.document()
         doc.documentLayout().documentSize()               # finishes any lazy layout first
         self._notes = collect_notes(doc, self.geo.tw)
+        self._ends = collect_endnotes(doc, self.geo.tw)
+        self._real_h = doc.size().height()
         heads = []
-        starts, self._doc_h = paginate(doc, self.geo.th, self._notes, heads)
+        starts, self._doc_h = paginate(doc, self.geo.th, self._notes, heads, self._ends)
         changed = starts != self.geo.starts or heads != self.geo.heads
         self.geo.starts = starts
         self.geo.heads = heads
@@ -501,7 +545,9 @@ class PageEdit(QTextEdit):
                 c2.clip = QRectF(0, y_from, g.tw, hh)
                 lay.draw(p, c2)
                 p.restore()
-            self._paint_notes(p, i, top, y0, g.end_of(i, self._doc_h) if i + 1 < self._pages else 1e12)
+            y1 = g.end_of(i, self._doc_h) if i + 1 < self._pages else 1e12
+            self._paint_notes(p, i, top, y0, y1)
+            self._paint_endnotes(p, top + g.mt + hh - y0, y0, y1)
             # header and footer
             if not (g.first_blank and i == 0):
                 for paras, is_head in ((self.header, True), (self.footer, False)):
@@ -516,6 +562,36 @@ class PageEdit(QTextEdit):
                     p.restore()
         p.restore()
         p.end()
+
+    def _paint_endnotes(self, p, shift, y0, y1):
+        """The endnotes list after the end of the text (shift = sheet y of document y 0 for this page)."""
+        if not self._ends:
+            return
+        g = self.geo
+        font = _note_font(self.document())
+        y = self._real_h + END_GAP
+        for k, (h, mark, text) in enumerate(self._ends):
+            if y0 - 0.5 <= y < y1 - 0.5:
+                p.save()
+                p.translate(g.ml, y + shift)
+                body_y = 0.0
+                if k == 0:
+                    f2 = QFont(font)
+                    f2.setBold(True)
+                    f2.setPointSizeF(font.pointSizeF() * 1.2)
+                    p.setFont(f2)
+                    p.setPen(QColor("#1d2622"))
+                    p.drawText(QRectF(0, 0, g.tw, END_TITLE), Qt.AlignLeft | Qt.AlignVCenter, "Endnotes")
+                    body_y = END_TITLE
+                d = QTextDocument()
+                d.setDefaultFont(font)
+                d.setDocumentMargin(0)
+                d.setPlainText(f"{mark} {text}")
+                d.setTextWidth(g.tw)
+                p.translate(0, body_y)
+                d.drawContents(p, QRectF(0, 0, g.tw, h))
+                p.restore()
+            y += h
 
     def _paint_notes(self, p, i, top, y0, y1):
         """The footnotes of page i at the foot of its text area, under a short rule."""

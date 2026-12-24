@@ -189,3 +189,36 @@ def test_odt_footnote_round_trip(app, tmp_path):
     docwrite.write_odt(_model(e), path)
     back = docread.read_any(path)
     assert [r.foot for b in back.blocks for r in b.runs if r.foot] == ["ODT note"]
+
+
+def test_endnotes_are_listed_after_the_last_paragraph(app):
+    paras = [Para([Run(f"Paragraph {i} " + "word " * 12)]) for i in range(60)]
+    e = _edit(paras)
+    e.repaginate()
+    pages = len(e.geo.starts)
+    _at_end_of(e, 10)
+    er.insert_note(e, "First endnote text.", True)
+    _at_end_of(e, 30)
+    er.insert_note(e, "Second endnote text.", True)
+    e.repaginate()
+    assert [x[1] for x in e._ends] == ["i", "ii"]
+    assert e._doc_h > e._real_h + 20                       # the list takes room after the text
+    assert not e._notes                                    # and none of them is drawn as a footnote
+    img = e.viewport().grab().toImage()
+    assert not img.isNull()
+    # the last page really holds the list: painting it does not fail and the page count did not shrink
+    e._bar.setValue(e._bar.maximum())
+    assert not e.viewport().grab().toImage().isNull()
+    assert len(e.geo.starts) >= pages
+
+
+def test_endnote_list_moves_to_a_new_page_when_the_last_is_full(app):
+    paras = [Para([Run(f"Paragraph {i} " + "word " * 12)]) for i in range(10)]
+    e = _edit(paras)
+    for k in range(10):
+        _at_end_of(e, k)
+        for _ in range(3):
+            er.insert_note(e, "A long endnote. " * 40, True)
+    e.repaginate()
+    assert len(e.geo.starts) >= 2
+    assert all(b - a <= e.geo.th + 1 for a, b in zip(e.geo.starts, e.geo.starts[1:] + [e._doc_h]))
