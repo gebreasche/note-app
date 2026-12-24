@@ -83,6 +83,7 @@ class Table:
     heights: list = field(default_factory=list)  # minimum row heights in points
     borders: Optional[bool] = None               # None = the usual thin grey lines, False = none, True = black lines
     left: float = 0.0                            # indent of the table from the text margin (pt)
+    head: int = 0                                # leading rows repeated at the top of every page the table runs onto
 
 
 @dataclass

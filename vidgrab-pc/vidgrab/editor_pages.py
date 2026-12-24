@@ -35,6 +35,7 @@ class PageGeometry:
         self.tw = max(60.0, self.W - self.ml - self.mr)
         self.th = max(60.0, self.H - self.mt - self.mb)
         self.starts = []                    # document y where each page starts; empty = pages of exactly `th`
+        self.heads = []                     # per page: (height, y_from, y_to) of repeated table header rows shown at its top, or None
 
     def sheet_top(self, i):
         return GAP + i * (self.H + GAP)
@@ -58,15 +59,18 @@ class PageGeometry:
             return self.starts[i + 1]
         return max(self.start_of(i) + 1, min(self.start_of(i) + self.th, doc_h)) if self.starts else (i + 1) * self.th
 
+    def head_h(self, i):
+        return self.heads[i][0] if self.heads and 0 <= i < len(self.heads) and self.heads[i] else 0.0
+
     def doc_to_vis(self, x, y):
         i = self.page_of(y)
-        return self.ml + x, self.sheet_top(i) + self.mt + (y - self.start_of(i))
+        return self.ml + x, self.sheet_top(i) + self.mt + self.head_h(i) + (y - self.start_of(i))
 
     def vis_to_doc(self, vx, vy, pages, doc_h=1e9):
         i = int((vy - GAP) // (self.H + GAP))
         i = max(0, min(pages - 1, i))
-        rel = vy - self.sheet_top(i)
-        span = max(1.0, min(self.th, self.end_of(i, doc_h) - self.start_of(i)))
+        rel = vy - self.sheet_top(i) - self.head_h(i)
+        span = max(1.0, min(self.th - self.head_h(i), self.end_of(i, doc_h) - self.start_of(i)))
         dy = 0.0 if rel < self.mt else (span - 1 if rel >= self.mt + span else rel - self.mt)
         dx = max(0.0, min(self.tw - 1, vx - self.ml))
         return dx, self.start_of(i) + dy
@@ -106,6 +110,31 @@ def collect_lines(doc):
     return lines, forced
 
 
+def collect_heads(doc):
+    """Tables whose first rows repeat on every page: (top, y where the repeated rows end, bottom, inset of a cell's text)."""
+    lay = doc.documentLayout()
+    root = doc.rootFrame()
+    out, seen = [], set()
+    b = doc.begin()
+    while b.isValid():
+        t = QTextCursor(b).currentTable()
+        if t is not None and t.firstPosition() not in seen:
+            seen.add(t.firstPosition())
+            n = t.format().headerRowCount()
+            if n > 0 and t.rows() > n and t.parentFrame() == root:
+                def first_line(row):
+                    blk = t.cellAt(row, 0).firstCursorPosition().block()
+                    tl = blk.layout()
+                    return lay.blockBoundingRect(blk).top() + (tl.lineAt(0).y() if tl is not None and tl.lineCount() else 0.0)
+                fr = lay.frameBoundingRect(t)
+                inset = t.format().cellPadding() + t.format().border()     # the frame's own top is not the row's top for collapsed borders
+                top, end = first_line(0) - inset, first_line(n) - inset
+                if end > top + 1:
+                    out.append((top, end, fr.bottom(), inset))
+        b = b.next()
+    return out
+
+
 NOTE_SEP = 14.0                             # room for the rule above the footnotes of a page (px)
 
 
@@ -137,14 +166,19 @@ def collect_notes(doc, tw):
     return out
 
 
-def paginate(doc, th, notes=()):
+def paginate(doc, th, notes=(), heads_out=None):
     """Page starts (document y) for pages of text height `th`, breaking only between lines and following Word's habits:
     no single line of a paragraph left alone at the foot or head of a page, a heading stays with the text after it, hard page
     breaks end the page, and a table row too tall for the page splits between its lines."""
     lines, forced = collect_lines(doc)
     doc_h = doc.size().height()
+    if heads_out is not None:
+        heads_out[:] = []
     if not lines:
+        if heads_out is not None:
+            heads_out.append(None)
         return [0.0], doc_h
+    heads = collect_heads(doc)
     lines.sort(key=lambda l: (l.top, l.bottom))
     # a break may go at a line's top when no line box (of any table cell) straddles it
     valid, maxb = {}, -1e9
@@ -152,7 +186,7 @@ def paginate(doc, th, notes=()):
     for l in lines:
         by_top.setdefault(round(l.top, 2), []).append(l)
     for t in sorted(by_top):
-        valid[t] = maxb <= t + 0.6
+        valid[t] = maxb <= t + 0.6 and not any(h[1] <= t <= h[1] + h[3] + 1 for h in heads)   # never leave the repeated rows alone
         maxb = max(maxb, max(x.bottom for x in by_top[t]))
     tops = sorted(valid)
     forced = sorted(set(round(f, 2) for f in forced))
@@ -180,7 +214,14 @@ def paginate(doc, th, notes=()):
             if nl >= lim - 0.01:
                 break
             lim = max(nl, start + 24.0)
-        return lim - start
+        return lim - start - head_of(start)[0]
+
+    def head_of(start):
+        """(height, y_from, y_to) of the repeated header rows shown above a page that starts inside such a table."""
+        for top, end, bottom, _ in heads:
+            if end + 1 < start < bottom:
+                return end - top, top, end
+        return 0.0, 0.0, 0.0
 
     starts = [0.0]
     start = 0.0
@@ -221,6 +262,10 @@ def paginate(doc, th, notes=()):
                 c = limit                               # nothing fits (one huge picture): cut at the page edge
         starts.append(float(c))
         start = float(c)
+    if heads_out is not None:
+        for st in starts:
+            h = head_of(st)
+            heads_out.append(h if h[0] > 0 else None)
     return starts, doc_h
 
 
@@ -285,6 +330,7 @@ class PageEdit(QTextEdit):
             self._doc = doc
             lay.documentSizeChanged.connect(lambda *_: self._paginate_timer.start())
         self.geo.starts = []
+        self.geo.heads = []
         self.repaginate()
 
     def _ensure_page_size(self):
@@ -304,9 +350,11 @@ class PageEdit(QTextEdit):
         doc = self.document()
         doc.documentLayout().documentSize()               # finishes any lazy layout first
         self._notes = collect_notes(doc, self.geo.tw)
-        starts, self._doc_h = paginate(doc, self.geo.th, self._notes)
-        changed = starts != self.geo.starts
+        heads = []
+        starts, self._doc_h = paginate(doc, self.geo.th, self._notes, heads)
+        changed = starts != self.geo.starts or heads != self.geo.heads
         self.geo.starts = starts
+        self.geo.heads = heads
         self._pages = max(1, len(starts))
         self._update_bar()
         self.viewport().update()
@@ -436,12 +484,23 @@ class PageEdit(QTextEdit):
             # body text of this page
             p.save()
             y0 = g.start_of(i)
-            span = max(1.0, min(g.th, g.end_of(i, self._doc_h) - y0)) if i + 1 < self._pages else g.th
-            p.setClipRect(QRectF(g.ml, top + g.mt, g.tw, span))
-            p.translate(g.ml, top + g.mt - y0)
+            hh = g.head_h(i)
+            span = max(1.0, min(g.th - hh, g.end_of(i, self._doc_h) - y0)) if i + 1 < self._pages else g.th - hh
+            p.setClipRect(QRectF(g.ml, top + g.mt + hh, g.tw, span))
+            p.translate(g.ml, top + g.mt + hh - y0)
             ctx.clip = QRectF(0, y0, g.tw, span)
             lay.draw(p, ctx)
             p.restore()
+            if hh > 0:                                   # the table's header rows again, above the rows that continue here
+                _h, y_from, y_to = g.heads[i]
+                c2 = QAbstractTextDocumentLayout.PaintContext()
+                c2.palette = pal
+                p.save()
+                p.setClipRect(QRectF(g.ml, top + g.mt, g.tw, hh))
+                p.translate(g.ml, top + g.mt - y_from)
+                c2.clip = QRectF(0, y_from, g.tw, hh)
+                lay.draw(p, c2)
+                p.restore()
             self._paint_notes(p, i, top, y0, g.end_of(i, self._doc_h) if i + 1 < self._pages else 1e12)
             # header and footer
             if not (g.first_blank and i == 0):

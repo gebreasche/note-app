@@ -244,11 +244,16 @@ def _table(ctx, el, out, sheet=False):
     q = ctx.q
     rows = []
     count = 0
+    head = [0]
 
     def walk(parent):
         nonlocal count
         for ch in parent:
-            if ch.tag in (q("table:table-row-group"), q("table:table-header-rows"), q("table:table-rows")):
+            if ch.tag == q("table:table-header-rows") and not rows:
+                n0 = len(rows)
+                walk(ch)
+                head[0] = len(rows) - n0
+            elif ch.tag in (q("table:table-row-group"), q("table:table-header-rows"), q("table:table-rows")):
                 walk(ch)
             elif ch.tag == q("table:table-row"):
                 rep = ctx.at(ch, "table:number-rows-repeated")
@@ -298,7 +303,7 @@ def _table(ctx, el, out, sheet=False):
         if len(rows) > 1 and all(c.text for c in rows[0]):
             for c in rows[0]:
                 c.header = True
-        out.append(Table(rows))
+        out.append(Table(rows, head=min(head[0], len(rows) - 1) if not sheet else 0))
     return rows
 
 

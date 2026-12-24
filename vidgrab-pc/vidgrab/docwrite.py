@@ -295,6 +295,8 @@ class _DocxBuilder:
              + ('<w:tblLayout w:type="fixed"/>' if have_w else "") + '</w:tblPr><w:tblGrid>' + "".join(f'<w:gridCol w:w="{w}"/>' for w in wid) + "</w:tblGrid>")
         for ri, r in enumerate(b.rows):
             trpr = "<w:cantSplit/>" if have_w else ""
+            if ri < getattr(b, "head", 0):
+                trpr += "<w:tblHeader/>"
             if ri < len(b.heights) and b.heights[ri]:
                 trpr += f'<w:trHeight w:val="{int(round(b.heights[ri] * 20))}" w:hRule="atLeast"/>'
             x += "<w:tr>" + (f"<w:trPr>{trpr}</w:trPr>" if trpr else "")

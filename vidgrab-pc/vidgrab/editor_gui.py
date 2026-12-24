@@ -293,7 +293,9 @@ class EditorPage(QWidget):
         for text, fn in (("Insert row above", lambda: self.table_op("row_above")), ("Insert row below", lambda: self.table_op("row_below")),
                          ("Insert column left", lambda: self.table_op("col_left")), ("Insert column right", lambda: self.table_op("col_right")),
                          ("Delete this row", lambda: self.table_op("del_row")), ("Delete this column", lambda: self.table_op("del_col")),
-                         ("Merge selected cells", lambda: self.table_op("merge")), ("Split cell", lambda: self.table_op("split"))):
+                         ("Merge selected cells", lambda: self.table_op("merge")), ("Split cell", lambda: self.table_op("split")),
+                         ("Repeat header row on every page (on/off)", lambda: self.table_op("header")),
+                         ("Repeat header rows: use rows down to this one", lambda: self.table_op("header_to"))):
             m.addAction(text, fn)
         self.table_btn.setMenu(m)
         r3.addWidget(self.table_btn)
@@ -1369,6 +1371,16 @@ class EditorPage(QWidget):
         elif op == "split":
             if cell.columnSpan() > 1 or cell.rowSpan() > 1:
                 t.splitCell(r, c, 1, 1)
+        elif op == "header":                       # the first row repeats at the top of each page, or stops repeating
+            self._set_head_rows(t, 0 if t.format().headerRowCount() else min(1, max(0, t.rows() - 1)))
+        elif op == "header_to":                    # the rows from the top down to the row holding the cursor repeat
+            self._set_head_rows(t, min(r + cell.rowSpan(), max(0, t.rows() - 1)))
+
+    def _set_head_rows(self, t, n):
+        f = t.format()
+        f.setHeaderRowCount(n)
+        t.setFormat(f)
+        self.edit.repaginate()
 
     def _delete_table(self, t):
         c = QTextCursor(self.edit.document())

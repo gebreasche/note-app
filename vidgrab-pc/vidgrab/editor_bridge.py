@@ -308,6 +308,8 @@ class _To:
         fmt.setCellSpacing(0)
         fmt.setBorderCollapse(True)
         fmt.setWidth(QTextLength(QTextLength.PercentageLength, 100))
+        if getattr(t, "head", 0) and len(rows) > 1:
+            fmt.setHeaderRowCount(min(t.head, len(rows) - 1))
         qt = cur.insertTable(len(rows), ncols, fmt)
         merges = []                                  # merged last: setting a cell's format would wipe its span
         for ri, row in enumerate(rows):
@@ -663,7 +665,7 @@ def _table_of(qt, images):
                             and cell.format().background().style() != Qt.NoBrush))
             c += max(1, cell.columnSpan())
         rows.append(row)
-    return Table(rows)
+    return Table(rows, head=min(qt.format().headerRowCount(), max(0, len(rows) - 1)))
 
 
 def qt_to_doc(qdoc, images=None, title="", author="", lang=""):

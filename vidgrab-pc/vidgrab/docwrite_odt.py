@@ -218,7 +218,10 @@ class _Builder:
     def table(self, t, out):
         ncols = max((sum(c.colspan for c in r) for r in t.rows), default=1) or 1
         out.append(f'<table:table table:style-name="Tbl"><table:table-column table:style-name="TblCol" table:number-columns-repeated="{ncols}"/>')
-        for r in t.rows:
+        nh = min(getattr(t, "head", 0), len(t.rows) - 1)
+        if nh > 0:
+            out.append("<table:table-header-rows>")
+        for ri, r in enumerate(t.rows):
             out.append("<table:table-row>")
             used = 0
             for c in r:
@@ -235,6 +238,8 @@ class _Builder:
             out.extend('<table:table-cell office:value-type="string"><text:p text:style-name="Standard"/></table:table-cell>'
                        for _ in range(ncols - used))
             out.append("</table:table-row>")
+            if nh > 0 and ri == nh - 1:
+                out.append("</table:table-header-rows>")
         out.append("</table:table>")
 
 

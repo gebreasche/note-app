@@ -498,7 +498,13 @@ class _Docx:
 
     def table(self, tbl):
         rows = []
+        head, still = 0, True
         for tr in tbl.findall(W + "tr"):
+            trp = tr.find(W + "trPr")
+            if still and trp is not None and trp.find(W + "tblHeader") is not None:
+                head += 1
+            else:
+                still = False
             cells = []
             for tc in tr.findall(W + "tc"):
                 pr = tc.find(W + "tcPr")
@@ -523,7 +529,7 @@ class _Docx:
             if all(c.text for c in rows[0]) and len(rows) > 1:
                 for c in rows[0]:
                     c.header = True
-            return Table(rows)
+            return Table(rows, head=min(head, len(rows) - 1))
 
     def body(self, el, out, depth=0):
         if depth > 60:
