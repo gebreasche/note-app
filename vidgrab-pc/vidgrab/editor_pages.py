@@ -9,7 +9,7 @@ import bisect
 import copy
 
 from PySide6.QtCore import QPoint, QPointF, QRectF, QSizeF, Qt, QTimer, Signal
-from PySide6.QtGui import (QAbstractTextDocumentLayout, QColor, QFont, QKeySequence, QMouseEvent, QPainter, QPalette, QTextCharFormat, QTextCursor,
+from PySide6.QtGui import (QAbstractTextDocumentLayout, QColor, QFont, QKeyEvent, QKeySequence, QMouseEvent, QPainter, QPalette, QTextCharFormat, QTextCursor,
                            QTextDocument, QTextFormat)
 from PySide6.QtWidgets import QScrollBar, QTextEdit, QToolTip
 
@@ -238,6 +238,8 @@ class PageEdit(QTextEdit):
         self._hf_cache = {}
         self._notes = []
         self.double_hook = None          # function(text position) -> True when a double-click was handled (opens equations, charts)
+        self.geez_table = ""             # an old Ethiopic keyboard layout (a legacy_geez table) to type with; "" = off
+        self._geez_prev = None           # (cursor position, old-font keys) of the letter just typed, so a mark key can modify it
         self.context_hook = None         # function(menu, text position) that adds items to the right-click menu
         self.track = ""                  # author name while tracked changes are on, "" otherwise
         self.painter = None              # a function run after a mouse selection (format painter)
@@ -632,8 +634,34 @@ class PageEdit(QTextEdit):
         c.endEditBlock()
         return None
 
+    def _geez_key(self, e):
+        """Typing with an old layout (Power Ge'ez …): the key makes the Ethiopic letter; a mark key after a base key marks it."""
+        from PySide6.QtCore import Qt as _Qt
+        from . import legacy_geez as lg
+        t = e.text()
+        if not self.geez_table or self.isReadOnly() or len(t) != 1 or not t.isprintable() or e.modifiers() & (_Qt.ControlModifier | _Qt.AltModifier):
+            self._geez_prev = None
+            return False
+        c = self.textCursor()
+        prev = self._geez_prev if (self._geez_prev and not c.hasSelection() and c.position() == self._geez_prev[0]) else None
+        rep, out = lg.type_key(prev[1] if prev else "", t, self.geez_table)
+        if out == t and not rep:
+            self._geez_prev = None
+            return False                                   # not a letter key of this layout: type it as it is
+        c.beginEditBlock()
+        if rep:
+            c.deletePreviousChar()
+        ne = QKeyEvent(e.type(), e.key(), e.modifiers(), out)
+        if not (self.track and self._track_key(ne)):
+            super().keyPressEvent(ne)
+        c.endEditBlock()
+        self._geez_prev = None if rep else (self.textCursor().position(), t)
+        return True
+
     def keyPressEvent(self, e):                           # noqa: N802
         self._caret_on = True
+        if self.geez_table and self._geez_key(e):
+            return
         if self.track and not self.isReadOnly() and self._track_key(e):
             return
         super().keyPressEvent(e)

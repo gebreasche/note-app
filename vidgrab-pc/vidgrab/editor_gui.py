@@ -3,7 +3,7 @@ DOCX, ODT, RTF, EPUB, PDF, Markdown, HTML, FB2 or plain text."""
 from pathlib import Path
 
 from PySide6.QtCore import QRegularExpression, Qt, QTimer
-from PySide6.QtGui import (QAction, QColor, QFont, QFontDatabase, QIcon, QKeySequence, QPainter, QPixmap, QTextBlockFormat,
+from PySide6.QtGui import (QAction, QActionGroup, QColor, QFont, QFontDatabase, QIcon, QKeySequence, QPainter, QPixmap, QTextBlockFormat,
                            QTextCharFormat, QTextCursor, QTextDocument, QTextFormat, QTextListFormat, QTextOption)
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFontComboBox, QFormLayout, QFrame,
                                QHBoxLayout, QInputDialog, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMenu, QMessageBox, QPushButton, QSpinBox, QSplitter, QTextEdit,
@@ -16,6 +16,7 @@ from . import editor_refs_gui as rg
 from . import editor_review as rv
 from . import editor_review_gui as rvg
 from . import editor_objects as eo
+from . import legacy_geez as lg
 from . import editor_objects_gui as eog
 from .editor_pages import PageEdit, PageGeometry
 from .books import BOOK_FILTER
@@ -239,6 +240,30 @@ class EditorPage(QWidget):
         self.spell_act.toggled.connect(self.set_spell)
         self.view_btn.setMenu(vm)
         r3.addWidget(self.view_btn)
+        self.am_btn = QPushButton("Amharic ▾")
+        self.am_btn.setToolTip("Ethiopic fonts, old-font text conversion and old keyboard layouts")
+        am = QMenu(self)
+        have = set(QFontDatabase.families())
+        for name in lg.UNICODE_FONTS + ["Times New Roman", "Arial", "Calibri", "Cambria", "Georgia", "Garamond", "Courier New", "Verdana"]:
+            if name in have:
+                am.addAction("Font: " + name, lambda n=name: self.set_font(n))
+        am.addSeparator()
+        am.addAction("Convert old Ethiopic font text…", self.convert_old_fonts)
+        kb = am.addMenu("Type with an old keyboard layout")
+        self.kb_group = QActionGroup(self)
+        self.kb_group.setExclusive(True)
+        off = kb.addAction("Off (normal keyboard)")
+        off.setCheckable(True)
+        off.setChecked(True)
+        self.kb_group.addAction(off)
+        off.triggered.connect(lambda: self.set_layout(""))
+        for sysname in lg.SYSTEMS:
+            a = kb.addAction(sysname)
+            a.setCheckable(True)
+            self.kb_group.addAction(a)
+            a.triggered.connect(lambda _=False, s=sysname: self.set_layout(s))
+        self.am_btn.setMenu(am)
+        r3.addWidget(self.am_btn)
         self.obj_btn = QPushButton("Equation / Shape / Chart ▾")
         om = QMenu(self)
         for text, kind in (("Equation…", "equation"), ("Shape…", "shape"), ("Chart…", "chart")):
@@ -731,6 +756,34 @@ class EditorPage(QWidget):
                 self.track_act.setChecked(False)
         if dlg.actions:
             doc.setModified(True)
+
+    # ------------------------------------------------------------------ old Ethiopic fonts and layouts
+    def convert_old_fonts(self):
+        c = self.edit.textCursor()
+        sel = c.hasSelection()
+        have = set(QFontDatabase.families())
+        fonts = [f for f in lg.UNICODE_FONTS if f in have] or ["Nyala"]
+        d = rvg.LegacyConvertDialog(list(lg.SYSTEMS), fonts, sel, self)
+        if not d.exec():
+            return
+        system, out, only_sel = d.result_values()
+        doc = self.edit.document()
+        a, b = (c.selectionStart(), c.selectionEnd()) if only_sel else (0, doc.characterCount() - 1)
+        n = rv.convert_old_fonts(doc, a, b, system, out)
+        if n:
+            doc.setModified(True)
+        self.info.setText(f"Converted {n} characters to Unicode Amharic ({out})." if n else
+                          "No text in an old Ethiopic font was found. If you know which system the text is from, choose it in the list.")
+
+    def set_layout(self, system):
+        self.edit.geez_table = lg.keyboard_table(system) if system else ""
+        self.edit._geez_prev = None
+        if self.edit2 is not None:
+            self.edit2.geez_table = self.edit.geez_table
+        if system:
+            self.info.setText(f"Typing with the {system} layout: keys make Amharic letters as on that keyboard. Choose a Unicode Ethiopic font (Amharic ▾).")
+        else:
+            self.info.setText("Normal keyboard.")
 
     # ------------------------------------------------------------------ equations, shapes, charts
     _DIALOGS = {"equation": eog.EquationDialog, "shape": eog.ShapeDialog, "chart": eog.ChartDialog}

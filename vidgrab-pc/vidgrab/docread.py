@@ -91,6 +91,11 @@ def read_document(path) -> Doc:
         raise MediaError(f"This file can't be read ({type(e).__name__}). It may be damaged.")
     if not doc.title:
         doc.title = Path(path).stem
+    try:                                  # text in old Ethiopic fonts (Power Ge'ez, Visual Ge'ez, Feedel …) becomes real Amharic
+        from . import legacy_geez
+        legacy_geez.convert_model(doc)
+    except Exception:  # noqa: BLE001 - never stop a file from opening because of this
+        pass
     return doc
 
 

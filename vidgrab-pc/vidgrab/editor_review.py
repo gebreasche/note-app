@@ -383,6 +383,49 @@ def _plain_block(bf):
     return n
 
 
+# ------------------------------------------------------------------ old Ethiopic fonts
+def convert_old_fonts(doc, start, end, system, out_font):
+    """Convert text in old Ethiopic fonts inside [start, end) of a Qt document to Unicode, written in `out_font`.
+    `system` None finds old fonts by name; a system name treats all text in the range as that system. Returns the characters changed."""
+    from . import legacy_geez as lg
+    forced = lg.keyboard_table(system) if system else None
+    changed = 0
+    blk = doc.findBlock(start)
+    jobs = []
+    while blk.isValid() and blk.position() < end:
+        frs = []
+        it = blk.begin()
+        while not it.atEnd():
+            fr = it.fragment()
+            if fr.isValid():
+                s, e = max(fr.position(), start), min(fr.position() + fr.length(), end)
+                f = fr.charFormat()
+                fam = (f.fontFamilies()[0] if f.fontFamilies() else "")
+                if e > s:
+                    frs.append([s, e, f, fr.text()[s - fr.position():e - fr.position()], forced or lg.table_for_font(fam)])
+            it += 1
+        for k in range(1, len(frs)):                       # a mark glyph that starts a fragment belongs to the letter before it
+            if frs[k][4] and frs[k][4] == frs[k - 1][4]:
+                j = lg.join_len(frs[k - 1][3], frs[k][3], frs[k][4])
+                if j:
+                    frs[k - 1][3] += frs[k][3][:j]
+                    frs[k][3] = frs[k][3][j:]
+        jobs += [fr for fr in frs if fr[4]]
+        blk = blk.next()
+    c = QTextCursor(doc)
+    c.beginEditBlock()
+    for s, e, f, text, table in sorted(jobs, key=lambda j: j[0], reverse=True):
+        new = lg.convert(text, table)
+        f2 = QTextCharFormat(f)
+        f2.setFontFamilies([out_font])
+        c.setPosition(s)
+        c.setPosition(e, QTextCursor.KeepAnchor)
+        c.insertText(new, f2) if new else c.removeSelectedText()
+        changed += len(text)
+    c.endEditBlock()
+    return changed
+
+
 # ------------------------------------------------------------------ symbols
 SYMBOLS = {
     "Common": "©®™§¶†‡•…‰′″°±×÷≠≈≤≥∞µ¼½¾¹²³€£¥¢¤¿¡«»‹›",

@@ -237,3 +237,39 @@ class SpellDialog(QDialog):
         c.endEditBlock()
         self.pos = pos + len(it.text())
         self.advance()
+
+
+class LegacyConvertDialog(QDialog):
+    """Turn text typed in an old Ethiopic font (Power Ge'ez, Visual Ge'ez, Feedel …) into real Unicode Amharic."""
+    def __init__(self, systems, fonts, has_selection, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Convert old Ethiopic font text")
+        v = QVBoxLayout(self)
+        v.addWidget(QLabel("Text typed with old fonts such as Ge'ez-1, VG2 Main or GeezNewA shows Latin-looking letters unless that font is\n"
+                           "installed. This turns it into real Amharic letters that any Unicode font can show."))
+        f = QFormLayout()
+        self.how = QComboBox()
+        self.how.addItem("Find the old fonts by their names (recommended)")
+        for s in systems:
+            self.how.addItem("Treat all of this text as " + s)
+        self.systems = list(systems)
+        self.out = QComboBox()
+        self.out.setEditable(True)
+        self.out.addItems(fonts)
+        self.where = QComboBox()
+        self.where.addItems(["The selected text", "The whole document"] if has_selection else ["The whole document"])
+        f.addRow("Convert", self.how)
+        f.addRow("Write it in", self.out)
+        f.addRow("Where", self.where)
+        v.addLayout(f)
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb.accepted.connect(self.accept)
+        bb.rejected.connect(self.reject)
+        v.addWidget(bb)
+        self.selection_only = has_selection
+
+    def result_values(self):
+        i = self.how.currentIndex()
+        system = None if i == 0 else self.systems[i - 1]
+        sel = self.selection_only and self.where.currentIndex() == 0
+        return system, self.out.currentText().strip() or "Nyala", sel
