@@ -505,7 +505,7 @@ class PageEdit(QTextEdit):
             fn()
             return
         if e.button() == Qt.LeftButton and e.modifiers() & Qt.ControlModifier:
-            href = self.anchorAt(self._as_base(e.position().toPoint()))
+            href = self.anchorAt(self._as_base(e.position().toPoint()).toPoint())
             if href.startswith("#"):                      # Ctrl+click on a cross-reference or contents entry jumps to it
                 from . import editor_refs
                 if editor_refs.goto_bookmark(self, href[1:]):
