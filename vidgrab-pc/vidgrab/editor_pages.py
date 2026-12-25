@@ -110,6 +110,23 @@ def collect_lines(doc):
     return lines, forced
 
 
+def collect_tables(doc):
+    """Top-level tables as (bottom, top inset of a row) so a page that begins inside one can show the row's own top edge."""
+    lay = doc.documentLayout()
+    root = doc.rootFrame()
+    out, seen = [], set()
+    b = doc.begin()
+    while b.isValid():
+        t = QTextCursor(b).currentTable()
+        if t is not None and t.firstPosition() not in seen:
+            seen.add(t.firstPosition())
+            if t.parentFrame() == root:
+                f = t.format()
+                out.append((lay.frameBoundingRect(t).top(), lay.frameBoundingRect(t).bottom(), f.cellPadding() + f.border()))
+        b = b.next()
+    return out
+
+
 def collect_heads(doc):
     """Tables whose first rows repeat on every page: (top, y where the repeated rows end, bottom, inset of a cell's text)."""
     lay = doc.documentLayout()
@@ -213,6 +230,7 @@ def paginate(doc, th, notes=(), heads_out=None, ends=()):
             heads_out.append(None)
         return [0.0], doc_h
     heads = collect_heads(doc)
+    tables = collect_tables(doc)
     if ends:                                           # the endnotes list after the last paragraph: one pseudo line per note
         y = doc_h + END_GAP
         for k, e in enumerate(ends):
@@ -221,12 +239,13 @@ def paginate(doc, th, notes=(), heads_out=None, ends=()):
         doc_h = y
     lines.sort(key=lambda l: (l.top, l.bottom))
     # a break may go at a line's top when no line box (of any table cell) straddles it
-    valid, maxb = {}, -1e9
+    valid, maxb, gap = {}, -1e9, {}
     by_top = {}
     for l in lines:
         by_top.setdefault(round(l.top, 2), []).append(l)
     for t in sorted(by_top):
         valid[t] = maxb <= t + 0.6 and not any(h[1] <= t <= h[1] + h[3] + 1 for h in heads)   # never leave the repeated rows alone
+        gap[t] = t - maxb
         maxb = max(maxb, max(x.bottom for x in by_top[t]))
     tops = sorted(valid)
     forced = sorted(set(round(f, 2) for f in forced))
@@ -265,18 +284,19 @@ def paginate(doc, th, notes=(), heads_out=None, ends=()):
 
     starts = [0.0]
     start = 0.0
+    last_c = 0.0                                       # the line the previous page broke at (a page may start a little above it)
     guard = 0
-    while (doc_h - start > room(start) + 0.5 or any(f > start + 0.5 for f in forced)) and guard < 100000:
+    while (doc_h - start > room(start) + 0.5 or any(f > last_c + 0.5 for f in forced)) and guard < 100000:
         guard += 1
         limit = start + room(start)
         c = None
         for f in forced:                               # a hard break inside this page ends it
-            if start + 0.5 < f <= limit + 0.5:
+            if last_c + 0.5 < f <= limit + 0.5:
                 c = f
                 break
         if c is None:
             i = bisect.bisect_right(tops, limit + 0.5) - 1
-            while i >= 0 and (tops[i] <= start + 0.5 or not valid[tops[i]]):
+            while i >= 0 and (tops[i] <= last_c + 0.5 or not valid[tops[i]]):
                 i -= 1
             c = tops[i] if i >= 0 else None
             for _ in range(6):                          # Word's rules; repeat until nothing moves
@@ -295,13 +315,18 @@ def paginate(doc, th, notes=(), heads_out=None, ends=()):
                     pb = prev_block.get(l.block)
                     if pb is not None and first_of[pb][0].heading:
                         moved = first_of[pb][0].top
-                if moved is None or moved <= start + 0.5 or round(moved, 2) not in valid:
+                if moved is None or moved <= last_c + 0.5 or round(moved, 2) not in valid:
                     break
                 c = round(moved, 2)
             if c is None:
                 c = limit                               # nothing fits (one huge picture): cut at the page edge
-        starts.append(float(c))
-        start = float(c)
+        # a page that begins inside a table starts at that row's own top edge, so its padding and border show
+        up = next((ins for t0, t1, ins in tables if t0 < c < t1), 0.0)
+        if gap.get(round(float(c), 2), 0.0) < up * 1.5:       # a break between two lines of one row has no padding to show
+            up = 0.0
+        last_c = float(c)
+        start = last_c - up
+        starts.append(start)
     if heads_out is not None:
         for st in starts:
             h = head_of(st)

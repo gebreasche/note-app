@@ -120,3 +120,14 @@ def test_menu_toggle(app):
     assert t.format().headerRowCount() == 0
     p.table_op("header_to")
     assert t.format().headerRowCount() == 2
+
+
+def test_a_page_inside_a_table_starts_at_the_row_edge(app):
+    q, g = _laid(_doc(0))
+    starts, _ = paginate(q, g.th, ())
+    from vidgrab.editor_pages import collect_lines
+    lines, _f = collect_lines(q)
+    tops = {round(l.top, 2) for l in lines}
+    # every later page starts a few pixels above a line (the row's padding), never exactly on one, and always moves forward
+    assert all(b > a + 20 for a, b in zip(starts, starts[1:]))
+    assert any(round(s, 2) not in tops for s in starts[1:])
