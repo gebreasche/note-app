@@ -529,8 +529,20 @@ class EditorPage(QWidget):
         if dlg.exec():
             self.page = dlg.result_page(self.page)
             self.edit.set_page(self.page, self.header, self.footer)
+            self._sync_second()
             self.edit.document().setModified(True)
             self._page_info()
+
+    def _sync_second(self):
+        """Keep the lower view of a split in step with the main one (page, header/footer, tools set on the main view)."""
+        e2 = self.edit2
+        if e2 is None:
+            return
+        e2.set_page(self.page, self.header, self.footer)
+        for name in ("track", "painter", "geez_table", "sources", "window_images"):
+            if hasattr(self.edit, name):
+                setattr(e2, name, getattr(self.edit, name))
+        e2._geez_prev = None
 
     def header_footer(self):
         dlg = pg.HeaderFooterDialog(self.header, self.footer, self.page.get("first_blank"), self)
@@ -538,6 +550,7 @@ class EditorPage(QWidget):
             self.header, self.footer, first = dlg.result()
             self.page = {**self.page, "first_blank": first} if first else {k: v for k, v in self.page.items() if k != "first_blank"}
             self.edit.set_page(self.page, self.header, self.footer)
+            self._sync_second()
             self.edit.document().setModified(True)
             self._page_info()
 
@@ -682,6 +695,7 @@ class EditorPage(QWidget):
             rv.apply_format(self.edit, saved)
             self.info.setText("Format applied.")
         self.edit.painter = apply
+        self._sync_second()
 
     def show_marks(self, on):
         doc = self.edit.document()
@@ -699,13 +713,11 @@ class EditorPage(QWidget):
             e2.setStyleSheet(self.edit.styleSheet())
             e2.setAcceptRichText(True)
             e2.setTabStopDistance(40)
-            e2.geo = PageGeometry(self.page)
-            e2.header, e2.footer = list(self.header), list(self.footer)
             e2.setDocument(self.edit.document())
             e2.context_hook = self._context_extras
             e2.double_hook = self._double_clicked
-            e2.track = self.edit.track
             self.edit2 = e2
+            self._sync_second()
             self.split.addWidget(e2)
             self.split.setSizes([1, 1])
         elif not on and self.edit2 is not None:
@@ -780,6 +792,7 @@ class EditorPage(QWidget):
     def set_layout(self, system):
         self.edit.geez_table = lg.keyboard_table(system) if system else ""
         self.edit._geez_prev = None
+        self._sync_second()
         if self.edit2 is not None:
             self.edit2.geez_table = self.edit.geez_table
         if system:

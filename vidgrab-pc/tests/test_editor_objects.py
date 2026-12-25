@@ -72,3 +72,30 @@ def test_split_view_shares_the_document(app):
     pg.set_split(True)
     pg._load(Doc(blocks=[Para([Run("New")])]), "")              # opening another file keeps the split on the new document
     assert pg.edit2 is not None and pg.edit2.document() is pg.edit.document()
+
+
+def test_split_view_follows_page_setup_and_header_footer(app, monkeypatch):
+    from vidgrab import editor_page_gui as epg
+    pg = EditorPage(None)
+    pg._load(Doc(blocks=[Para([Run("Hello")])]), "")
+    pg.set_split(True)
+
+    class FakeHF:
+        def __init__(self, *a, **k): pass
+        def exec(self): return True
+        def result(self): return ([Run("Top line")], [Run("Bottom line")], False)
+
+    class FakePS:
+        def __init__(self, *a, **k): pass
+        def exec(self): return True
+        def result_page(self, page): return {**page, "w": 842.0, "h": 595.0}
+
+    monkeypatch.setattr(epg, "HeaderFooterDialog", FakeHF)
+    monkeypatch.setattr(epg, "PageSetupDialog", FakePS)
+    pg.header_footer()
+    assert [r.text for r in pg.edit2.header] == ["Top line"] and [r.text for r in pg.edit2.footer] == ["Bottom line"]
+    pg.page_setup()
+    assert pg.edit2.geo.tw == pg.edit.geo.tw and pg.edit2.geo.th == pg.edit.geo.th and pg.edit.geo.tw > pg.edit.geo.th
+    pg.edit.track = "Sam"
+    pg._sync_second()
+    assert pg.edit2.track == "Sam"
