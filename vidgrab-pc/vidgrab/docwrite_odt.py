@@ -1,5 +1,6 @@
 """Writes a Doc as an OpenDocument text file (.odt), by hand: paragraphs, headings, lists, tables, pictures, links, and
 the run styles (bold, italic, underline, strike, super/subscript, colour, size, font, highlight)."""
+import json
 import re
 import zipfile
 from xml.sax.saxutils import escape, quoteattr
@@ -28,6 +29,7 @@ class _Builder:
         self.media = []             # (name, bytes, mime)
         self.ordered_lists = 0
         self.changes = []           # tracked-change regions, written ahead of the text
+        self.tstyles = {}           # table / column / row / cell automatic styles already written
         self.list_names = []        # one numbered-list style per separate ordered list (so numbering restarts)
         self.ncomments = 0
         self.author = ""
@@ -71,8 +73,10 @@ class _Builder:
     def pstyle(self, base, align="", page_break=False, fmt=None):
         fkey = tuple(sorted(fmt.items())) if fmt else ()
         fkey = tuple((k, v) for k, v in fkey if k in ("before", "after", "left", "right", "first", "line", "exact"))
-        key = (base, align, page_break, fkey)
-        if key == ("Standard", "", False, ()):
+        deco = json.dumps({k: fmt[k] for k in ("bdr", "shade") if fmt and fmt.get(k)}, sort_keys=True) if fmt else ""
+        deco = "" if deco == "{}" else deco
+        key = (base, align, page_break, fkey, deco)
+        if key == ("Standard", "", False, (), ""):
             return "Standard"
         if key in self.pstyles:
             return self.pstyles[key]
@@ -91,6 +95,14 @@ class _Builder:
                 props += f' fo:line-height="{round(f["line"] * 100)}%"'
         if page_break:
             props += ' fo:break-before="page"'
+        if deco:
+            d = json.loads(deco)
+            for k, nm in (("t", "top"), ("l", "left"), ("b", "bottom"), ("r", "right")):
+                if k in d.get("bdr", {}):
+                    w, col, gap = d["bdr"][k]
+                    props += f' fo:border-{nm}="{w:g}pt solid {col}" fo:padding-{nm}="{gap:g}pt"'
+            if d.get("shade"):
+                props += f' fo:background-color="{d["shade"]}"'
         parent = f' style:parent-style-name="{base}"' if base != "Standard" else ""
         self.pstyle_xml.append(f'<style:style style:name="{name}" style:family="paragraph"{parent}>'
                                f'<style:paragraph-properties{props}/></style:style>')
@@ -201,7 +213,7 @@ class _Builder:
                 body = self.runs(b.runs)
                 if b.kind == "h":
                     lv = max(1, min(6, b.level))
-                    out.append(f'<text:h text:style-name="{self.pstyle(f"Heading_20_{lv}", b.align, pending_break)}" '
+                    out.append(f'<text:h text:style-name="{self.pstyle(f"Heading_20_{lv}", b.align, pending_break, b.fmt)}" '
                                f'text:outline-level="{lv}">{body}</text:h>')
                 elif b.kind == "quote":
                     out.append(f'<text:p text:style-name="{self.pstyle("Quotations", b.align, pending_break, b.fmt)}">{body}</text:p>')
@@ -237,20 +249,65 @@ class _Builder:
                    f'svg:width="{w:.2f}cm" svg:height="{h:.2f}cm"><draw:image xlink:href="{name}" xlink:type="simple" '
                    f'xlink:show="embed" xlink:actuate="onLoad"/><svg:desc>{escape(im.alt or "")}</svg:desc></draw:frame></text:p>')
 
+    def _tstyle(self, xml_family, props, key):
+        k = (xml_family, key)
+        if k not in self.tstyles:
+            name = f"Tb{len(self.tstyles) + 1}"
+            self.tstyles[k] = name
+            self.style_xml.append(f'<style:style style:name="{name}" style:family="{xml_family}">{props}</style:style>')
+        return self.tstyles[k]
+
+    def _cell_style(self, c, t, have_w):
+        """Automatic style of a table cell: shading, lines, padding, vertical alignment (the plain look when the file gives none)."""
+        if not (c.fill or c.borders is not None or c.pad or c.valign or t.borders is not None) and not (have_w and c.header):
+            return "TblHead" if c.header else "TblCell"
+        p = []
+        default_line = {None: "0.5pt solid #808080", True: "0.5pt solid #000000", False: "none"}[t.borders if t.borders in (None, True, False) else None]
+        if c.borders is None:
+            p.append(f'fo:border="{default_line}"')
+        else:
+            for k, nm in (("t", "top"), ("l", "left"), ("b", "bottom"), ("r", "right")):
+                spec = c.borders.get(k, "?")
+                p.append(f'fo:border-{nm}="{"none" if not spec or spec == "?" else f"{spec[0]:g}pt solid {spec[1]}"}"')
+        pad = c.pad or (2.8, 2.8, 2.8, 2.8)
+        for v, nm in zip(pad, ("top", "left", "bottom", "right")):
+            p.append(f'fo:padding-{nm}="{(2.8 if v is None else v):g}pt"')
+        fill = c.fill or ("#eeeeee" if c.header and not have_w else "")
+        if fill:
+            p.append(f'fo:background-color="{fill}"')
+        if c.valign:
+            p.append(f'style:vertical-align="{"middle" if c.valign == "center" else c.valign}"')
+        props = f'<style:table-cell-properties {" ".join(p)}/>'
+        return self._tstyle("table-cell", props, props)
+
     def table(self, t, out):
         ncols = max((sum(c.colspan for c in r) for r in t.rows), default=1) or 1
-        out.append(f'<table:table table:style-name="Tbl"><table:table-column table:style-name="TblCol" table:number-columns-repeated="{ncols}"/>')
+        have_w = bool(t.widths) and len(t.widths) == ncols
+        if have_w:
+            tw = sum(t.widths)
+            ts = self._tstyle("table", f'<style:table-properties style:width="{tw:g}pt" table:align="left" fo:margin-left="{t.left:g}pt"/>', ("w", tw, t.left))
+            cols = "".join(f'<table:table-column table:style-name="{self._tstyle("table-column", f"<style:table-column-properties style:column-width=\"{w:g}pt\"/>", ("c", w))}"/>'
+                           for w in t.widths)
+        else:
+            ts = "Tbl"
+            cols = f'<table:table-column table:style-name="TblCol" table:number-columns-repeated="{ncols}"/>'
+        out.append(f'<table:table table:style-name="{ts}">{cols}')
         nh = min(getattr(t, "head", 0), len(t.rows) - 1)
         if nh > 0:
             out.append("<table:table-header-rows>")
         for ri, r in enumerate(t.rows):
-            out.append("<table:table-row>")
+            h = t.heights[ri] if ri < len(t.heights) else 0
+            rs = self._tstyle("table-row", f'<style:table-row-properties style:min-row-height="{h:g}pt"/>', ("h", h)) if h else ""
+            out.append(f"<table:table-row{f' table:style-name=\"{rs}\"' if rs else ''}>")
             used = 0
             for c in r:
                 span = max(1, c.colspan)
-                sty = "TblHead" if c.header else "TblCell"
-                out.append(f'<table:table-cell table:style-name="{sty}" office:value-type="string"'
-                           + (f' table:number-columns-spanned="{span}"' if span > 1 else "") + ">")
+                if c.vmerge:
+                    out.append("<table:covered-table-cell/>" * span)
+                    used += span
+                    continue
+                attrs = (f' table:number-columns-spanned="{span}"' if span > 1 else "") + (f' table:number-rows-spanned="{c.rowspan}"' if c.rowspan > 1 else "")
+                out.append(f'<table:table-cell table:style-name="{self._cell_style(c, t, have_w)}" office:value-type="string"{attrs}>')
                 inner = []
                 self.blocks(c.blocks, inner, in_cell=True)
                 out.append("".join(inner) or '<text:p text:style-name="Standard"/>')

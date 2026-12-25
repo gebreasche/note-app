@@ -8,7 +8,7 @@ import json
 from PySide6.QtCore import QBuffer, QIODevice, QUrl, Qt
 from PySide6.QtGui import (QColor, QFont, QFontMetricsF, QImage, QTextBlockFormat, QTextCharFormat, QTextCursor, QTextDocument,
                            QTextFormat, QTextImageFormat, QTextLength, QTextList, QTextListFormat, QTextTable, QTextTableCellFormat,
-                           QTextTableFormat)
+                           QTextFrameFormat, QTextTableFormat)
 
 from .docmodel import Cell, Doc, Image, Para, Rule, Run, Table, make_image, merge_runs
 
@@ -25,7 +25,9 @@ REV = QTextFormat.UserProperty + 16         # char property: a tracked change "i
 REVORIG = QTextFormat.UserProperty + 17      # char property: JSON of the underline/strike/colour the text had before it was marked
 INS_COLOUR, DEL_COLOUR = "#1565c0", "#c62828"
 TOCRAW = QTextFormat.UserProperty + 15       # block property: JSON [entry, page, shown text] of a contents entry
-REF_KEYS = ("bm", "bmruns", "cap", "toc", "tof", "tocbm", "bib", "tocstart", "tocend", "tabs")
+REF_KEYS = ("bm", "bmruns", "cap", "toc", "tof", "tocbm", "bib", "tocstart", "tocend", "tabs", "bdr", "shade")
+CELLX = QTextFormat.UserProperty + 30           # table cell property: JSON of what the file gave (lines, padding) that Qt can't hold exactly
+TBLX = QTextFormat.UserProperty + 31           # table property: JSON of column widths, row heights, indent, lines
 HEADER = QTextFormat.UserProperty + 2        # table cell property: header cell
 LINK_COLOR = "#1a5fb4"
 HEADER_BG = "#eceeed"        # header cells are recognised by this shading
@@ -308,10 +310,21 @@ class _To:
         fmt.setCellSpacing(0)
         fmt.setBorderCollapse(True)
         fmt.setWidth(QTextLength(QTextLength.PercentageLength, 100))
+        have_w = bool(t.widths) and len(t.widths) == ncols and all(w > 0 for w in t.widths)
+        if have_w:                                   # the file's column widths, as shares of the table; the table as wide as it was
+            tot = sum(t.widths)
+            fmt.setColumnWidthConstraints([QTextLength(QTextLength.PercentageLength, w * 100.0 / tot) for w in t.widths])
+            fmt.setWidth(QTextLength(QTextLength.PercentageLength, min(100.0, tot * PX * 100.0 / max(1.0, self.text_px))))
+        if t.borders is False:
+            fmt.setBorder(0)
+        if have_w or t.heights or t.left or t.borders is not None:
+            fmt.setProperty(TBLX, json.dumps({"w": list(t.widths) if have_w else [], "h": list(t.heights), "left": t.left,
+                                              "borders": t.borders}))
         if getattr(t, "head", 0) and len(rows) > 1:
             fmt.setHeaderRowCount(min(t.head, len(rows) - 1))
         qt = cur.insertTable(len(rows), ncols, fmt)
         merges = []                                  # merged last: setting a cell's format would wipe its span
+        rmerges = []
         for ri, row in enumerate(rows):
             ci = 0
             for c in row:
@@ -325,12 +338,34 @@ class _To:
                 cc = cell.firstCursorPosition()
                 self.blocks(cc, c.blocks or [Para([Run("")])], True)
                 cf = QTextTableCellFormat()           # the shading is applied after the content, or it gets lost
-                if c.header:
+                if c.fill:
+                    cf.setBackground(QColor(c.fill))
+                elif c.header and not have_w:
                     cf.setBackground(QColor(HEADER_BG))
+                if c.borders is not None:
+                    for k, nm in (("t", "Top"), ("l", "Left"), ("b", "Bottom"), ("r", "Right")):
+                        spec = c.borders.get(k)
+                        getattr(cf, f"set{nm}BorderStyle")(QTextFrameFormat.BorderStyle_Solid if spec else QTextFrameFormat.BorderStyle_None)
+                        getattr(cf, f"set{nm}Border")(spec[0] * PX if spec else 0.0)
+                        if spec:
+                            getattr(cf, f"set{nm}BorderBrush")(QColor(spec[1]))
+                if c.pad:
+                    for v, nm in zip(c.pad, ("Top", "Left", "Bottom", "Right")):
+                        if v is not None:
+                            getattr(cf, f"set{nm}Padding")(v * PX)
+                if c.valign:
+                    cf.setVerticalAlignment(QTextCharFormat.AlignMiddle if c.valign == "center" else QTextCharFormat.AlignBottom)
+                if c.borders is not None or c.pad:
+                    cf.setProperty(CELLX, json.dumps({"b": c.borders, "p": c.pad}))
                 cell.setFormat(cf)
+                if c.rowspan > 1 and not c.vmerge:
+                    rmerges.append((ri, ci, c.rowspan, span))
                 ci += span
         for ri, ci, span in merges:
             qt.mergeCells(ri, ci, 1, span)
+        for ri, ci, rs, span in rmerges:
+            if ri + rs <= qt.rows():
+                qt.mergeCells(ri, ci, rs, span)
         # leave the cursor after the table
         cur.setPosition(qt.lastPosition() + 1) if qt.lastPosition() + 1 <= self.doc.characterCount() - 1 else cur.movePosition(QTextCursor.End)
 
@@ -655,17 +690,48 @@ def _table_of(qt, images):
         row, c = [], 0
         while c < qt.columns():
             cell = qt.cellAt(r, c)
-            if cell.row() != r:                  # covered by a cell spanning down: skip
-                c += 1
+            fm = cell.format()
+            if cell.row() != r:                  # covered by a cell spanning down: a placeholder the writers turn into "merged with above"
+                span = max(1, cell.columnSpan())
+                ph = Cell([Para([Run("")])], span)
+                ph.vmerge = True
+                row.append(ph)
+                c += span
                 continue
             blocks = []
             _walk(cell.begin(), images, blocks)
-            row.append(Cell(blocks or [Para([Run("")])], max(1, cell.columnSpan()),
-                            cell.format().background().color().name() == HEADER_BG
-                            and cell.format().background().style() != Qt.NoBrush))
+            bg = fm.background()
+            col = bg.color().name() if bg.style() != Qt.NoBrush else ""
+            is_head = col == HEADER_BG
+            x = {}
+            if fm.hasProperty(CELLX):
+                try:
+                    x = json.loads(fm.property(CELLX))
+                except ValueError:
+                    x = {}
+            borders = {k: (tuple(v) if v else None) for k, v in x["b"].items()} if x.get("b") else None
+            pad = tuple(x["p"]) if x.get("p") else None
+            va = {QTextCharFormat.AlignMiddle: "center", QTextCharFormat.AlignBottom: "bottom"}.get(fm.verticalAlignment(), "")
+            cl = Cell(blocks or [Para([Run("")])], max(1, cell.columnSpan()), is_head, fill=col if col and not is_head else "",
+                      valign=va, borders=borders, pad=pad)
+            cl.rowspan = max(1, cell.rowSpan())
+            row.append(cl)
             c += max(1, cell.columnSpan())
         rows.append(row)
-    return Table(rows, head=min(qt.format().headerRowCount(), max(0, len(rows) - 1)))
+    t = Table(rows, head=min(qt.format().headerRowCount(), max(0, len(rows) - 1)))
+    if qt.format().hasProperty(TBLX):
+        try:
+            x = json.loads(qt.format().property(TBLX))
+            ncols = max((sum(c.colspan for c in r) for r in rows), default=0)
+            if x.get("w") and len(x["w"]) == ncols:
+                t.widths = list(x["w"])
+            if x.get("h") and len(x["h"]) == len(rows):
+                t.heights = list(x["h"])
+            t.left = x.get("left", 0.0) or 0.0
+            t.borders = x.get("borders")
+        except ValueError:
+            pass
+    return t
 
 
 def qt_to_doc(qdoc, images=None, title="", author="", lang=""):

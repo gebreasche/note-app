@@ -284,6 +284,13 @@ class _DocxBuilder:
                 f'{docpr}<a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">{graphic[graphic.index("<a:graphicData"):]}'
                 f'</wp:inline></w:drawing></w:r></w:p>')
 
+    @staticmethod
+    def _cell_edge(key, name, spec):
+        if not spec or spec == "?":
+            return f'<w:{name} w:val="nil"/>'
+        w, col = spec
+        return f'<w:{name} w:val="single" w:sz="{max(2, int(round(w * 8)))}" w:space="0" w:color="{col.lstrip("#").upper()[:6]}"/>'
+
     def table(self, b, in_cell=False, nxt=None):
         ncols = max((sum(c.colspan for c in r) for r in b.rows), default=1)
         have_w = bool(b.widths) and len(b.widths) == ncols
@@ -314,9 +321,15 @@ class _DocxBuilder:
                     pr += "<w:vMerge/>"
                 elif c.rowspan > 1:
                     pr += '<w:vMerge w:val="restart"/>'
+                if c.borders:
+                    pr += "<w:tcBorders>" + "".join(self._cell_edge(k, nm, c.borders.get(k, "?")) for k, nm in
+                                                    (("t", "top"), ("l", "left"), ("b", "bottom"), ("r", "right")) if k in c.borders) + "</w:tcBorders>"
                 fill = (c.fill or "").lstrip("#").upper()[:6] or ("EEEEEE" if c.header and not have_w else "")
                 if fill:
                     pr += f'<w:shd w:val="clear" w:color="auto" w:fill="{fill}"/>'
+                if c.pad:
+                    pr += "<w:tcMar>" + "".join(f'<w:{nm} w:w="{int(round(v * 20))}" w:type="dxa"/>' for nm, v in
+                                                zip(("top", "left", "bottom", "right"), c.pad) if v is not None) + "</w:tcMar>"
                 if c.valign in ("center", "bottom"):
                     pr += f'<w:vAlign w:val="{c.valign}"/>'
                 x += f"<w:tc><w:tcPr>{pr}</w:tcPr>{inner}</w:tc>"
@@ -342,6 +355,12 @@ class _DocxBuilder:
         if f.get("pagebreak"):
             x += "<w:pageBreakBefore/>"
         x += extra_before
+        if f.get("bdr"):
+            x += "<w:pBdr>" + "".join(
+                f'<w:{nm} w:val="single" w:sz="{max(2, int(round(f["bdr"][k][0] * 8)))}" w:space="{int(round(f["bdr"][k][2]))}" w:color="{f["bdr"][k][1].lstrip("#").upper()}"/>'
+                for k, nm in (("t", "top"), ("l", "left"), ("b", "bottom"), ("r", "right")) if k in f["bdr"]) + "</w:pBdr>"
+        if f.get("shade"):
+            x += f'<w:shd w:val="clear" w:color="auto" w:fill="{f["shade"].lstrip("#").upper()}"/>'
         if f.get("tabs"):
             x += "<w:tabs>" + "".join(
                 f'<w:tab w:val="{al}" ' + (f'w:leader="{ld}" ' if ld else "") + f'w:pos="{int(round(pos * 20))}"/>' for pos, al, ld in f["tabs"]) + "</w:tabs>"
@@ -918,6 +937,25 @@ def write_rtf(doc, out, progress=None):
         hexs = "\n".join(hexs[i:i + 120] for i in range(0, len(hexs), 120))
         return f"\\pard\\sa120{{\\pict\\{kind}\\picw{w}\\pich{h}\\picwgoal{wg}\\pichgoal{hg}\n{hexs}}}\\par\n"
 
+    def pfmt(b):
+        """Spacing, indents, lines and shading a paragraph carries from its file, as RTF control words."""
+        f = getattr(b, "fmt", None) or {}
+        x = ""
+        for key, cw in (("before", "\\sb"), ("after", "\\sa"), ("left", "\\li"), ("right", "\\ri"), ("first", "\\fi")):
+            if key in f:
+                x += f"{cw}{int(round(f[key] * 20))}"
+        if f.get("exact"):
+            x += f"\\sl-{int(round(f['exact'] * 20))}\\slmult0"
+        elif f.get("line"):
+            x += f"\\sl{int(round(f['line'] * 240))}\\slmult1"
+        for k, cw in (("t", "\\brdrt"), ("l", "\\brdrl"), ("b", "\\brdrb"), ("r", "\\brdrr")):
+            if k in (f.get("bdr") or {}):
+                w, col, gap = f["bdr"][k]
+                x += f"{cw}\\brdrs\\brdrw{max(5, int(round(w * 20)))}\\brdrcf{color_no(col) or 1}\\brsp{int(round(gap * 20))}"
+        if f.get("shade") and color_no(f["shade"]):
+            x += f"\\cbpat{color_no(f['shade'])}"
+        return x
+
     body = []
     lists = []                         # [(listid, ordered)]
     overrides = []                     # [(ls, listid)]
@@ -929,7 +967,7 @@ def write_rtf(doc, out, progress=None):
             if b.kind == "h":
                 lv = max(1, min(b.level, 6))
                 size = {1: 40, 2: 34, 3: 30, 4: 26, 5: 24, 6: 24}[lv]
-                body.append(f"\\pard\\s{lv}\\outlinelevel{lv - 1}\\sb240\\sa120\\keepn{{\\b\\fs{size} {runs(b.runs, size / 2)}}}\\par\n")
+                body.append(f"\\pard\\s{lv}\\outlinelevel{lv - 1}\\sb240\\sa120\\keepn{pfmt(b)}{{\\b\\fs{size} {runs(b.runs, size / 2)}}}\\par\n")
             elif b.kind == "li":
                 if cur_list["ordered"] is None or cur_list["ordered"] != bool(b.ordered) or (b.ordered and False):
                     lid = len(lists) + 1
@@ -947,23 +985,57 @@ def write_rtf(doc, out, progress=None):
                 body.append(f"\\pard\\li720\\ri720\\sa120{{\\i {runs(b.runs)}}}\\par\n")
             else:
                 al = {"center": "\\qc", "right": "\\qr", "justify": "\\qj"}.get(b.align, "")
-                body.append(f"\\pard{al}\\sa120 {runs(b.runs)}\\par\n")
+                body.append(f"\\pard{al}\\sa120{pfmt(b)} {runs(b.runs)}\\par\n")
         elif isinstance(b, Image):
             body.append(picture(b))
         elif isinstance(b, Table):
-            for r in b.rows:
-                total = 0
-                body.append("\\trowd\\trgaph108")
-                ncol = sum(c.colspan for c in r) or 1
+            ncols = max((sum(c.colspan for c in r) for r in b.rows), default=1) or 1
+            have_w = bool(b.widths) and len(b.widths) == ncols
+            grid = [int(round(w * 20)) for w in b.widths] if have_w else [9000 // ncols] * ncols
+            line = {None: (5, "#808080"), True: (10, "#000000"), False: None}[b.borders if b.borders in (None, True, False) else None]
+
+            def edge(cw, spec):
+                if not spec or spec == "?":
+                    return f"{cw}\\brdrnil"
+                return f"{cw}\\brdrs\\brdrw{max(5, int(round(spec[0] * 20)))}\\brdrcf{color_no(spec[1]) or 1}"
+            for ri, r in enumerate(b.rows):
+                pad = next((c.pad for c in r if c.pad), None)
+                row = "\\trowd" + (f"\\trleft{int(round(b.left * 20))}" if b.left else "") + "\\trgaph" + str(int(round((pad[1] if pad and pad[1] is not None else 5.4) * 20)))
+                if pad:
+                    for cw, v in zip(("t", "l", "b", "r"), pad):
+                        if v is not None:
+                            row += f"\\trpadd{cw}{int(round(v * 20))}\\trpaddf{cw}3"
+                if ri < getattr(b, "head", 0):
+                    row += "\\trhdr"
+                if len(b.rows) == 1:
+                    row += "\\trkeep"
+                if ri < len(b.heights) and b.heights[ri]:
+                    row += f"\\trrh{int(round(b.heights[ri] * 20))}"
+                body.append(row)
+                total, col = int(round(b.left * 20)) if b.left else 0, 0
                 for c in r:
-                    total += 9000 * c.colspan // ncol
-                    shade = "\\clcbpat" + str(color_no("#eeeeee")) if c.header else ""
-                    body.append(f"\\clbrdrt\\brdrs\\clbrdrl\\brdrs\\clbrdrb\\brdrs\\clbrdrr\\brdrs{shade}\\cellx{total}")
+                    total += sum(grid[col:col + c.colspan])
+                    col += c.colspan
+                    if c.borders is not None:
+                        bd = "".join(edge(cw, c.borders.get(k)) for k, cw in (("t", "\\clbrdrt"), ("l", "\\clbrdrl"), ("b", "\\clbrdrb"), ("r", "\\clbrdrr")))
+                    elif line:
+                        bd = "".join(f"{cw}\\brdrs\\brdrw{line[0]}\\brdrcf{color_no(line[1]) or 1}" for cw in ("\\clbrdrt", "\\clbrdrl", "\\clbrdrb", "\\clbrdrr"))
+                    else:
+                        bd = "".join(f"{cw}\\brdrnil" for cw in ("\\clbrdrt", "\\clbrdrl", "\\clbrdrb", "\\clbrdrr"))
+                    fill = c.fill or ("#eeeeee" if c.header and not have_w else "")
+                    shade = f"\\clcbpat{color_no(fill)}" if fill and color_no(fill) else ""
+                    va = {"center": "\\clvertalc", "bottom": "\\clvertalb"}.get(c.valign, "")
+                    vm = "\\clvmrg" if c.vmerge else ("\\clvmgf" if c.rowspan > 1 else "")
+                    body.append(f"{vm}{bd}{va}{shade}\\cellx{total}")
                 for c in r:
                     paras = [x for x in c.blocks if isinstance(x, Para)]
-                    inner = "\\par ".join(runs(([Run(x.text, b=True)] if c.header and not any(rr.b for rr in x.runs) else x.runs)) for x in paras) \
-                        if paras else _rtf_text(c.text)
-                    body.append(f"\\pard\\intbl {inner}\\cell")
+                    cells = []
+                    for x in paras:
+                        al = {"center": "\\qc", "right": "\\qr", "justify": "\\qj"}.get(x.align, "")
+                        rr = [Run(x.text, b=True)] if c.header and not c.fill and not any(q.b for q in x.runs) else x.runs
+                        cells.append(f"\\pard\\intbl{al}{pfmt(x) or ''} {runs(rr)}")
+                    inner = "\\par ".join(cells) if cells else f"\\pard\\intbl {_rtf_text(c.text)}"
+                    body.append(f"{inner}\\cell")
                 body.append("\\row\n")
             body.append("\\pard\\par\n")
         elif isinstance(b, Rule):

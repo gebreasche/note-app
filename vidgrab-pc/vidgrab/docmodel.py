@@ -70,6 +70,8 @@ class Cell:
     rowspan: int = 1               # the cell below(s) are `vmerge` placeholders
     vmerge: bool = False           # continues the cell above
     valign: str = ""               # "" | "center" | "bottom"
+    borders: Optional[dict] = None  # None = the table's lines; else {"t"|"l"|"b"|"r": (width pt, "#rrggbb") or None for no line}
+    pad: Optional[tuple] = None     # (top, left, bottom, right) padding in points; None = the usual
 
     @property
     def text(self):
@@ -265,8 +267,15 @@ def _para_style(b, fmt):
     if b.align in ("center", "right", "justify"):
         css.append(f"text-align:{b.align}")
     f = b.fmt if fmt else {}
-    if f:
+    if f and any(k in f for k in ("before", "after", "left", "right")):
         css.append("margin:%.1fpt %.1fpt %.1fpt %.1fpt" % (f.get("before", 0), f.get("right", 0), f.get("after", 0), f.get("left", 0)))
+    if f:
+        for k, nm in (("t", "top"), ("l", "left"), ("b", "bottom"), ("r", "right")):
+            if k in (f.get("bdr") or {}):
+                w, col, gap = f["bdr"][k]
+                css.append(f"border-{nm}:{w:g}pt solid {col};padding-{nm}:{gap:g}pt")
+        if f.get("shade"):
+            css.append(f"background-color:{f['shade']}")
         if f.get("first"):
             css.append("text-indent:%.1fpt" % f["first"])
         if f.get("exact"):
@@ -333,15 +342,24 @@ def to_html(doc, image_src=None, full=True, css=True, title=None, fmt=False):
                     out.append("<p>&#160;</p>")
             elif isinstance(b, Table):
                 wd = b.widths if fmt and b.widths and all(len(r) == len(b.widths) for r in b.rows) else []
-                out.append(f'<table style="width:{sum(wd):.1f}pt">' if wd else "<table>")
+                ts = (f"width:{sum(wd):.1f}pt;max-width:100%;" if wd else "") + (f"margin-left:{b.left:g}pt;" if fmt and b.left else "") \
+                    + ("border-style:none;" if fmt and b.borders is False else "")
+                out.append(f'<table style="{ts}">' if ts else "<table>")
                 for r in b.rows:
                     out.append("<tr>")
                     for k, c in enumerate(r):
                         tag = "th" if c.header else "td"
                         span = f' colspan="{c.colspan}"' if c.colspan > 1 else ""
+                        if c.vmerge and fmt:
+                            continue
+                        if c.rowspan > 1:
+                            span += f' rowspan="{c.rowspan}"'
+                        st = ""
                         if wd:
-                            span += f' style="width:{max(8.0, wd[k] - 7):.1f}pt"'          # (the cell's padding is added to it)
-                        out.append(f"<{tag}{span}>")
+                            st += f"width:{max(8.0, wd[k] - 7):.1f}pt;"                    # (the cell's padding is added to it)
+                        if fmt:
+                            st += _cell_css(c, b)
+                        out.append(f"<{tag}{span}" + (f' style="{st}"' if st else "") + ">")
                         blocks(c.blocks) if c.blocks else out.append("&#160;")
                         out.append(f"</{tag}>")
                     out.append("</tr>")
@@ -366,6 +384,24 @@ def to_html(doc, image_src=None, full=True, css=True, title=None, fmt=False):
     return ('<?xml version="1.0" encoding="utf-8"?>\n<!DOCTYPE html>\n<html xmlns="http://www.w3.org/1999/xhtml"><head>'
             f'<meta charset="utf-8"/><title>{t}</title>' + (f"<style>{CSS}</style>" if css else "") +
             f"</head><body>\n{body}\n</body></html>")
+
+
+def _cell_css(c, t):
+    """Shading, lines, padding and vertical alignment of a cell as inline CSS (only what the file itself gave)."""
+    st = ""
+    if c.fill:
+        st += f"background-color:{c.fill};"
+    if c.borders is not None:
+        for k, nm in (("t", "top"), ("l", "left"), ("b", "bottom"), ("r", "right")):
+            spec = c.borders.get(k)
+            st += f"border-{nm}:{spec[0]:g}pt solid {spec[1]};" if spec else f"border-{nm}:none;"
+    elif t.borders is False:
+        st += "border:none;"
+    if c.pad:
+        st += "padding:" + " ".join(f"{(2.0 if v is None else v):g}pt" for v in c.pad) + ";"
+    if c.valign:
+        st += f"vertical-align:{'middle' if c.valign == 'center' else c.valign};"
+    return st
 
 
 # ------------------------------------------------------------------ plain text / Markdown

@@ -408,7 +408,8 @@ class _Docx:
         if lvl and text.strip():
             for r in runs:
                 r.b = r.i = False
-            out.append(Para(runs, "h", min(lvl, 6), fmt={k: v for k, v in extra_fmt.items() if k in ("bm", "bmruns")}))
+            out.append(Para(runs, "h", min(lvl, 6), fmt={**{k: v for k, v in self.para_fmt(ppr).items() if k in ("bdr", "shade")},
+                                                          **{k: v for k, v in extra_fmt.items() if k in ("bm", "bmruns")}}))
         elif is_li and text.strip():
             out.append(Para(runs, "li", min(ilvl, 5), ordered))
         elif text or not extra:
@@ -468,6 +469,23 @@ class _Docx:
         f = {}
         if ppr is None:
             return f
+        pb = ppr.find(W + "pBdr")
+        if pb is not None:                                   # lines above/below/beside the paragraph: (width pt, colour, gap pt)
+            bd = {}
+            for key, name in (("t", "top"), ("l", "left"), ("b", "bottom"), ("r", "right")):
+                e = pb.find(W + name)
+                if e is not None and (e.get(W + "val") or "nil") not in ("nil", "none"):
+                    col = (e.get(W + "color") or "000000").strip("#")
+                    try:
+                        bd[key] = (max(0.25, int(e.get(W + "sz") or 4) / 8.0), "#" + (col if re.fullmatch(r"[0-9a-fA-F]{6}", col) else "000000").lower(),
+                                   float(e.get(W + "space") or 0))
+                    except ValueError:
+                        pass
+            if bd:
+                f["bdr"] = bd
+        sd = ppr.find(W + "shd")
+        if sd is not None and re.fullmatch(r"[0-9a-fA-F]{6}", (sd.get(W + "fill") or "")) and (sd.get(W + "val") or "clear") != "nil":
+            f["shade"] = "#" + sd.get(W + "fill").lower()
         sp = ppr.find(W + "spacing")
         num = lambda v: int(v) if v is not None and re.fullmatch(r"-?\d+", v) else None      # noqa: E731
         if sp is not None:
@@ -496,23 +514,95 @@ class _Docx:
                 f["first"] = fl / 20
         return f
 
+    @staticmethod
+    def _side_borders(el):
+        """<w:tcBorders>/<w:tblBorders> -> {"t"|"l"|"b"|"r": (pt, "#rrggbb") | None}; None when the element gives nothing."""
+        if el is None:
+            return None
+        out = {}
+        for key, names in (("t", ("top",)), ("l", ("left", "start")), ("b", ("bottom",)), ("r", ("right", "end"))):
+            for n in names:
+                b = el.find(W + n)
+                if b is None:
+                    continue
+                v = b.get(W + "val") or ""
+                if v in ("nil", "none", ""):
+                    out[key] = None
+                else:
+                    try:
+                        sz = int(b.get(W + "sz") or 4) / 8.0
+                    except ValueError:
+                        sz = 0.5
+                    col = (b.get(W + "color") or "auto").strip("#")
+                    out[key] = (max(0.25, sz), "#" + col.lower() if re.fullmatch(r"[0-9a-fA-F]{6}", col) else "#000000")
+                break
+        return out or None
+
+    @staticmethod
+    def _margins(el):
+        if el is None:
+            return None
+        v = []
+        for n in ("top", "left", "bottom", "right"):
+            m = el.find(W + n)
+            try:
+                v.append(int(m.get(W + "w")) / 20.0 if m is not None else None)
+            except (TypeError, ValueError):
+                v.append(None)
+        return tuple(v) if any(x is not None for x in v) else None
+
     def table(self, tbl):
-        rows = []
+        rows, heights = [], []
         head, still = 0, True
+        tpr = tbl.find(W + "tblPr")
+        tb_borders = self._side_borders(tpr.find(W + "tblBorders") if tpr is not None else None)
+        tb_pad = self._margins(tpr.find(W + "tblCellMar") if tpr is not None else None)
+        ind = tpr.find(W + "tblInd") if tpr is not None else None
+        left = 0.0
+        if ind is not None and (ind.get(W + "type") or "dxa") == "dxa":
+            try:
+                left = int(ind.get(W + "w")) / 20.0
+            except (TypeError, ValueError):
+                left = 0.0
+        grid = []
+        for gc in (tbl.find(W + "tblGrid") if tbl.find(W + "tblGrid") is not None else []):
+            try:
+                grid.append(int(gc.get(W + "w")) / 20.0)
+            except (TypeError, ValueError):
+                grid.append(0.0)
         for tr in tbl.findall(W + "tr"):
             trp = tr.find(W + "trPr")
             if still and trp is not None and trp.find(W + "tblHeader") is not None:
                 head += 1
             else:
                 still = False
+            hv = 0.0
+            if trp is not None and trp.find(W + "trHeight") is not None:
+                try:
+                    hv = int(trp.find(W + "trHeight").get(W + "val")) / 20.0
+                except (TypeError, ValueError):
+                    hv = 0.0
             cells = []
             for tc in tr.findall(W + "tc"):
                 pr = tc.find(W + "tcPr")
-                span = 1
+                span, fill, valign, vm, cb, cp = 1, "", "", "", None, None
                 if pr is not None:
                     gs = pr.find(W + "gridSpan")
                     if gs is not None and (gs.get(W + "val") or "").isdigit():
                         span = max(1, int(gs.get(W + "val")))
+                    sh = pr.find(W + "shd")
+                    if sh is not None:
+                        f = (sh.get(W + "fill") or "").strip("#")
+                        if re.fullmatch(r"[0-9a-fA-F]{6}", f) and (sh.get(W + "val") or "clear") != "nil":
+                            fill = "#" + f.lower()
+                    va = pr.find(W + "vAlign")
+                    if va is not None and va.get(W + "val") in ("center", "bottom"):
+                        valign = va.get(W + "val")
+                    vme = pr.find(W + "vMerge")
+                    if vme is not None:
+                        vm = "restart" if vme.get(W + "val") == "restart" else "cont"
+                    cb = self._side_borders(pr.find(W + "tcBorders"))
+                    cp = self._margins(pr.find(W + "tcMar"))
                 blocks = []
                 self.depth = getattr(self, "depth", 0) + 1
                 try:
@@ -522,14 +612,46 @@ class _Docx:
                 blocks = [b for b in blocks if not isinstance(b, Rule)]
                 while len(blocks) > 1 and isinstance(blocks[-1], Para) and not blocks[-1].text.strip():
                     blocks.pop()
-                cells.append(Cell(blocks, span))
+                cell = Cell(blocks, span, fill=fill, valign=valign, borders=cb, pad=cp)
+                cell.vmerge = vm == "cont"
+                cell._vm = vm                                     # (resolved into rowspan below)
+                cells.append(cell)
             if cells:
                 rows.append(cells)
+                heights.append(hv)
         if rows:
+            # a merged column: the first cell spans the rows that continue it
+            starts = {}
+            for ri, r in enumerate(rows):
+                col = 0
+                for c in r:
+                    if c._vm == "restart":
+                        starts[col] = c
+                    elif c._vm == "cont" and col in starts:
+                        starts[col].rowspan += 1
+                    else:
+                        starts.pop(col, None)
+                    col += c.colspan
+            for r in rows:
+                for c in r:
+                    del c._vm
+            ncols = max(sum(c.colspan for c in r) for r in rows)
             if all(c.text for c in rows[0]) and len(rows) > 1:
                 for c in rows[0]:
                     c.header = True
-            return Table(rows, head=min(head, len(rows) - 1))
+            t = Table(rows, head=min(head, len(rows) - 1), left=left)
+            if len(grid) == ncols and all(g > 0 for g in grid):
+                t.widths = grid
+            if any(heights):
+                t.heights = heights
+            if tb_borders is not None and all(tb_borders.get(k) is None for k in "tlbr") and len(tb_borders) == 4:
+                t.borders = False                                 # the table itself draws no lines (cells may still)
+            base = tb_pad or (0.0, 5.4, 0.0, 5.4)                       # Word's default cell margins
+            for r in rows:
+                for c in r:
+                    if c.pad is not None or tb_pad:
+                        c.pad = tuple(a if a is not None else b for a, b in zip(c.pad or (None,) * 4, base))
+            return t
 
     def body(self, el, out, depth=0):
         if depth > 60:
@@ -585,7 +707,7 @@ def _hf_para(p):
     ppr = p.find(W + "pPr")
     jc = ppr.find(W + "jc") if ppr is not None else None
     align = {"center": "center", "right": "right", "end": "right", "both": "justify"}.get(jc.get(W + "val") if jc is not None else "", "")
-    runs, field = [], ""
+    runs, field, made = [], "", False
     inside = {id(r) for f in p.iter(W + "fldSimple") for r in f.iter(W + "r")}
     for el in p.iter():
         if el.tag == W + "fldSimple":
@@ -600,7 +722,12 @@ def _hf_para(p):
             fc = el.find(W + "fldChar")
             it = el.find(W + "instrText")
             if fc is not None:
-                field = ""
+                kind = fc.get(W + "fldCharType")
+                if kind == "end" and field and not made:           # a field with no stored result still shows its value
+                    st = _Docx._run_basic(None, el.find(W + "rPr"))
+                    runs.append(Run("1", field=field, **{k: v for k, v in st.items() if k in ("b", "i", "u", "caps")}))
+                if kind in ("begin", "end"):
+                    field, made = "", False
                 continue
             if it is not None:
                 ins = (it.text or "").strip().upper()
@@ -608,6 +735,7 @@ def _hf_para(p):
                 continue
             t = "".join(("\t" if x.tag == W + "tab" else (x.text or "")) for x in el if x.tag in (W + "t", W + "tab"))
             if t:
+                made = made or bool(field)
                 st = _Docx._run_basic(None, el.find(W + "rPr"))
                 runs.append(Run(clean(t), field=field, **{k: v for k, v in st.items() if k in ("b", "i", "u", "caps")}))
     return Para(runs or [Run("")], "p", 1, False, align)

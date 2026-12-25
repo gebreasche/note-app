@@ -5,11 +5,12 @@ hand: a grey desk, white sheets with their edges, the margins, and the header an
 The text itself is still one QTextDocument, so typing, selecting, undo, find and the saved files work as before. Mouse positions are
 converted from the sheets back to the continuous document, and the scroll bar counts the sheets (not the document).
 """
+import json
 import bisect
 import copy
 
 from PySide6.QtCore import QPoint, QPointF, QRectF, QSizeF, Qt, QTimer, Signal
-from PySide6.QtGui import (QAbstractTextDocumentLayout, QColor, QFont, QKeyEvent, QKeySequence, QMouseEvent, QPainter, QPalette, QTextCharFormat, QTextCursor,
+from PySide6.QtGui import (QAbstractTextDocumentLayout, QColor, QFont, QKeyEvent, QKeySequence, QMouseEvent, QPainter, QPalette, QPen, QTextCharFormat, QTextCursor,
                            QTextDocument, QTextFormat)
 from PySide6.QtWidgets import QScrollBar, QTextEdit, QToolTip
 
@@ -108,6 +109,25 @@ def collect_lines(doc):
         n_block += 1
         b = b.next()
     return lines, forced
+
+
+def collect_deco(doc):
+    """Paragraphs with lines or shading from their file: (top, bottom, left, right, bdr, shade) in document pixels."""
+    out = []
+    lay = doc.documentLayout()
+    b = doc.begin()
+    while b.isValid():
+        f = b.blockFormat()
+        if f.hasProperty(eb.REFFMT) and QTextCursor(b).currentTable() is None:
+            try:
+                refs = json.loads(f.property(eb.REFFMT))
+            except ValueError:
+                refs = {}
+            if refs.get("bdr") or refs.get("shade"):
+                r = lay.blockBoundingRect(b)
+                out.append((r.top(), r.bottom(), f.leftMargin(), f.rightMargin(), refs.get("bdr") or {}, refs.get("shade") or ""))
+        b = b.next()
+    return out
 
 
 def collect_tables(doc):
@@ -348,6 +368,7 @@ class PageEdit(QTextEdit):
         self._hf_cache = {}
         self._notes = []
         self._ends = []
+        self._deco = []
         self._real_h = 0.0
         self.double_hook = None          # function(text position) -> True when a double-click was handled (opens equations, charts)
         self.geez_table = ""             # an old Ethiopic keyboard layout (a legacy_geez table) to type with; "" = off
@@ -419,6 +440,7 @@ class PageEdit(QTextEdit):
         self._notes = collect_notes(doc, self.geo.tw)
         self._ends = collect_endnotes(doc, self.geo.tw)
         self._real_h = doc.size().height()
+        self._deco = collect_deco(doc)
         heads = []
         starts, self._doc_h = paginate(doc, self.geo.th, self._notes, heads, self._ends)
         changed = starts != self.geo.starts or heads != self.geo.heads
@@ -558,7 +580,9 @@ class PageEdit(QTextEdit):
             p.setClipRect(QRectF(g.ml, top + g.mt + hh, g.tw, span))
             p.translate(g.ml, top + g.mt + hh - y0)
             ctx.clip = QRectF(0, y0, g.tw, span)
+            self._paint_deco(p, y0, y0 + span, True)
             lay.draw(p, ctx)
+            self._paint_deco(p, y0, y0 + span, False)
             p.restore()
             if hh > 0:                                   # the table's header rows again, above the rows that continue here
                 _h, y_from, y_to = g.heads[i]
@@ -587,6 +611,30 @@ class PageEdit(QTextEdit):
                     p.restore()
         p.restore()
         p.end()
+
+    def _paint_deco(self, p, y0, y1, under):
+        """Shading behind a paragraph (before the text is drawn) and its lines (after)."""
+        for top, bot, lm, rm, bdr, shade in self._deco:
+            if bot < y0 or top > y1:
+                continue
+            x0, x1 = lm, self.geo.tw - rm
+            if under:
+                if shade:
+                    p.fillRect(QRectF(x0, top, x1 - x0, bot - top), QColor(shade))
+                continue
+            for k, ln in bdr.items():
+                pen = QPen(QColor(ln[1]))
+                pen.setWidthF(max(0.8, ln[0] * PX))
+                p.setPen(pen)
+                gap = ln[2] * PX if len(ln) > 2 else 0.0
+                if k == "t":
+                    p.drawLine(QPointF(x0, top - gap / 2), QPointF(x1, top - gap / 2))
+                elif k == "b":
+                    p.drawLine(QPointF(x0, bot - 1 + gap / 2), QPointF(x1, bot - 1 + gap / 2))
+                elif k == "l":
+                    p.drawLine(QPointF(x0, top), QPointF(x0, bot))
+                elif k == "r":
+                    p.drawLine(QPointF(x1, top), QPointF(x1, bot))
 
     def _paint_endnotes(self, p, shift, y0, y1):
         """The endnotes list after the end of the text (shift = sheet y of document y 0 for this page)."""

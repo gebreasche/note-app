@@ -34,6 +34,7 @@ class _Ctx:
         self.point = []               # comments without an end: apply to the next text
         self.regions = {}             # tracked changes: id -> (kind, author, date, deleted text)
         self.cur_rev = {}             # changed regions that are open right now: id -> rev string
+        self.tstyle = {}              # table / column / row / cell style name -> its properties
 
     def q(self, name):
         p, l = name.split(":")
@@ -43,10 +44,105 @@ class _Ctx:
         return el.get(self.q(name))
 
 
+def _load_page(ctx, sroot, doc):
+    """Page size, margins, header and footer of the first master page."""
+    q = ctx.q
+    mp = next(iter(sroot.iter(q("style:master-page"))), None)
+    if mp is None:
+        return
+    lay = ctx.at(mp, "style:page-layout-name")
+    for pl in list(sroot.iter(q("style:page-layout"))):
+        if ctx.at(pl, "style:name") != lay:
+            continue
+        pr = pl.find(q("style:page-layout-properties"))
+        if pr is None:
+            break
+        w, h = _len_pt(ctx.at(pr, "fo:page-width")), _len_pt(ctx.at(pr, "fo:page-height"))
+        if w and h:
+            pg = {"w": w, "h": h}
+            for key, attr in (("ml", "fo:margin-left"), ("mr", "fo:margin-right"), ("mt", "fo:margin-top"), ("mb", "fo:margin-bottom")):
+                v = _len_pt(ctx.at(pr, attr))
+                if v is not None:
+                    pg[key] = v
+            hf = pl.find(q("style:header-style") + "/" + q("style:header-footer-properties"))
+            ff = pl.find(q("style:footer-style") + "/" + q("style:header-footer-properties"))
+            if mp.find(q("style:header")) is not None and hf is not None:
+                pg["mt"] = pg.get("mt", 56.7) + (_len_pt(ctx.at(hf, "fo:min-height")) or 0.0)
+            if mp.find(q("style:footer")) is not None and ff is not None:
+                pg["mb"] = pg.get("mb", 56.7) + (_len_pt(ctx.at(ff, "fo:min-height")) or 0.0)
+            doc.page = pg
+        break
+    for tag, attr in (("style:header", "header"), ("style:footer", "footer")):
+        el = mp.find(q(tag))
+        paras = []
+        if el is not None:
+            for p in el:
+                if p.tag in (q("text:p"), q("text:h")):
+                    paras.append(_para_of(ctx, p))
+        if any(x.text.strip() or any(r.field for r in x.runs) for x in paras):
+            setattr(doc, attr, paras)
+
+
+def _len_pt(v):
+    """'2.5cm' / '12pt' / '0.1in' / '3mm' / '4px' -> points (None when it is not a length)."""
+    m = re.fullmatch(r"\s*(-?[\d.]+)\s*(pt|cm|mm|in|px)?\s*", v or "")
+    if not m:
+        return None
+    n = float(m.group(1))
+    return n * {"pt": 1.0, "cm": 72 / 2.54, "mm": 72 / 25.4, "in": 72.0, "px": 0.75, None: 1.0}[m.group(2)]
+
+
+def _line_of(v):
+    """fo:border-* value 'w style #rrggbb' -> (pt, '#rrggbb') or None for no line."""
+    if not v or v.strip() == "none" or "none" in v.split():
+        return None
+    parts = v.split()
+    w = next((_len_pt(x) for x in parts if _len_pt(x) is not None), 0.75)
+    col = next((x.lower() for x in parts if re.fullmatch(r"#[0-9a-fA-F]{6}", x)), "#000000")
+    return (max(0.25, w), col)
+
+
 def _load_styles(ctx, root):
     q = ctx.q
     for st in root.iter(q("style:style")):
+        fam = ctx.at(st, "style:family")
+        nm = ctx.at(st, "style:name")
+        if fam == "table-cell":
+            tc = st.find(q("style:table-cell-properties"))
+            if tc is None:
+                continue
+            d = {"fill": "", "borders": None, "pad": None, "valign": ""}
+            bg = ctx.at(tc, "fo:background-color") or ""
+            d["fill"] = bg.lower() if re.fullmatch(r"#[0-9a-fA-F]{6}", bg) else ""
+            allb = ctx.at(tc, "fo:border")
+            sides = {k: ctx.at(tc, f"fo:border-{n}") for k, n in (("t", "top"), ("l", "left"), ("b", "bottom"), ("r", "right"))}
+            if allb is not None or any(v is not None for v in sides.values()):
+                d["borders"] = {k: _line_of(v if v is not None else allb) for k, v in sides.items()}
+            pad = ctx.at(tc, "fo:padding")
+            ps = [_len_pt(ctx.at(tc, f"fo:padding-{n}") or pad) for n in ("top", "left", "bottom", "right")]
+            if any(x is not None for x in ps):
+                d["pad"] = tuple(0.0 if x is None else x for x in ps)
+            va = ctx.at(tc, "style:vertical-align") or ""
+            d["valign"] = {"middle": "center", "bottom": "bottom"}.get(va, "")
+            ctx.tstyle[nm] = d
+        elif fam == "table-column":
+            c = st.find(q("style:table-column-properties"))
+            w = _len_pt(ctx.at(c, "style:column-width")) if c is not None else None
+            if w:
+                ctx.tstyle[nm] = {"w": w}
+        elif fam == "table-row":
+            c = st.find(q("style:table-row-properties"))
+            h = _len_pt(ctx.at(c, "style:min-row-height") or ctx.at(c, "style:row-height")) if c is not None else None
+            if h:
+                ctx.tstyle[nm] = {"h": h}
+        elif fam == "table":
+            c = st.find(q("style:table-properties"))
+            if c is not None:
+                ctx.tstyle[nm] = {"left": _len_pt(ctx.at(c, "fo:margin-left")) or 0.0}
+    for st in root.iter(q("style:style")):
         name = ctx.at(st, "style:name")
+        if (ctx.at(st, "style:family") or "").startswith("table"):      # table styles are kept apart (ctx.tstyle): the names can repeat
+            continue
         tp = st.find(q("style:text-properties"))
         d = {"parent": ctx.at(st, "style:parent-style-name"), "b": False, "i": False, "u": False, "s": False, "sup": False,
              "sub": False, "color": "", "size": 0.0, "font": "", "hl": ""}
@@ -71,6 +167,29 @@ def _load_styles(ctx, root):
                 d["sub"] = True
         pp = st.find(q("style:paragraph-properties"))
         d["align"] = (ctx.at(pp, "fo:text-align") if pp is not None else "") or ""
+        fm = {}
+        if pp is not None:
+            for key, attr in (("before", "fo:margin-top"), ("after", "fo:margin-bottom"), ("left", "fo:margin-left"),
+                              ("right", "fo:margin-right"), ("first", "fo:text-indent")):
+                v = _len_pt(ctx.at(pp, attr))
+                if v is not None and (v or key in ("before", "after")):
+                    fm[key] = v
+            lh = ctx.at(pp, "fo:line-height") or ""
+            if lh.endswith("%") and lh[:-1].replace(".", "").isdigit() and abs(float(lh[:-1]) - 100) > 3:
+                fm["line"] = round(float(lh[:-1]) / 100, 2)
+            elif _len_pt(lh) and not lh.endswith("%"):
+                fm["exact"] = _len_pt(lh)
+            bd = {}
+            for k, n in (("t", "top"), ("l", "left"), ("b", "bottom"), ("r", "right")):
+                ln = _line_of(ctx.at(pp, f"fo:border-{n}") or ctx.at(pp, "fo:border"))
+                if ln:
+                    bd[k] = ln + (_len_pt(ctx.at(pp, f"fo:padding-{n}") or ctx.at(pp, "fo:padding")) or 0.0,)
+            if bd:
+                fm["bdr"] = bd
+            bg = ctx.at(pp, "fo:background-color") or ""
+            if re.fullmatch(r"#[0-9a-fA-F]{6}", bg):
+                fm["shade"] = bg.lower()
+        d["fmt"] = fm
         ctx.styles[name] = d
     for ls in root.iter(q("text:list-style")):
         name = ctx.at(ls, "text:name") or ctx.at(ls, "style:name")
@@ -172,6 +291,8 @@ def _inline(ctx, el, runs, base, link=""):
                 ctx.fn_n = getattr(ctx, "fn_n", 0) + 1
                 mark = str(ctx.fn_n)
             runs.append(Run(mark, sup=True, foot=text or "(note)", fend=end, size=base.get("size", 0.0)))
+        elif t in (q("text:page-number"), q("text:page-count")):
+            runs.append(Run("1", field="PAGE" if t == q("text:page-number") else "NUMPAGES", link=link, **dict(base, rev=base.get("rev", ""))))
         elif t == q("text:change-start"):
             r = ctx.regions.get(ctx.at(ch, "text:change-id") or "")
             if r and r[0] == "ins" and _keep_revisions():
@@ -231,7 +352,7 @@ def _para_of(ctx, el, kind=None, level=1, ordered=False):
         for r in runs:
             r.b = r.i = False
             r.size = 0.0
-        return Para(runs, "h", min(max(lv, 1), 6))
+        return Para(runs, "h", min(max(lv, 1), 6), fmt=_para_fmt(ctx, sname, heading=True))
     lv = _heading_from_style(ctx, sname)
     text = "".join(r.text for r in runs)
     if lv and text.strip():
@@ -240,7 +361,15 @@ def _para_of(ctx, el, kind=None, level=1, ordered=False):
         return Para(runs, "h", min(lv, 6))
     al = ctx.styles.get(sname, {}).get("align", "")
     al = {"center": "center", "end": "right", "right": "right", "justify": "justify"}.get(al, "")
-    return Para(runs, kind or "p", level, ordered, al)
+    return Para(runs, kind or "p", level, ordered, al, fmt=_para_fmt(ctx, sname))
+
+
+def _para_fmt(ctx, sname, heading=False):
+    """Spacing, indents, lines and shading written in the paragraph's own style."""
+    fm = dict(ctx.styles.get(sname, {}).get("fmt") or {})
+    if heading:
+        fm = {k: v for k, v in fm.items() if k in ("bdr", "shade", "before", "after")}
+    return fm
 
 
 def _images(ctx, el, out):
@@ -280,6 +409,41 @@ def _list(ctx, el, out, depth=0, style=None):
                 _list(ctx, ch, out, depth + 1, style)
 
 
+def _resolve_merges(rows):
+    """Covered cells to the right of a wide cell are dropped; those below a tall cell become one placeholder (`vmerge`) of that width."""
+    active = {}                                   # column -> [span, rows still covered]
+    out = []
+    for r in rows:
+        new, col, hskip, i = [], 0, 0, 0
+        while i < len(r):
+            c = r[i]
+            if getattr(c, "covered", False):
+                if hskip > 0:
+                    hskip -= 1
+                    i += 1
+                    continue
+                a = active.get(col)
+                span = a[0] if a else 1
+                ph = Cell([Para([Run("")])], span)
+                ph.vmerge = True
+                new.append(ph)
+                col += span
+                i += span
+                if a:
+                    a[1] -= 1
+                    if a[1] <= 0:
+                        del active[col - span]
+                continue
+            hskip = c.colspan - 1
+            if c.rowspan > 1:
+                active[col] = [c.colspan, c.rowspan - 1]
+            new.append(c)
+            col += c.colspan
+            i += 1
+        out.append(new)
+    return out
+
+
 def _table(ctx, el, out, sheet=False):
     q = ctx.q
     rows = []
@@ -305,6 +469,11 @@ def _table(ctx, el, out, sheet=False):
                     crep = ctx.at(c, "table:number-columns-repeated")
                     crep = min(int(crep), MAX_REPEAT) if crep and crep.isdigit() else 1
                     if c.tag == q("table:covered-table-cell"):
+                        if not sheet:                                  # covered by a merged cell: sorted out once the rows are known
+                            for _ in range(crep):
+                                ph = Cell([Para([Run("")])])
+                                ph.covered = True
+                                cells.append(ph)
                         continue
                     span = ctx.at(c, "table:number-columns-spanned")
                     span = int(span) if span and span.isdigit() else 1
@@ -321,8 +490,14 @@ def _table(ctx, el, out, sheet=False):
                             _table(ctx, p, blocks)
                     if not sheet:
                         _images(ctx, c, blocks)
+                    cst = ctx.tstyle.get(ctx.at(c, "table:style-name") or "", {}) if not sheet else {}
+                    rsp = ctx.at(c, "table:number-rows-spanned")
                     for _ in range(crep):
-                        cells.append(Cell(blocks or [Para([Run("")])], span))
+                        cell = Cell(blocks or [Para([Run("")])], span, fill=cst.get("fill", ""), valign=cst.get("valign", ""),
+                                    borders=cst.get("borders"), pad=cst.get("pad"))
+                        if rsp and rsp.isdigit() and int(rsp) > 1:
+                            cell.rowspan = int(rsp)
+                        cells.append(cell)
                 if sheet:
                     cells = cells[:200]
                 if cells:
@@ -333,6 +508,8 @@ def _table(ctx, el, out, sheet=False):
                     return
 
     walk(el)
+    if not sheet:
+        rows = _resolve_merges(rows)
     if sheet:
         while rows and not any(c.text for c in rows[-1]):
             rows.pop()
@@ -343,7 +520,26 @@ def _table(ctx, el, out, sheet=False):
         if len(rows) > 1 and all(c.text for c in rows[0]):
             for c in rows[0]:
                 c.header = True
-        out.append(Table(rows, head=min(head[0], len(rows) - 1) if not sheet else 0))
+        t = Table(rows, head=min(head[0], len(rows) - 1) if not sheet else 0)
+        if not sheet:
+            cols = []
+            for ch in el.iter(q("table:table-column")):
+                w = ctx.tstyle.get(ctx.at(ch, "table:style-name") or "", {}).get("w")
+                rep = ctx.at(ch, "table:number-columns-repeated")
+                cols += [w or 0.0] * (min(int(rep), MAX_REPEAT) if rep and rep.isdigit() else 1)
+            ncols = max((sum(c.colspan for c in r) for r in rows), default=0)
+            if len(cols) == ncols and all(cols):
+                t.widths = cols
+            ts = ctx.tstyle.get(ctx.at(el, "table:style-name") or "", {})
+            t.left = ts.get("left", 0.0) or 0.0
+            hs = []
+            for tr in el.iter(q("table:table-row")):
+                h = ctx.tstyle.get(ctx.at(tr, "table:style-name") or "", {}).get("h", 0.0)
+                rep = ctx.at(tr, "table:number-rows-repeated")
+                hs += [h] * (min(int(rep), MAX_REPEAT) if rep and rep.isdigit() else 1)
+            if len(hs) == len(rows) and any(hs):
+                t.heights = hs
+        out.append(t)
     return rows
 
 
@@ -400,11 +596,13 @@ def read_odf(path):
         ctx.end_names.add(e.get("{%s}name" % ns["office"]) or "")
     _load_styles(ctx, root)
     _load_changes(ctx, root)
+    sroot = None
     if "styles.xml" in names:
         try:
-            _load_styles(ctx, ET.fromstring(z.read("styles.xml")))
+            sroot = ET.fromstring(z.read("styles.xml"))
+            _load_styles(ctx, sroot)
         except ET.ParseError:
-            pass
+            sroot = None
     q = ctx.q
     body = root.find(q("office:body"))
     doc = Doc()
@@ -412,6 +610,11 @@ def read_odf(path):
         body = root
         inner = root.find(q("office:body"))
         body = inner if inner is not None else root
+    if sroot is not None:
+        try:
+            _load_page(ctx, sroot, doc)
+        except Exception:                                  # a page setup we can't read must never stop the text from opening
+            pass
     if "meta.xml" in names:
         try:
             m = ET.fromstring(z.read("meta.xml"))
