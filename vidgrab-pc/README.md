@@ -221,6 +221,7 @@ a table's header row is not repeated on the next sheet yet.
 
 ## Editor: references
 The Editor toolbar has a **References ▾** menu:
+- **Tracked changes in ODT**: insertions and deletions are read from and written to OpenDocument files (author and date kept) as well as DOCX. Deleted text is stored without its character formatting in ODT.
 - **Repeat header rows**: a table's first rows can repeat at the top of every page it runs onto (*Table tools ▾ → Repeat header row…*). The page view shows the repeated rows above the continuing ones and keeps room for them; DOCX (`w:tblHeader`) and ODT (`table:table-header-rows`) read and write the setting.
 - **Footnote / endnote**: a superscript number in the text; footnotes are shown at the foot of the page they belong to (the page view reserves room for them, like Word), endnotes are numbered i, ii, iii, listed under an *Endnotes* heading after the last paragraph in the page view (on extra pages when needed), and saved as real endnotes in DOCX and ODT. *Edit note here…* changes the text.
 - **Table of contents** (heading levels 1–9) and **Table of figures** with dot leaders and page numbers; **Caption** (Figure 1, Table 2 … numbered automatically); **Cross-reference** to a heading or caption, as its text or its page number (Ctrl+click jumps to it).

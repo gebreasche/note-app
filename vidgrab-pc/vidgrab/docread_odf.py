@@ -32,6 +32,8 @@ class _Ctx:
         self.end_names = set()        # names of office:annotation-end elements
         self.open_notes = {}          # name -> comment text, while its range is open
         self.point = []               # comments without an end: apply to the next text
+        self.regions = {}             # tracked changes: id -> (kind, author, date, deleted text)
+        self.cur_rev = {}             # changed regions that are open right now: id -> rev string
 
     def q(self, name):
         p, l = name.split(":")
@@ -108,6 +110,29 @@ def _heading_from_style(ctx, name):
     return 0
 
 
+def _keep_revisions():
+    from . import docread_ooxml
+    return docread_ooxml.KEEP_REVISIONS
+
+
+def _load_changes(ctx, root):
+    q = ctx.q
+    for reg in root.iter(q("text:changed-region")):
+        rid = ctx.at(reg, "text:id") or ""
+        for kind, tag in (("ins", "text:insertion"), ("del", "text:deletion")):
+            el = reg.find(q(tag))
+            if el is None:
+                continue
+            info = el.find(q("office:change-info"))
+            author = date = ""
+            if info is not None:
+                a, d = info.find(q("dc:creator")), info.find(q("dc:date"))
+                author = (a.text or "") if a is not None else ""
+                date = (d.text or "") if d is not None else ""
+            text = "\n".join("".join(p.itertext()) for p in el.iter(q("text:p"))) if kind == "del" else ""
+            ctx.regions[rid] = (kind, author, date, text)
+
+
 def _inline(ctx, el, runs, base, link=""):
     q = ctx.q
     if el.text:
@@ -117,7 +142,7 @@ def _inline(ctx, el, runs, base, link=""):
         if t == q("text:span"):
             st = dict(base)
             sd = _style(ctx, ctx.at(ch, "text:style-name"))
-            for k in st:
+            for k in sd:
                 st[k] = (sd[k] or st[k]) if k in ("color", "size", "font", "hl") else (st[k] or sd[k])
             _inline(ctx, ch, runs, st, link)
         elif t == q("text:a"):
@@ -147,6 +172,18 @@ def _inline(ctx, el, runs, base, link=""):
                 ctx.fn_n = getattr(ctx, "fn_n", 0) + 1
                 mark = str(ctx.fn_n)
             runs.append(Run(mark, sup=True, foot=text or "(note)", fend=end, size=base.get("size", 0.0)))
+        elif t == q("text:change-start"):
+            r = ctx.regions.get(ctx.at(ch, "text:change-id") or "")
+            if r and r[0] == "ins" and _keep_revisions():
+                ctx.cur_rev[ctx.at(ch, "text:change-id")] = f"ins|{r[1]}|{r[2]}"
+                base["rev"] = next(reversed(ctx.cur_rev.values()))
+        elif t == q("text:change-end"):
+            ctx.cur_rev.pop(ctx.at(ch, "text:change-id") or "", None)
+            base["rev"] = next(reversed(ctx.cur_rev.values())) if ctx.cur_rev else ""
+        elif t == q("text:change"):
+            r = ctx.regions.get(ctx.at(ch, "text:change-id") or "")
+            if r and r[0] == "del" and r[3] and _keep_revisions():
+                runs.append(Run(r[3], link=link, **dict(base, rev=f"del|{r[1]}|{r[2]}")))
         elif t in (q("text:bookmark"), q("text:sequence-decls"), q("svg:desc"), q("svg:title")):
             pass
         else:
@@ -182,7 +219,10 @@ def _para_of(ctx, el, kind=None, level=1, ordered=False):
     q = ctx.q
     sname = ctx.at(el, "text:style-name")
     runs = []
-    _inline(ctx, el, runs, _style(ctx, sname))
+    base0 = _style(ctx, sname)
+    if ctx.cur_rev:                                    # a tracked insertion that began in an earlier paragraph
+        base0 = dict(base0, rev=next(reversed(ctx.cur_rev.values())))
+    _inline(ctx, el, runs, base0)
     runs = _resolve_notes(ctx, runs)
     runs = merge_runs(runs)
     if el.tag == q("text:h"):
@@ -359,6 +399,7 @@ def read_odf(path):
     for e in root.iter("{%s}annotation-end" % ns["office"]):
         ctx.end_names.add(e.get("{%s}name" % ns["office"]) or "")
     _load_styles(ctx, root)
+    _load_changes(ctx, root)
     if "styles.xml" in names:
         try:
             _load_styles(ctx, ET.fromstring(z.read("styles.xml")))

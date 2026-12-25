@@ -27,6 +27,7 @@ class _Builder:
         self.pstyle_xml = []
         self.media = []             # (name, bytes, mime)
         self.ordered_lists = 0
+        self.changes = []           # tracked-change regions, written ahead of the text
         self.list_names = []        # one numbered-list style per separate ordered list (so numbering restarts)
         self.ncomments = 0
         self.author = ""
@@ -95,10 +96,25 @@ class _Builder:
                                f'<style:paragraph-properties{props}/></style:style>')
         return name
 
+    def _change(self, rev, body, text):
+        """Mark a run as a tracked insertion, or replace it with a marker for a tracked deletion."""
+        kind, _s, rest = rev.partition("|")
+        author, _s, date = rest.partition("|")
+        cid = f"ct{len(self.changes) + 1}"
+        info = (f"<office:change-info><dc:creator>{escape(author or 'Author')}</dc:creator>"
+                f"<dc:date>{escape((date or '2000-01-01T00:00:00Z').rstrip('Z'))}</dc:date></office:change-info>")
+        if kind == "del":
+            paras = "".join(f"<text:p>{escape(x)}</text:p>" for x in text.split("\n"))
+            self.changes.append(f'<text:changed-region text:id="{cid}"><text:deletion>{info}{paras}</text:deletion></text:changed-region>')
+            return f'<text:change text:change-id="{cid}"/>'
+        self.changes.append(f'<text:changed-region text:id="{cid}"><text:insertion>{info}</text:insertion></text:changed-region>')
+        return f'<text:change-start text:change-id="{cid}"/>{body}<text:change-end text:change-id="{cid}"/>'
+
     # ---------------------------------------------------------- inline
     def runs(self, runs):
         out = []
         open_note = None
+        after_marker = False
         for r in merge_runs(runs):
             t = _BAD.sub("", r.text)
             if not t:
@@ -129,12 +145,18 @@ class _Builder:
                 elif p:
                     body += escape(p)
             if ETHIOPIC.search(t) and not r.font:
-                r = Run(r.text, r.b, r.i, r.u, r.s, r.sup, r.sub, r.link, r.color, r.size, "Nyala", r.hl, r.note, caps=r.caps)
+                r = Run(r.text, r.b, r.i, r.u, r.s, r.sup, r.sub, r.link, r.color, r.size, "Nyala", r.hl, r.note, caps=r.caps, rev=r.rev)
             st = self.run_style(r)
             if st:
                 body = f'<text:span text:style-name="{st}">{body}</text:span>'
             if r.link and re.match(r"(https?:|mailto:|#)", r.link):
                 body = f'<text:a xlink:type="simple" xlink:href={quoteattr(r.link)}>{body}</text:a>'
+            if after_marker and body.startswith(" "):     # a space right after a change marker would be dropped by the reader
+                body = "<text:s/>" + body[1:]
+            after_marker = False
+            if r.rev:
+                body = self._change(r.rev, body, t)
+                after_marker = True
             out.append(body)
         if open_note is not None:
             out.append(f'<office:annotation-end office:name="c{open_note[1]}"/>')
@@ -353,6 +375,7 @@ def write_odt(doc, out, progress=None):
     content = ('<?xml version="1.0" encoding="UTF-8"?>\n<office:document-content ' + NS + ' office:version="1.2">'
                '<office:font-face-decls><style:font-face style:name="Nyala" svg:font-family="Nyala"/></office:font-face-decls>'
                f'<office:automatic-styles>{auto}</office:automatic-styles><office:body><office:text>'
+               + ('<text:tracked-changes text:track-changes="true">' + "".join(b.changes) + "</text:tracked-changes>" if b.changes else "")
                + "".join(body) + "</office:text></office:body></office:document-content>")
     # list styles live in the styles file so every list can refer to them
     styles = STYLES.replace("</office:styles>", _list_styles(b.list_names) + "</office:styles>")
