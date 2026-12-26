@@ -4,7 +4,7 @@ import zipfile
 from test_editor import app          # noqa: F401
 from vidgrab import editor_bridge as eb
 from vidgrab.docmodel import Cell, Doc, Para, Run, Table, to_html
-from vidgrab.docread import read_document
+from vidgrab.docread import read_any, read_document
 from vidgrab.docwrite import write_docx, write_epub, write_odt, write_rtf
 
 
@@ -31,10 +31,10 @@ def _tables(d):
     return [b for b in d.blocks if isinstance(b, Table)]
 
 
-def _check(d, table_lines=True):
+def _check(d, table_lines=True, spans=True):
     t1, t2 = _tables(d)
     c = t1.rows[0][0]
-    assert c.fill == "#1f3864" and c.valign == "center" and c.colspan == 2
+    assert c.fill == "#1f3864" and c.valign == "center" and (c.colspan == 2 or not spans)
     assert c.borders and all(v is None for v in c.borders.values())
     assert c.pad and abs(c.pad[1] - 10.0) < 0.2
     assert t1.widths and abs(sum(t1.widths) - 300.0) < 1.0
@@ -97,3 +97,29 @@ def test_footer_field_without_stored_result(tmp_path):
             z.writestr(n, b)
     d = read_document(str(p))
     assert any(r.field == "PAGE" for pp in d.footer for r in pp.runs)
+
+
+def test_rtf_reader_round_trip(tmp_path):
+    write_rtf(_doc(), str(tmp_path / "t.rtf"))
+    d = read_any(str(tmp_path / "t.rtf"))
+    _check(d, False, spans=False)      # (RTF has no column grid: a lone full-width row cannot show its split)
+    assert any(r.field == "PAGE" for p in d.footer for r in p.runs)
+
+
+def test_epub_reader_round_trip(tmp_path):
+    write_epub(_doc(), str(tmp_path / "t.epub"))
+    d = read_any(str(tmp_path / "t.epub"))
+    ts = _tables(d)
+    assert ts[0].rows[0][0].fill == "#1f3864"
+    assert any(c.rowspan == 2 for row in ts[1].rows for c in row)
+    assert ts[0].widths and abs(sum(ts[0].widths) - 300.0) < 2.0
+    assert d.blocks[0].fmt.get("bdr", {}).get("b")
+
+
+def test_header_footer_run_styles_survive(tmp_path):
+    d = _doc()
+    d.footer = [Para([Run("Page ", color="#c55a11", size=8.0, b=True), Run("1", field="PAGE", color="#c55a11", size=8.0)], align="center")]
+    for writer, name in ((write_docx, "s.docx"), (write_odt, "s.odt")):
+        writer(d, str(tmp_path / name))
+        r = read_document(str(tmp_path / name)).footer[0].runs[0]
+        assert r.color == "#c55a11" and r.size == 8.0 and r.b, name

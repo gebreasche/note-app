@@ -19,6 +19,70 @@ SKIP_TAGS = {"script", "style", "head", "title", "noscript", "svg", "template", 
 VOID = {"br", "hr", "img", "meta", "link", "input", "col", "wbr", "source", "area", "base"}
 
 
+_NAMED = {"white": "#ffffff", "black": "#000000", "red": "#ff0000", "blue": "#0000ff", "green": "#008000", "gray": "#808080",
+          "grey": "#808080", "orange": "#ffa500", "navy": "#000080", "yellow": "#ffff00"}
+
+
+def _css(style):
+    out = {}
+    for part in (style or "").split(";"):
+        k, _, v = part.partition(":")
+        if v.strip():
+            out[k.strip().lower()] = v.strip()
+    return out
+
+
+def _css_color(v):
+    v = (v or "").strip().lower()
+    m = re.fullmatch(r"#([0-9a-f]{3})", v)
+    if m:
+        return "#" + "".join(ch * 2 for ch in m.group(1))
+    if re.fullmatch(r"#[0-9a-f]{6}", v):
+        return v
+    m = re.fullmatch(r"rgb\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*\)", v)
+    if m:
+        return "#%02x%02x%02x" % tuple(min(255, int(x)) for x in m.groups())
+    return _NAMED.get(v, "")
+
+
+def _css_pt(v):
+    m = re.fullmatch(r"\s*(-?[\d.]+)\s*(pt|px|cm|mm|in)?\s*", v or "")
+    if not m:
+        return None
+    return float(m.group(1)) * {"pt": 1.0, "px": 0.75, "cm": 72 / 2.54, "mm": 72 / 25.4, "in": 72.0, None: 0.75}[m.group(2)]
+
+
+def _css_line(v):
+    """'1.5pt solid #c55a11' -> (1.5, '#c55a11'); 'none' -> None."""
+    if not v or "none" in v.split() or v.strip() == "0":
+        return None
+    parts = v.split()
+    w = next((_css_pt(x) for x in parts if _css_pt(x) is not None), 0.75)
+    col = next((c for c in (_css_color(x) for x in parts) if c), "#000000")
+    return (max(0.25, w), col)
+
+
+def _box(css, prop):
+    """The four sides of a CSS shorthand ('padding') or per-side ('border') property: {'t','l','b','r'} -> raw value."""
+    out = {}
+    base = css.get(prop)
+    for k, nm in (("t", "top"), ("l", "left"), ("b", "bottom"), ("r", "right")):
+        v = css.get(f"{prop}-{nm}")
+        if v is not None:
+            out[k] = v
+    if base is not None:
+        vals = base.split() if prop != "border" else [base]
+        if prop != "border":
+            seq = {1: [0, 0, 0, 0], 2: [0, 1, 0, 1], 3: [0, 1, 2, 1], 4: [0, 1, 2, 3]}.get(len(vals))
+            if seq:
+                for k, i in zip("trbl", seq):
+                    out.setdefault(k, vals[i])
+        else:
+            for k in "tlbr":
+                out.setdefault(k, base)
+    return out
+
+
 class _Html(HTMLParser):
     def __init__(self, resolver=None):
         super().__init__(convert_charrefs=True)
@@ -36,6 +100,8 @@ class _Html(HTMLParser):
         self.in_title = False
         self.title = ""
         self.quote = 0
+        self.styles = []                         # open <span>/<font> run styles: (tag, changes)
+        self.pfmt = None                         # paragraph look (lines, shading, spacing) from the block tag being built
 
     # --- paragraph handling
     def flush(self, force_kind=None):
@@ -59,7 +125,8 @@ class _Html(HTMLParser):
             first.text = first.text.lstrip()
             rs[-1].text = rs[-1].text.rstrip()
             rs = [r for r in rs if r.text]
-        self.out.append(Para(rs, kind, level, ordered))
+        fm, self.pfmt = self.pfmt or {}, None
+        self.out.append(Para(rs, kind, level, ordered, fmt=fm))
 
     def add_text(self, t):
         if not t or self.skip:
@@ -74,8 +141,12 @@ class _Html(HTMLParser):
             if self.runs and self.runs[-1].text.endswith(" ") and t.startswith(" "):
                 t = t[1:]
         f = self.fmt
-        self.runs.append(Run(clean(t), f["b"] > 0, f["i"] > 0, f["u"] > 0, f["s"] > 0, f["sup"] > 0, f["sub"] > 0,
-                             self.links[-1] if self.links else ""))
+        st = {}
+        for _tag, ch in self.styles:
+            st.update(ch)
+        self.runs.append(Run(clean(t), f["b"] > 0 or bool(st.get("b")), f["i"] > 0 or bool(st.get("i")), f["u"] > 0 or bool(st.get("u")),
+                             f["s"] > 0, f["sup"] > 0, f["sub"] > 0, self.links[-1] if self.links else "",
+                             color=st.get("color", ""), size=st.get("size", 0.0), font=st.get("font", "")))
 
     def handle_data(self, data):
         self.add_text(data)
@@ -96,7 +167,26 @@ class _Html(HTMLParser):
             return
         if self.skip:
             return
-        if tag in ("b", "strong"):
+        if tag in ("span", "font"):
+            css = _css(a.get("style"))
+            ch = {}
+            col = _css_color(css.get("color") or a.get("color"))
+            if col:
+                ch["color"] = col
+            fs = _css_pt(css.get("font-size", "")) if "font-size" in css and not css["font-size"].endswith(("%", "em")) else None
+            if fs:
+                ch["size"] = round(fs, 1)
+            ff = (css.get("font-family") or a.get("face") or "").split(",")[0].strip(" '\"")
+            if ff and ff.lower() not in ("serif", "sans-serif", "monospace", "inherit"):
+                ch["font"] = ff
+            if css.get("font-weight", "") in ("bold", "700", "800", "900"):
+                ch["b"] = True
+            if css.get("font-style") == "italic":
+                ch["i"] = True
+            if "underline" in css.get("text-decoration", ""):
+                ch["u"] = True
+            self.styles.append((tag, ch))
+        elif tag in ("b", "strong"):
             self.fmt["b"] += 1
         elif tag in ("i", "em", "cite", "dfn", "var"):
             self.fmt["i"] += 1
@@ -118,6 +208,7 @@ class _Html(HTMLParser):
         elif re.fullmatch(r"h[1-6]", tag):
             self.flush()
             self.kind = ("h", int(tag[1]), False)
+            self.pfmt = self._para_look(a)
         elif tag in ("ul", "ol"):
             self.flush()
             self.lists.append(tag == "ol")
@@ -133,13 +224,17 @@ class _Html(HTMLParser):
             self.quote += 1
         elif tag == "table":
             self.flush()
-            self.tables.append({"rows": [], "row": None, "cell": None, "saved": self.out, "header": False})
+            self.tables.append({"rows": [], "row": None, "cell": None, "saved": self.out, "header": False, "css": _css(a.get("style")),
+                                "cols": [], "border_attr": a.get("border")})
         elif tag == "tr" and self.tables:
             self._end_cell()
             t = self.tables[-1]
             if t["row"]:
                 t["rows"].append(t["row"])
             t["row"] = []
+        elif tag == "col" and self.tables:
+            w = _css_pt(_css(a.get("style")).get("width", ""))
+            self.tables[-1]["cols"].append(w or 0.0)
         elif tag in ("td", "th") and self.tables:
             self.flush()
             self._end_cell()
@@ -148,6 +243,22 @@ class _Html(HTMLParser):
                 t["row"] = []
             span = a.get("colspan", "1")
             t["cell"] = Cell([], int(span) if span.isdigit() and 0 < int(span) < 50 else 1, tag == "th")
+            css = _css(a.get("style"))
+            c = t["cell"]
+            bg = _css_color(css.get("background-color") or css.get("background") or a.get("bgcolor"))
+            c.fill = bg
+            if a.get("rowspan", "").isdigit() and 1 < int(a["rowspan"]) < 200:
+                c.rowspan = int(a["rowspan"])
+            sides = {k: v for k, v in _box(css, "border").items()}
+            if sides:
+                c.borders = {k: _css_line(sides.get(k)) if k in sides else None for k in "tlbr"}
+            pads = _box(css, "padding")
+            if pads:
+                c.pad = tuple(_css_pt(pads.get(k, "")) or 0.0 for k in "tlbr")
+            va = css.get("vertical-align", "")
+            c.valign = {"middle": "center", "bottom": "bottom"}.get(va, "")
+            if c.fill and c.header:
+                c.header = False                         # shaded by the file itself
             self.out = t["cell"].blocks
         elif tag == "img":
             self.flush()
@@ -164,6 +275,69 @@ class _Html(HTMLParser):
                     self.out.append(im)
         elif tag in BLOCK_TAGS:
             self.flush()
+            if tag == "p":
+                self.pfmt = self._para_look(a)
+
+    @staticmethod
+    def _para_look(a):
+        """Lines, shading and spacing a paragraph's own style attribute asks for."""
+        css = _css(a.get("style"))
+        f = {}
+        for key, prop in (("before", "margin-top"), ("after", "margin-bottom"), ("left", "margin-left"), ("right", "margin-right")):
+            v = _css_pt(css.get(prop, ""))
+            if v is not None:
+                f[key] = v
+        if "margin" in css:
+            for k, key in (("t", "before"), ("b", "after"), ("l", "left"), ("r", "right")):
+                v = _css_pt(_box(css, "margin").get(k, ""))
+                if v is not None:
+                    f.setdefault(key, v)
+        bd = {}
+        pads = _box(css, "padding")
+        for k, v in _box(css, "border").items():
+            ln = _css_line(v)
+            if ln:
+                bd[k] = ln + (_css_pt(pads.get(k, "")) or 0.0,)
+        if bd:
+            f["bdr"] = bd
+        sh = _css_color(css.get("background-color") or css.get("background"))
+        if sh:
+            f["shade"] = sh
+        return f
+
+    @staticmethod
+    def _finish_table(rows, t):
+        # rows below a tall cell have no cell of their own in HTML: put placeholders where it covers them
+        active = {}
+        for r in rows:
+            new, col, i = [], 0, 0
+            cells = list(r)
+            while cells or col in active:
+                if col in active:
+                    span, left = active[col]
+                    ph = Cell([Para([Run("")])], span)
+                    ph.vmerge = True
+                    new.append(ph)
+                    active[col][1] -= 1
+                    if active[col][1] <= 0:
+                        del active[col]
+                    col += span
+                    continue
+                c = cells.pop(0)
+                new.append(c)
+                if c.rowspan > 1:
+                    active[col] = [c.colspan, c.rowspan - 1]
+                col += c.colspan
+            r[:] = new
+        tb = Table(rows)
+        css = t.get("css") or {}
+        ncols = max((sum(c.colspan for c in r) for r in rows), default=0)
+        if len(t["cols"]) == ncols and all(t["cols"]):
+            tb.widths = list(t["cols"])
+        tb.left = _css_pt(css.get("margin-left", "")) or 0.0
+        if css.get("border-style") == "none" or css.get("border") == "none":
+            tb.borders = False
+        return tb
 
     def _end_cell(self):
         if not self.tables:
@@ -188,7 +362,12 @@ class _Html(HTMLParser):
             return
         if self.skip:
             return
-        if tag in ("b", "strong"):
+        if tag in ("span", "font"):
+            for i in range(len(self.styles) - 1, -1, -1):
+                if self.styles[i][0] == tag:
+                    del self.styles[i]
+                    break
+        elif tag in ("b", "strong"):
             self.fmt["b"] = max(0, self.fmt["b"] - 1)
         elif tag in ("i", "em", "cite", "dfn", "var"):
             self.fmt["i"] = max(0, self.fmt["i"] - 1)
@@ -232,7 +411,7 @@ class _Html(HTMLParser):
                 if not any(c.header for c in rows[0]) and len(rows) > 1 and all(c.text for c in rows[0]) \
                         and all(not isinstance(b, Image) for c in rows[0] for b in c.blocks):
                     pass                                  # keep it as the page wrote it
-                self.out.append(Table(rows))
+                self.out.append(self._finish_table(rows, t))
 
     def finish(self):
         while self.tables:

@@ -297,7 +297,8 @@ class _Builder:
             out.append("<table:table-header-rows>")
         for ri, r in enumerate(t.rows):
             h = t.heights[ri] if ri < len(t.heights) else 0
-            rs = self._tstyle("table-row", f'<style:table-row-properties style:min-row-height="{h:g}pt"/>', ("h", h)) if h else ""
+            keep = ' fo:keep-together="always"' if have_w else ""               # (a row is not split across pages, as in Word)
+            rs = self._tstyle("table-row", f'<style:table-row-properties{f" style:min-row-height=\"{h:g}pt\"" if h else ""}{keep}/>', ("h", h, keep)) if (h or keep) else ""
             out.append(f"<table:table-row{f' table:style-name=\"{rs}\"' if rs else ''}>")
             used = 0
             for c in r:
@@ -370,20 +371,27 @@ STYLES = ('<?xml version="1.0" encoding="UTF-8"?>\n<office:document-styles ' + N
           '</office:document-styles>')
 
 
-def _hf_xml(paras, tag):
+def _hf_xml(paras, tag, reg=None):
+    reg = {} if reg is None else reg
     out = ""
     for p in paras:
         body = ""
         for r in p.runs:
             if r.field == "PAGE":
-                body += '<text:page-number text:select-page="current">1</text:page-number>'
+                t = '<text:page-number text:select-page="current">1</text:page-number>'
             elif r.field == "NUMPAGES":
-                body += '<text:page-count>1</text:page-count>'
+                t = '<text:page-count>1</text:page-count>'
             else:
                 t = _x(r.text)
-                if r.b or r.i:
-                    t = '<text:span text:style-name="HFs%d">%s</text:span>' % ((1 if r.b else 0) + (2 if r.i else 0), t)
-                body += t
+            key = (r.b, r.i, r.color, r.size, r.font)
+            if any(key):
+                if key not in reg:
+                    props = (' fo:font-weight="bold"' if r.b else "") + (' fo:font-style="italic"' if r.i else "") \
+                        + (f' fo:color="{r.color}"' if r.color else "") + (f' fo:font-size="{r.size:g}pt"' if r.size else "") \
+                        + (f' style:font-name="{_x(r.font)}"' if r.font else "")
+                    reg[key] = (f"HFt{len(reg) + 1}", props)
+                t = f'<text:span text:style-name="{reg[key][0]}">{t}</text:span>'
+            body += t
         al = {"center": "HFc", "right": "HFr"}.get(p.align, "HFl")
         out += f'<text:p text:style-name="{al}">{body}</text:p>'
     return f"<style:{tag}>{out}</style:{tag}>" if out else ""
@@ -410,8 +418,10 @@ def _page_parts(doc):
     pstyles += "".join(f'<style:style style:name="HFs{k}" style:family="text"><style:text-properties'
                        + (' fo:font-weight="bold"' if k & 1 else "") + (' fo:font-style="italic"' if k & 2 else "") + "/></style:style>"
                        for k in (1, 2, 3))
+    reg = {}
     master = ('<style:master-page style:name="Standard" style:page-layout-name="pm1">'
-              + _hf_xml(doc.header, "header") + _hf_xml(doc.footer, "footer") + "</style:master-page>")
+              + _hf_xml(doc.header, "header", reg) + _hf_xml(doc.footer, "footer", reg) + "</style:master-page>")
+    pstyles += "".join(f'<style:style style:name="{n}" style:family="text"><style:text-properties{props}/></style:style>' for n, props in reg.values())
     return layout + pstyles, master
 
 

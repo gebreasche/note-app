@@ -1007,7 +1007,7 @@ def write_rtf(doc, out, progress=None):
                             row += f"\\trpadd{cw}{int(round(v * 20))}\\trpaddf{cw}3"
                 if ri < getattr(b, "head", 0):
                     row += "\\trhdr"
-                if len(b.rows) == 1:
+                if len(b.rows) == 1 or have_w:
                     row += "\\trkeep"
                 if ri < len(b.heights) and b.heights[ri]:
                     row += f"\\trrh{int(round(b.heights[ri] * 20))}"

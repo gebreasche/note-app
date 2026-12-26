@@ -4,6 +4,7 @@ These give the text, simple tables and (for spreadsheets) the sheets — not the
 make sense of is reported plainly instead of showing garbage."""
 import re
 import struct
+from dataclasses import replace
 
 from .docmodel import Cell, Doc, Para, Rule, Run, Table, clean, make_image, merge_runs
 from .docread_ooxml import MAX_SHEET_ROWS, _sheet_table, format_cell
@@ -584,7 +585,136 @@ def _rtf_lists(text):
     return out
 
 
-def read_rtf(path, data=None):
+def _group_at(text, start):
+    """The balanced {...} group that opens at text[start] (escaped braces are skipped)."""
+    depth, i, n = 0, start, len(text)
+    while i < n:
+        ch = text[i]
+        if ch == "\\":
+            i += 2
+            continue
+        if ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                return text[start:i + 1]
+        i += 1
+    return text[start:]
+
+
+_PAGE_MARK, _PAGES_MARK = "\ue000", "\ue001"
+
+
+def _rtf_header_footer(text, which):
+    """Paragraphs of the first \\header / \\footer group; page-number fields come back as field runs."""
+    m = re.search(r"\{\\" + which + r"[lr]?(?![a-z])", text)
+    if not m:
+        return []
+    group = _group_at(text, m.start())
+    body = group[1 + len(m.group(0)) - 1:-1] if False else group[len(m.group(0)):-1]
+    out, i = [], 0
+    while True:                                                    # fields -> private marks
+        f = re.search(r"\{\\field", body[i:])
+        if not f:
+            out.append(body[i:])
+            break
+        a = i + f.start()
+        g = _group_at(body, a)
+        out.append(body[i:a])
+        ins = re.search(r"fldinst[^}]*", g)
+        kind = (ins.group(0).upper() if ins else "")
+        out.append("\\u57345 ?" if "NUMPAGES" in kind else "\\u57344 ?" if "PAGE" in kind else "")
+        i = a + len(g)
+    body = "".join(out)
+    heads = "".join(_group_at(text, mm.start()) for mm in re.finditer(r"\{\\(fonttbl|colortbl)", text[:20000]))
+    try:
+        sub = read_rtf(None, ("{\\rtf1\\ansi" + heads + " " + body + "}").encode("latin-1", "replace"), _hf=True)
+    except MediaError:
+        return []
+    paras = [b for b in sub.blocks if isinstance(b, Para)]
+    for p in paras:
+        runs = []
+        for r in p.runs:
+            parts = re.split("([\ue000\ue001])", r.text)
+            for part in parts:
+                if part in (_PAGE_MARK, _PAGES_MARK):
+                    runs.append(replace(r, text="1", field="PAGE" if part == _PAGE_MARK else "NUMPAGES"))
+                elif part:
+                    runs.append(replace(r, text=part))
+        p.runs = runs
+    return paras
+
+
+def _rtf_table(rows, meta):
+    """Rows of cells plus what each row's definition said: shading, lines, widths, merges, heights."""
+    for r, m in zip(rows, meta):
+        defs = m[0]
+        if len(defs) != len(r):
+            continue
+        for c, d in zip(r, defs):
+            c.fill = d.get("fill", "")
+            c.valign = d.get("valign", "")
+            b = d.get("borders")
+            if b is not None:
+                if all(b.get(k) is not None and abs(b[k][0] - 0.25) < 0.01 and b[k][1] == "#808080" for k in "tlbr"):
+                    b = None                                    # just the plain default lines
+                else:
+                    b = {k: (tuple(b[k][:2]) if b.get(k) else None) for k in "tlbr"}
+            c.borders = b
+            c.vmerge = d.get("vm") == "cont"
+            c._vm = d.get("vm", "")
+            pad = m[4]
+            if any(v is not None for v in pad):
+                c.pad = tuple(0.0 if v is None else v for v in pad)
+    starts = {}
+    for r in rows:
+        for ci, c in enumerate(r):
+            vm = getattr(c, "_vm", "")
+            if vm == "first":
+                starts[ci] = c
+            elif vm == "cont" and ci in starts:
+                starts[ci].rowspan += 1
+            else:
+                starts.pop(ci, None)
+    for r in rows:
+        for c in r:
+            if hasattr(c, "_vm"):
+                del c._vm
+    if len(rows) > 1 and all(c.text for c in rows[0]) and not any(c.fill for c in rows[0]):
+        for c in rows[0]:
+            c.header = True
+    head = 0
+    for m in meta:
+        if m[3]:
+            head += 1
+        else:
+            break
+    t = Table(rows, head=min(head, len(rows) - 1))
+    full = [m for m in meta if m[0] and all("x" in d for d in m[0])]
+    if full:
+        edges = sorted({round(d["x"]) for m in full for d in m[0]})
+        left = full[0][1]
+        grid = [round(left)] + edges
+        if all(b > a for a, b in zip(grid, grid[1:])) and len(grid) <= 60:
+            for r, m in zip(rows, meta):
+                if m in full and len(m[0]) == len(r):
+                    pos = round(left)
+                    for c, d in zip(r, m[0]):
+                        end = round(d["x"])
+                        n = sum(1 for e in edges if pos < e <= end)
+                        c.colspan = max(1, n)
+                        pos = end
+            t.widths = [float(b - a) for a, b in zip(grid, grid[1:])]
+            t.left = left
+    if any(m[2] for m in meta) and len(meta) == len(rows):
+        t.heights = [m[2] for m in meta]
+    if rows and all(c.borders is not None and all(v is None for v in c.borders.values()) for r in rows for c in r):
+        t.borders = False
+    return t
+
+
+def read_rtf(path, data=None, _hf=False):
     if data is None:
         with open(path, "rb") as f:
             data = f.read()
@@ -615,6 +745,9 @@ def read_rtf(path, data=None):
     row_cells, rows = [], []
     cell_blocks = []
     in_table = False
+    rowdef = {"cells": [], "cur": {}, "left": 0.0, "h": 0.0, "hdr": False, "pad": [None] * 4}
+    row_meta = []                                      # per finished row: (cell definitions, left, height, header?, padding)
+    btarget = [None]                                   # the line being described: ("cl" | "p", side)
     para = {"style": None, "li": False, "outline": None, "align": "", "intbl": False, "fmt": {}, "ls": None, "ilvl": 0, "num": None}
     pend_bytes = bytearray()
     ucskip = 0
@@ -691,6 +824,7 @@ def read_rtf(path, data=None):
             end_cell()
         if row_cells:
             rows.append(row_cells)
+            row_meta.append((list(rowdef["cells"]), rowdef["left"], rowdef["h"], rowdef["hdr"], tuple(rowdef["pad"])))
         row_cells = []
 
     def flush_table():
@@ -699,8 +833,9 @@ def read_rtf(path, data=None):
             if len(rows) > 1 and all(c.text for c in rows[0]):
                 for c in rows[0]:
                     c.header = True
-            cur_blocks.append(Table(rows))
+            cur_blocks.append(_rtf_table(rows, row_meta))
         rows = []
+        row_meta.clear()
         in_table = False
 
     ctrl = re.compile(r"\\([a-zA-Z]+)(-?\d+)? ?|\\'([0-9a-fA-F]{2})|\\([^a-zA-Z])|([{}])|([^\\{}]+)")
@@ -867,7 +1002,65 @@ def read_rtf(path, data=None):
             para["align"] = {"qc": "center", "qr": "right", "qj": "justify"}[word]
         elif word == "intbl":
             para["intbl"] = True
+        elif word == "trleft" and k is not None:
+            rowdef["left"] = k / 20
+        elif word == "trrh" and k:
+            rowdef["h"] = abs(k) / 20
+        elif word == "trhdr":
+            rowdef["hdr"] = True
+        elif word in ("trpaddl", "trpaddt", "trpaddb", "trpaddr") and k is not None:
+            rowdef["pad"]["tlbr".index(word[-1])] = k / 20
+        elif word in ("clbrdrt", "clbrdrl", "clbrdrb", "clbrdrr"):
+            side = word[-1]
+            rowdef["cur"].setdefault("borders", {})[side] = (0.5, "#000000")
+            btarget[0] = ("cl", side)
+        elif word in ("brdrt", "brdrl", "brdrb", "brdrr") and not state["skip"]:
+            side = word[-1]
+            para["fmt"].setdefault("bdr", {})[side] = (0.5, "#000000", 0.0)
+            btarget[0] = ("p", side)
+        elif word == "brdrnil" and btarget[0]:
+            kind, side = btarget[0]
+            if kind == "cl":
+                rowdef["cur"]["borders"][side] = None
+            else:
+                para["fmt"].get("bdr", {}).pop(side, None)
+        elif word in ("brdrw", "brdrcf", "brsp") and btarget[0] and k is not None:
+            kind, side = btarget[0]
+            tgt = rowdef["cur"].get("borders", {}) if kind == "cl" else para["fmt"].get("bdr", {})
+            cur = tgt.get(side)
+            if cur is not None:
+                cur = list(cur) + [0.0] * (3 - len(cur)) if kind == "p" else list(cur)
+                if word == "brdrw":
+                    cur[0] = max(0.25, k / 20)
+                elif word == "brdrcf":
+                    cur[1] = colors[k] if 0 < k < len(colors) else "#000000"
+                elif kind == "p":
+                    cur[2] = k / 20
+                tgt[side] = tuple(cur)
+        elif word == "clcbpat" and k is not None and 0 < k < len(colors):
+            rowdef["cur"]["fill"] = colors[k]
+        elif word in ("clvertalc", "clvertalb"):
+            rowdef["cur"]["valign"] = "center" if word == "clvertalc" else "bottom"
+        elif word in ("clvmgf", "clvmrg"):
+            rowdef["cur"]["vm"] = "first" if word == "clvmgf" else "cont"
+        elif word == "cellx" and k is not None:
+            rowdef["cur"]["x"] = k / 20
+            rowdef["cells"].append(rowdef["cur"])
+            rowdef["cur"] = {}
+            btarget[0] = None
+        elif word == "cbpat" and k is not None and 0 < k < len(colors):
+            para["fmt"]["shade"] = colors[k]
+        elif word == "slmult" and k is not None and para["fmt"].get("_sl"):
+            sl = para["fmt"].pop("_sl")
+            if k == 1 and sl > 0:
+                para["fmt"]["line"] = round(sl / 240, 2)
+            elif sl < 0 or k == 0:
+                para["fmt"]["exact"] = abs(sl) / 20
+        elif word == "sl" and k is not None:
+            para["fmt"]["_sl"] = k
         elif word == "trowd":
+            rowdef.update(cells=[], cur={}, left=0.0, h=0.0, hdr=False, pad=[None] * 4)
+            btarget[0] = None
             if not in_table:
                 if runs:
                     finish_paragraph()
@@ -902,9 +1095,17 @@ def read_rtf(path, data=None):
         out.append(b)
     while out and isinstance(out[-1], Para) and not out[-1].text.strip():
         out.pop()
+    while out and isinstance(out[0], Para) and not out[0].text.strip() and not out[0].fmt and not _hf:
+        out.pop(0)                                      # (a stray break left by a header/footer group)
     doc.blocks = out
+    if _hf:
+        return doc
     if not doc.has_text():
         raise MediaError("No text could be found in this RTF file.")
+    try:
+        doc.header, doc.footer = _rtf_header_footer(text, "header"), _rtf_header_footer(text, "footer")
+    except Exception:                                   # a header we can't make sense of must not stop the body from opening
+        pass
     return doc
 
 

@@ -198,7 +198,7 @@ def make_image(data, alt=""):
 # ------------------------------------------------------------------ HTML (also the form the reader opens)
 MIME = {"png": "image/png", "jpg": "image/jpeg", "gif": "image/gif"}
 CSS = ("body{font-family:serif;line-height:1.35;} h1,h2,h3,h4,h5,h6{line-height:1.2;} table{border-collapse:collapse;margin:0.6em 0;} "
-       "td,th{border:1px solid #999999;padding:2px 5px;vertical-align:top;} th{background-color:#eeeeee;} "
+       "td,th{border:1px solid #999999;padding:2px 5px;vertical-align:top;} tr{page-break-inside:avoid;} th{background-color:#eeeeee;} "
        "img{max-width:100%;} pre{font-family:monospace;white-space:pre-wrap;} blockquote{margin-left:1.5em;} "
        ".slide{page-break-before:always;}")
 
@@ -341,10 +341,12 @@ def to_html(doc, image_src=None, full=True, css=True, title=None, fmt=False):
                 else:
                     out.append("<p>&#160;</p>")
             elif isinstance(b, Table):
-                wd = b.widths if fmt and b.widths and all(len(r) == len(b.widths) for r in b.rows) else []
+                wd = b.widths if fmt and b.widths and all(sum(c.colspan for c in r) == len(b.widths) for r in b.rows) else []
                 ts = (f"width:{sum(wd):.1f}pt;max-width:100%;" if wd else "") + (f"margin-left:{b.left:g}pt;" if fmt and b.left else "") \
                     + ("border-style:none;" if fmt and b.borders is False else "")
                 out.append(f'<table style="{ts}">' if ts else "<table>")
+                if wd:
+                    out.append("<colgroup>" + "".join(f'<col style="width:{w:.1f}pt"/>' for w in wd) + "</colgroup>")
                 for r in b.rows:
                     out.append("<tr>")
                     for k, c in enumerate(r):

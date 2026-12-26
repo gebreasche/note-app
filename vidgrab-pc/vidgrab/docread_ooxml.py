@@ -703,6 +703,14 @@ def _page_and_headers(rd, body, z):
             break
 
 
+_HF_KEYS = ("b", "i", "u", "caps", "color", "size", "font")
+
+
+def _hf_style(rpr):
+    import types
+    return _Docx.run_style(types.SimpleNamespace(_run_basic=lambda r: _Docx._run_basic(None, r)), rpr)
+
+
 def _hf_para(p):
     ppr = p.find(W + "pPr")
     jc = ppr.find(W + "jc") if ppr is not None else None
@@ -714,18 +722,18 @@ def _hf_para(p):
             ins = (el.get(W + "instr") or "").strip().upper()
             fld = "NUMPAGES" if ins.startswith("NUMPAGES") else ("PAGE" if ins.startswith("PAGE") else "")
             first = el.find(W + "r")
-            st = _Docx._run_basic(None, first.find(W + "rPr")) if first is not None else {}
+            st = _hf_style(first.find(W + "rPr")) if first is not None else {}
             for r in el.findall(W + "r"):
                 t = "".join(x.text or "" for x in r.findall(W + "t"))
-                runs.append(Run(clean(t) or "1", field=fld, **{k: v for k, v in st.items() if k in ("b", "i", "u", "caps")}))
+                runs.append(Run(clean(t) or "1", field=fld, **{k: v for k, v in st.items()  if k in _HF_KEYS}))
         elif el.tag == W + "r" and id(el) not in inside:
             fc = el.find(W + "fldChar")
             it = el.find(W + "instrText")
             if fc is not None:
                 kind = fc.get(W + "fldCharType")
                 if kind == "end" and field and not made:           # a field with no stored result still shows its value
-                    st = _Docx._run_basic(None, el.find(W + "rPr"))
-                    runs.append(Run("1", field=field, **{k: v for k, v in st.items() if k in ("b", "i", "u", "caps")}))
+                    st = _hf_style(el.find(W + "rPr"))
+                    runs.append(Run("1", field=field, **{k: v for k, v in st.items()  if k in _HF_KEYS}))
                 if kind in ("begin", "end"):
                     field, made = "", False
                 continue
@@ -736,8 +744,8 @@ def _hf_para(p):
             t = "".join(("\t" if x.tag == W + "tab" else (x.text or "")) for x in el if x.tag in (W + "t", W + "tab"))
             if t:
                 made = made or bool(field)
-                st = _Docx._run_basic(None, el.find(W + "rPr"))
-                runs.append(Run(clean(t), field=field, **{k: v for k, v in st.items() if k in ("b", "i", "u", "caps")}))
+                st = _hf_style(el.find(W + "rPr"))
+                runs.append(Run(clean(t), field=field, **{k: v for k, v in st.items()  if k in _HF_KEYS}))
     return Para(runs or [Run("")], "p", 1, False, align)
 
 
