@@ -299,3 +299,67 @@ def test_rtf_footnotes_are_kept_and_sit_at_the_bottom_of_their_page(tmp_path):
     assert sum(1 for b in doc.blocks for r in getattr(b, "runs", []) if r.foot) == 8
     render_model(doc, tmp_path / "fn.pdf")
     _page_with_notes(tmp_path / "fn.pdf", 8)
+
+
+def _long_table_doc(path):
+    d = docx.Document()
+    t = d.add_table(rows=1, cols=2)
+    t.rows[0].cells[0].text, t.rows[0].cells[1].text = "HEADCOL", "Other"
+    trpr = t.rows[0]._tr.get_or_add_trPr()
+    trpr.append(OxmlElement("w:tblHeader"))
+    for c in t.rows[0].cells:
+        tcpr = c._tc.get_or_add_tcPr()
+        shd = OxmlElement("w:shd")
+        shd.set(qn("w:val"), "clear"); shd.set(qn("w:fill"), "1F3864")
+        tcpr.append(shd)
+    for i in range(110):
+        r = t.add_row()
+        r.cells[0].text, r.cells[1].text = "row %d" % i, "value"
+        for c in r.cells:
+            b = OxmlElement("w:tcBorders")
+            for side in ("top", "left", "bottom", "right"):
+                e = OxmlElement("w:" + side)
+                e.set(qn("w:val"), "single"); e.set(qn("w:sz"), "4"); e.set(qn("w:color"), "7F7F7F")
+                b.append(e)
+            c._tc.get_or_add_tcPr().append(b)
+    d.save(path)
+
+
+def test_table_header_rows_repeat_on_every_page(tmp_path):
+    _long_table_doc(str(tmp_path / "t.docx"))
+    render_docx(str(tmp_path / "t.docx"), str(tmp_path / "t.pdf"))
+    pdf = pymupdf.open(str(tmp_path / "t.pdf"))
+    assert pdf.page_count >= 3
+    for pg in pdf:
+        assert "HEADCOL" in pg.get_text()
+    assert "row 0" in pdf[0].get_text() and "row 109" in pdf[-1].get_text()
+
+
+def test_cell_lines_use_their_own_colour_and_old_fills_are_not_redrawn(tmp_path):
+    _long_table_doc(str(tmp_path / "t.docx"))
+    render_docx(str(tmp_path / "t.docx"), str(tmp_path / "t.pdf"))
+    pdf = pymupdf.open(str(tmp_path / "t.pdf"))
+    navy = lambda f: f and tuple(round(x, 2) for x in f) == (0.12, 0.22, 0.39)
+    for pg in pdf:
+        fills = [d for d in pg.get_drawings() if navy(d.get("fill"))]
+        assert all(d["rect"].y0 < 80 for d in fills)             # only the header cells at the top of each page, no old fills
+    lines = {tuple(round(x, 2) for x in d["fill"]) for d in pdf[1].get_drawings() if d.get("fill") and min(d["rect"].width, d["rect"].height) < 1.5}
+    assert (0.5, 0.5, 0.5) in lines and (0.0, 0.0, 0.0) not in lines
+
+
+def test_page_number_keeps_the_size_of_its_footer(tmp_path):
+    d = docx.Document()
+    p = d.sections[0].footer.paragraphs[0]
+    p.add_run("Page ").font.size = Pt(7.5)
+    r = p.add_run()
+    r.font.size = Pt(7.5)
+    for typ in ("begin", "instr", "end"):
+        if typ == "instr":
+            it = OxmlElement("w:instrText"); it.text = " PAGE "; r._r.append(it)
+        else:
+            fc = OxmlElement("w:fldChar"); fc.set(qn("w:fldCharType"), typ); r._r.append(fc)
+    d.add_paragraph("body")
+    d.save(str(tmp_path / "f.docx"))
+    render_docx(str(tmp_path / "f.docx"), str(tmp_path / "f.pdf"))
+    spans = [s for b in pymupdf.open(str(tmp_path / "f.pdf"))[0].get_text("dict")["blocks"] for l in b.get("lines", []) for s in l["spans"] if "Page" in s["text"] or s["text"].strip() == "1"]
+    assert spans and all(abs(s["size"] - 7.5) < 0.6 for s in spans)

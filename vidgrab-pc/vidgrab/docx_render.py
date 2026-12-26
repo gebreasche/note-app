@@ -254,8 +254,9 @@ class Styles:
         if val in ("nil", "none"):
             return None
         sz = max(0.5, _num(el.get(W + "sz"), 4) / 8)
-        col = self.color_of(el) or "#000000"
-        if el.get(W + "color") == "auto":
+        raw = el.get(W + "color") or ""
+        col = ("#" + raw.lower()) if re.fullmatch(r"[0-9A-Fa-f]{6}", raw) else (self.color_of(el) if el.get(W + "themeColor") else "")
+        if not col or raw == "auto":
             col = "#000000"
         style = {"dotted": "dotted", "dashed": "dashed", "dashSmallGap": "dashed", "double": "double"}.get(val, "solid")
         return f"{sz:.2f}pt {style} {col}"
@@ -453,6 +454,8 @@ class Renderer:
         self.part = "word/document.xml"
         self.field_stack = []
         self.depth = 0
+        self.thead = {}                                   # table number -> the table's header rows, to repeat on later pages
+        self.tcount = 0
 
     def _load_notes(self, name):
         root = _xml(self.z, name)
@@ -626,7 +629,11 @@ class Renderer:
                 if ch.find(W + "fldChar") is not None or ch.find(W + "instrText") is not None:
                     for x in ch:                       # begin / instruction / separate / end can share one run
                         if x.tag == W + "fldChar":
+                            n0 = len(out)
                             self._field_char(x.get(W + "fldCharType"), out)
+                            for k in range(n0, len(out)):          # the page number looks like the text around it
+                                if out[k] in ("{PAGE}", "{NUMPAGES}"):
+                                    out[k] = self._styled_token(out[k], ch, base, ctx)
                         elif x.tag == W + "instrText" and self.field_stack:
                             self.field_stack[-1]["instr"] += x.text or ""
                     if ch.find(W + "t") is None or not self.field_stack or self.field_stack[-1]["state"] == "instr" \
@@ -643,10 +650,11 @@ class Renderer:
                 out.append(self.inline_html(ch, base, ctx, url))
             elif t == W + "fldSimple":
                 instr = (ch.get(W + "instr") or "").strip().upper()
+                first = ch.find(W + "r")
                 if instr.startswith("PAGE"):
-                    out.append("{PAGE}")
+                    out.append(self._styled_token("{PAGE}", first, base, ctx))
                 elif instr.startswith("NUMPAGES"):
-                    out.append("{NUMPAGES}")
+                    out.append(self._styled_token("{NUMPAGES}", first, base, ctx))
                 else:
                     out.append(self.inline_html(ch, base, ctx, link))
             elif t in (W + "ins", W + "smartTag", W + "sdt", W + "sdtContent", W + "customXml", W + "moveTo"):
@@ -655,6 +663,21 @@ class Renderer:
                 c = ch.find(MC + "Choice")
                 out.append("\x00IMG\x00" + self.picture_html(ch, ctx["width"]) + "\x00/IMG\x00")
         return "".join(out)
+
+    def _styled_token(self, token, run, base, ctx):
+        """A placeholder (page number) dressed in the formatting of the run it came from."""
+        if run is None:
+            return token
+        r = ET.Element(W + "r")
+        rpr = run.find(W + "rPr")
+        if rpr is not None:
+            r.append(rpr)
+        t = ET.SubElement(r, W + "t")
+        t.text = token
+        try:
+            return self.run_html(r, base, "", ctx)
+        except Exception:  # noqa: BLE001
+            return token
 
     def _field_char(self, kind, out):
         if kind == "begin":
@@ -844,7 +867,7 @@ class Renderer:
             row.append(f'<td style="width:{wd:.1f}pt;padding:0 {padr:.1f}pt 0 {padl:.1f}pt;border:none;text-align:{al};vertical-align:top;{tdcss}">'
                        f'{(marker if i == 0 else "") + content or " "}</td>')
         total = sum(c[0] for c in cells)
-        return (f'<table style="border-collapse:collapse;margin:{before:.1f}pt 0 {after:.1f}pt 0;width:{total:.1f}pt">'
+        return (f'<table style="border-collapse:separate;border-spacing:0;margin:{before:.1f}pt 0 {after:.1f}pt 0;width:{total:.1f}pt">'
                 f'<tr>{"".join(row)}</tr></table>')
 
     # ---------------------------------------------------------- tables
@@ -940,13 +963,23 @@ class Renderer:
             k = (avail - ind - 1) / width
             grid = [g * k for g in grid]
             width = sum(grid)
-        style = [f"border-collapse:collapse", f"width:{width:.1f}pt"]
+        style = ["border-collapse:separate", "border-spacing:0", f"width:{width:.1f}pt"]      # (collapsed borders make MuPDF redraw old cell fills on later pages)
         if ind:
             style.append(f"margin-left:{ind:.1f}pt")
         out = [f'<table style="{";".join(style)}">']
         nrows = len(matrix)
+        nhead = 0
+        for tr in rows_el:                                 # leading rows marked as header rows repeat on every page the table spans
+            if tr.find(f"{W}trPr/{W}tblHeader") is not None:
+                nhead += 1
+            else:
+                break
+        if self.depth > 1 or nhead >= nrows or any(c["rowspan"] > 1 for r in matrix[:nhead] for c in r):
+            nhead = 0
+        self.tcount += 1
+        tno = self.tcount
         for ri, row in enumerate(matrix):
-            out.append("<tr>")
+            out.append(f'<tr id="{"hr" if ri < nhead else "rw"}{tno}">' if nhead else "<tr>")
             for c in row:
                 if c.get("skip"):
                     continue
@@ -963,6 +996,8 @@ class Renderer:
                         own = tcb.find(W + {"left": "start", "right": "end"}[side])
                     if own is not None:
                         bd = st.border(own)
+                    elif side in ("top", "left") and not edges[side]:
+                        bd = None                          # an inner line is drawn once, by the cell above or to the left
                     else:
                         key = side if edges[side] else ("insideH" if side in ("top", "bottom") else "insideV")
                         bd = borders.get(key)
@@ -1003,6 +1038,9 @@ class Renderer:
                     attrs += f' rowspan="{c["rowspan"]}"'
                 out.append(f'<td{attrs} style="{";".join(css)}">{inner or " "}</td>')
             out.append("</tr>")
+        if nhead:
+            k = [i for i, x in enumerate(out) if x == f'<tr id="rw{tno}">'][0]
+            self.thead[tno] = "".join(out[:k]).replace(' id="hr%d"' % tno, "") + "</table>"
         out.append("</table><p style=\"margin:0;font-size:2pt\"> </p>")
         return "".join(out)
 
@@ -1102,7 +1140,7 @@ def render_docx(path, out, progress=None):
         buf = io.BytesIO()
         wr = pymupdf.DocumentWriter(buf)
         if sec.cols == 1:
-            marks = draw_paged(pymupdf, html, css, arch, content, mediabox, wr, notes)
+            marks = draw_paged(pymupdf, html, css, arch, content, mediabox, wr, notes, heads=rd.thead)
         else:
             # several columns: this section's notes follow its text
             mine = range(n0 + 1, len(rd.fn_order) + 1)
