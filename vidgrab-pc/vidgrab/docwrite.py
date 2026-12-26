@@ -350,10 +350,17 @@ class _DocxBuilder:
         """<w:pPr> for a paragraph, its children in the order the format requires."""
         f = b.fmt or {}
         x = style
+        page_true = bool(f.get("exact"))                 # lines placed where a PDF had them: no re-flowing at the page edge
         if f.get("keep_next"):
             x += "<w:keepNext/>"
+        elif page_true:
+            x += '<w:keepNext w:val="0"/>'
+        if page_true:
+            x += '<w:keepLines w:val="0"/>'
         if f.get("pagebreak"):
             x += "<w:pageBreakBefore/>"
+        if page_true:
+            x += '<w:widowControl w:val="0"/>'
         x += extra_before
         if f.get("bdr"):
             x += "<w:pBdr>" + "".join(

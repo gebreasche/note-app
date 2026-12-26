@@ -904,6 +904,16 @@ def _find_header_footer(pages):
     need = max(2, int(round(0.5 * n + 0.01)))
     hf = {"top": {}, "bottom": {}}
     dropped = {"top": {}, "bottom": {}}                    # rows to leave out of the body without making them a header/footer row
+    for zone in ("top", "bottom"):                         # the same footer wrapped onto two lines on some pages counts for the full row
+        pages_of = {k: set(v) for k, v in rows[zone].items()}
+        for k in sorted(rows[zone], key=len, reverse=True):
+            longer = [o for o in rows[zone] if o != k and len(o) > len(k) and k in o]
+            if longer and len(k) > 12:
+                o = max(longer, key=lambda x: len(pages_of[x]))
+                pages_of[o] |= set(rows[zone][k])
+                dropped[zone][k] = rows[zone][k]
+        for o in rows[zone]:
+            counts[zone][o] = len(pages_of[o])
     for zone in ("top", "bottom"):
         for key, cnt in counts[zone].items():
             if cnt >= need:
@@ -1045,13 +1055,15 @@ def read_pdf_layout(path, progress=None, password=None, ocr=None, scan_pages=())
                 p.fmt["before"] = 0.0
                 if varying:
                     new = []
+                    made_field = False                      # only one number is the page number ("Page 3 of 44": the 44 stays text)
                     for r in p.runs:
                         for text, is_field in _page_number_run(r.text, rep_no):
                             if not text:
                                 continue
                             nr = Run(text, b=r.b, i=r.i, u=r.u, s=r.s, sup=r.sup, color=r.color, size=r.size, font=r.font)
-                            if is_field:
+                            if is_field and not made_field:
                                 nr.field = "PAGE"
+                                made_field = True
                             new.append(nr)
                     p.runs = new or p.runs
                 target.append(p)
@@ -1076,6 +1088,7 @@ def read_pdf_layout(path, progress=None, password=None, ocr=None, scan_pages=())
     # no readable text at all: a scan.  Say so (the caller can run text recognition and try again).
     if not any(isinstance(b, Para) and b.text.strip() for b in doc.blocks) and not any(isinstance(b, Table) for b in doc.blocks):
         doc.blocks.insert(0, Para([Run("This PDF has no text layer (it is a scan). Run Recognise text first to make it editable.", i=True)], fmt={}))
+    _account_for_borders(doc)
     return doc
 
 
@@ -1116,14 +1129,30 @@ def _decorate(paras, lines, box, deco):
             v = [h for h in vl if abs(h[0] - x) < 3 and h[1] <= box[3] and h[3] >= box[1]]
             if v:
                 bdr[side] = (round(v[0][5], 2), v[0][4], 2.0)
-        if bdr:
-            first.fmt["bdr"] = {**first.fmt.get("bdr", {}), **bdr}
-            last.fmt["bdr"] = {**last.fmt.get("bdr", {}), **{k: v for k, v in bdr.items() if k in ("b", "l", "r")}}
+        for i, p in enumerate(paras):                       # top line on the first paragraph, bottom line on the last, sides on all
+            mine = {k: v for k, v in bdr.items() if k in ("l", "r") or (k == "t" and i == 0) or (k == "b" and i == len(paras) - 1)}
+            if mine:
+                p.fmt["bdr"] = {**p.fmt.get("bdr", {}), **mine}
         return
     for h in rules:                                        # a rule under a heading: close below the last line
         if bot - 2 <= h[1] <= bot + 16 and h[0] <= min(l.x0 for l in lines) + 6 and h[2] >= min(l.x1 for l in lines) - 1 and h[5] >= 0.5:
             last.fmt["bdr"] = {**last.fmt.get("bdr", {}), "b": (round(h[5], 2), h[4], round(max(0.0, h[1] - bot), 1))}
             break
+
+
+def _account_for_borders(doc):
+    """A drawn line takes room of its own in a word processor; take it out of the gap that was measured, so the page keeps its length."""
+    bl = doc.blocks
+    for i, b in enumerate(bl):
+        if not isinstance(b, Para) or not b.fmt.get("bdr"):
+            continue
+        t = b.fmt["bdr"].get("t")
+        if t:
+            b.fmt["before"] = max(0.0, b.fmt.get("before", 0.0) - (t[0] + t[2]))
+        d = b.fmt["bdr"].get("b")
+        if d and i + 1 < len(bl) and isinstance(bl[i + 1], Para) and not bl[i + 1].fmt.get("pagebreak"):
+            nxt = bl[i + 1]
+            nxt.fmt["before"] = max(0.0, nxt.fmt.get("before", 0.0) - (d[0] + d[2]))
 
 
 def _heading_level(p, pd, ctx):
@@ -1143,8 +1172,14 @@ def _heading_level(p, pd, ctx):
 def _build_page(doc, pd, ctx, page, state):
     W, H = pd.w, pd.h
     ml, mr, mt, mb = page["ml"], page["mr"], page["mt"], page["mb"]
-    if abs(W - page["w"]) > 2 or abs(H - page["h"]) > 2:
+    cur = state.setdefault("size", (page["w"], page["h"]))          # the page size of the section being written
+    if abs(W - cur[0]) > 2 or abs(H - cur[1]) > 2:
         sec_page = {"w": W, "h": H, "ml": ml, "mr": mr, "mt": mt, "mb": mb}
+        if page.get("ftr"):
+            sec_page["ftr"] = page["ftr"]
+        if page.get("hdr"):
+            sec_page["hdr"] = page["hdr"]
+        state["size"] = (W, H)
     else:
         sec_page = None
     ref_l, ref_r = ml, W - mr

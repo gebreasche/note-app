@@ -38,3 +38,29 @@ def test_pdf_keeps_boxes_rules_and_fills(tmp_path, app):
     assert all(c.fill == "#1f3863" for c in head)                                    # fills sit on their own cells only
     assert all(not c.fill for c in tables[0].rows[1])
     assert len(doc.footer) == 1 and any(r.field == "PAGE" for r in doc.footer[0].runs)
+
+
+def test_footer_wrapped_on_some_pages_is_one_row(tmp_path, app):
+    d = pymupdf.open()
+    for n in range(6):
+        pg = d.new_page(width=612, height=792)
+        pg.insert_text((72, 150), "Body text on page %d" % n, fontsize=12)
+        if n < 3:
+            pg.insert_text((100, 760), "Lecture Notes | School of Law | Page %d of 6" % (n + 1), fontsize=8)
+        else:                                               # the same footer, wrapped onto two lines
+            pg.insert_text((100, 752), "Lecture Notes | School of Law |", fontsize=8)
+            pg.insert_text((100, 762), "Page %d of 6" % (n + 1), fontsize=8)
+    d.save(str(tmp_path / "f.pdf"))
+    doc = read_for_conversion(str(tmp_path / "f.pdf"))
+    assert len(doc.footer) == 1
+    assert sum(1 for r in doc.footer[0].runs if r.field == "PAGE") == 1
+    assert not any("Lecture Notes" in b.text for b in doc.blocks if hasattr(b, "text") and not isinstance(b, Table))
+
+
+def test_page_true_paragraphs_do_not_reflow(tmp_path, app):
+    from vidgrab.docwrite import write_docx
+    import zipfile
+    _pdf(str(tmp_path / "t.pdf"))
+    write_docx(read_for_conversion(str(tmp_path / "t.pdf")), str(tmp_path / "t.docx"))
+    x = zipfile.ZipFile(tmp_path / "t.docx").read("word/document.xml").decode()
+    assert '<w:widowControl w:val="0"/>' in x
