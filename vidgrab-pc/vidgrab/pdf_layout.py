@@ -617,6 +617,7 @@ class PageData:
         self.no, self.w, self.h = no, w, h
         self.lines, self.boxes, self.float_imgs = [], [], []
         self.hf_top, self.hf_bottom = [], []
+        self.deco = ([], [], [], [])
 
 
 def _lum(rgb):
@@ -726,7 +727,7 @@ def build_table(tinfo, lines, fills, ctx, pageno, images_in):
                 best = None
                 area = (box[2] - box[0]) * (box[3] - box[1])
                 for (fx0, fy0, fx1, fy1, col) in fills:
-                    ov = (min(fx1, box[2]) - max(fx0, box[0])) * (min(fy1, box[3]) - max(fy0, box[1]))
+                    ov = max(0.0, min(fx1, box[2]) - max(fx0, box[0])) * max(0.0, min(fy1, box[3]) - max(fy0, box[1]))
                     if ov > 0.8 * area:
                         best = col
                 if best and best.lower() not in ("#ffffff",):
@@ -763,6 +764,42 @@ def table_fills(pg):
     except Exception:  # noqa: BLE001
         pass
     return out
+
+
+def page_deco(pg):
+    """Filled boxes (banners, callouts) and straight lines drawn on the page: -> (boxes, hlines, vlines), each (x0, y0, x1, y1, colour, width)."""
+    boxes, hl, vl = [], [], []
+    hexc = lambda c: "#%02x%02x%02x" % tuple(int(round(v * 255)) for v in c[:3])
+    try:
+        area = pg.rect.width * pg.rect.height
+        for d in pg.get_drawings():
+            r = d["rect"]
+            f, col = d.get("fill"), d.get("color")
+            if f and d.get("type") in ("f", "fs") and r.width > 20 and r.height > 8 and r.width * r.height < 0.8 * area:
+                boxes.append((r.x0, r.y0, r.x1, r.y1, hexc(f), 0.0))
+                if col and d.get("type") == "fs":                    # a frame drawn with the fill: four edges
+                    w = d.get("width") or 0.5
+                    hl.append((r.x0, r.y0, r.x1, r.y0, hexc(col), w))
+                    hl.append((r.x0, r.y1, r.x1, r.y1, hexc(col), w))
+                    vl.append((r.x0, r.y0, r.x0, r.y1, hexc(col), w))
+                    vl.append((r.x1, r.y0, r.x1, r.y1, hexc(col), w))
+            elif f and d.get("type") in ("f", "fs") and r.width >= 40 and r.height <= 2.5:
+                hl.append((r.x0, r.y0, r.x1, r.y1, hexc(f), max(0.25, r.height)))
+            elif col and d.get("type") == "s" and len(d["items"]) == 1 and d["items"][0][0] == "l":
+                w = d.get("width") or 0.5
+                if r.height <= 1.0 and r.width >= 40:
+                    hl.append((r.x0, r.y0, r.x1, r.y1, hexc(col), w))
+                elif r.width <= 1.0 and r.height >= 8:
+                    vl.append((r.x0, r.y0, r.x1, r.y1, hexc(col), w))
+    except Exception:  # noqa: BLE001
+        pass
+    seen, out = set(), []
+    for b in boxes:
+        k = tuple(round(v, 1) if not isinstance(v, str) else v for v in b)
+        if k not in seen:
+            seen.add(k)
+            out.append(b)
+    return out, hl, vl
 
 
 def page_images(pdf, pg, pageno):
@@ -858,7 +895,7 @@ def _find_header_footer(pages):
             comp = compose_lines(ls) if ls else []
             seen = set()
             for c in comp:
-                key = _norm(c.text)
+                key = re.sub(r"\d+", "#", _norm(c.text))      # (page numbers differ from page to page)
                 if not key or key in seen:
                     continue
                 seen.add(key)
@@ -866,11 +903,25 @@ def _find_header_footer(pages):
                 rows[zone].setdefault(key, {})[pd.no] = c
     need = max(2, int(round(0.5 * n + 0.01)))
     hf = {"top": {}, "bottom": {}}
+    dropped = {"top": {}, "bottom": {}}                    # rows to leave out of the body without making them a header/footer row
     for zone in ("top", "bottom"):
         for key, cnt in counts[zone].items():
             if cnt >= need:
                 hf[zone][key] = rows[zone][key]
-    return hf, None
+        bands = {}                                         # one row per height: the same footer can be cut differently on some pages
+        for key in list(hf[zone]):
+            byp = hf[zone][key]
+            band = round(min(c.base for c in byp.values()) / 4)
+            if band in bands and len(byp) <= len(hf[zone][bands[band]]):
+                dropped[zone][key] = hf[zone].pop(key)
+            else:
+                if band in bands:
+                    dropped[zone][bands[band]] = hf[zone].pop(bands[band])
+                bands[band] = key
+        for key in list(hf[zone]):                         # a row that is only a piece of a longer one is the same text wrapped onto two lines
+            if any(key != o and key in o for o in hf[zone]):
+                dropped[zone][key] = hf[zone].pop(key)
+    return hf, dropped
 
 
 def _page_number_run(text, pageno):
@@ -912,6 +963,12 @@ def read_pdf_layout(path, progress=None, password=None, ocr=None, scan_pages=())
         mark_links(lines, page_links(pg))
         pd.tables_info = page_tables(pg, lines) if lines else []
         pd.fills = table_fills(pg) if pd.tables_info else []
+        bx, hl, vl = page_deco(pg)
+        tb = [t["bbox"] for t in pd.tables_info]
+        rules = [h for h in hl if 0.08 * pg.rect.height < h[1] < 0.9 * pg.rect.height                 # (not a header or footer separator)
+              and not any(t[0] - 3 <= h[0] and h[2] <= t[2] + 3 and t[1] - 3 <= h[1] <= t[3] + 3 for t in tb)
+              and not any(b[0] - 4 <= h[0] <= b[2] and (abs(h[1] - b[1]) < 3 or abs(h[1] - b[3]) < 3) for b in bx)]
+        pd.deco = (bx, hl, vl, rules)
         pd.imgs = page_images(pdf, pg, no)
         if no in scan_pages:                                   # the page picture of a recognised scan is not content
             pd.imgs = [i for i in pd.imgs if (i.x1 - i.x0) * (i.y1 - i.y0) < 0.8 * pd.w * pd.h]
@@ -934,10 +991,10 @@ def read_pdf_layout(path, progress=None, password=None, ocr=None, scan_pages=())
     except Exception:  # noqa: BLE001
         pass
     # ---- header and footer rows
-    hf, _ = _find_header_footer(pages)
+    hf, hf_dropped = _find_header_footer(pages)
     hf_lines = {}                              # (page, id(line)) -> True: lines that belong to a header or footer row
     for zone in ("top", "bottom"):
-        for key, byp in hf[zone].items():
+        for key, byp in list(hf[zone].items()) + list((hf_dropped or {}).get(zone, {}).items()):
             for pno, comp in byp.items():
                 for frag in (comp.region or [comp]):
                     hf_lines[(pno, id(frag))] = zone
@@ -1022,6 +1079,53 @@ def read_pdf_layout(path, progress=None, password=None, ocr=None, scan_pages=())
     return doc
 
 
+def _by_box(lines, boxes, avoid):
+    """Split consecutive lines by the filled box they sit in (None = no box) -> [(lines, box)]."""
+    out = []
+    for l in sorted(lines, key=lambda l: (l.base, l.x0)):
+        cy = (l.y0 + l.y1) / 2
+        hit = None
+        for b in boxes:
+            if b[0] - 2 <= l.x0 and l.x1 <= b[2] + 2 and b[1] - 1 <= cy <= b[3] + 1 and not any(a[0] <= b[0] + 1 and b[2] - 1 <= a[2] and a[1] <= b[1] + 1 and b[3] - 1 <= a[3] for a in avoid):
+                if hit is None or (b[2] - b[0]) * (b[3] - b[1]) < (hit[2] - hit[0]) * (hit[3] - hit[1]):
+                    hit = b
+        if out and out[-1][1] is hit:
+            out[-1][0].append(l)
+        else:
+            out.append(([l], hit))
+    return out
+
+
+def _decorate(paras, lines, box, deco):
+    """Shading of the box behind these lines, the box's frame, and a rule drawn just above or below the text."""
+    if not paras or not lines:
+        return
+    boxes, hl, vl, rules = deco
+    top, bot = min(l.y0 for l in lines), max(l.y1 for l in lines)
+    first, last = paras[0], paras[-1]
+    if box is not None:
+        if box[4].lower() != "#ffffff":
+            for p in paras:
+                p.fmt["shade"] = box[4]
+        bdr = {}
+        for side, ln in (("t", [h for h in hl if abs(h[1] - box[1]) < 3 and h[0] <= box[2] and h[2] >= box[0]]),
+                         ("b", [h for h in hl if abs(h[1] - box[3]) < 3 and h[0] <= box[2] and h[2] >= box[0]])):
+            if ln:
+                bdr[side] = (round(ln[0][5], 2), ln[0][4], 2.0)
+        for side, x in (("l", box[0]), ("r", box[2])):
+            v = [h for h in vl if abs(h[0] - x) < 3 and h[1] <= box[3] and h[3] >= box[1]]
+            if v:
+                bdr[side] = (round(v[0][5], 2), v[0][4], 2.0)
+        if bdr:
+            first.fmt["bdr"] = {**first.fmt.get("bdr", {}), **bdr}
+            last.fmt["bdr"] = {**last.fmt.get("bdr", {}), **{k: v for k, v in bdr.items() if k in ("b", "l", "r")}}
+        return
+    for h in rules:                                        # a rule under a heading: close below the last line
+        if bot - 2 <= h[1] <= bot + 16 and h[0] <= min(l.x0 for l in lines) + 6 and h[2] >= min(l.x1 for l in lines) - 1 and h[5] >= 0.5:
+            last.fmt["bdr"] = {**last.fmt.get("bdr", {}), "b": (round(h[5], 2), h[4], round(max(0.0, h[1] - bot), 1))}
+            break
+
+
 def _heading_level(p, pd, ctx):
     t = _plain(p.text)
     lv = ctx.headings.get((pd.no, t))
@@ -1047,6 +1151,7 @@ def _build_page(doc, pd, ctx, page, state):
     # items: lines, tables, pictures, figures
     lines = list(pd.lines)
     boxes = []
+    tbl_boxes = [(ti['bbox'][0], ti['bbox'][1], ti['bbox'][2], ti['bbox'][3]) for ti in pd.tables_info]
     # tables first: they take their lines
     used_ids = set()
     for ti in pd.tables_info:
@@ -1154,7 +1259,11 @@ def _build_page(doc, pd, ctx, page, state):
             nonlocal run
             if not run:
                 return
-            ps, last = build_paragraphs(run, rl, rr, ctx, pd.no, prev_bottom["v"] if prev_bottom["v"] is not None else (mt, 0.0), beside)
+            ps, last = [], None
+            for grp, box in _by_box(run, pd.deco[0], tbl_boxes):
+                sub, last = build_paragraphs(grp, rl, rr, ctx, pd.no, prev_bottom["v"] if prev_bottom["v"] is not None else (mt, 0.0), beside)
+                _decorate(sub, grp, box, pd.deco)
+                ps.extend(sub)
             for p in ps:
                 lv = _heading_level(p, pd, ctx)
                 if lv:
