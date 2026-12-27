@@ -273,3 +273,5 @@ empty for now and are filled one tab at a time; the old Editor in Tools stays un
 - **New Editor, Mailings tab:** Envelopes, Labels, Start Mail Merge, Select Recipients, Edit Recipient List, merge fields and rules, Preview Results with record navigation, Find Recipient, Check for Errors, Finish & Merge. Field and preview commands stay grey until a recipient list is connected, as in Word.
 
 - **New Editor, Review tab:** Spelling & Grammar, Word Count, Read Aloud, Check Accessibility, Language, Comments, Track Changes with Display for Review / Show Markup / Reviewing Pane, Accept / Reject, Compare, Restrict Editing, Hide Ink. Translate, Thesaurus and Block Authors are greyed out (online or cloud features).
+
+- **Thesaurus (Review tab):** an offline English thesaurus from Princeton WordNet 3.0 (assets/thesaurus.json.gz, built by tools/build_thesaurus.py; licence in assets/WORDNET-LICENSE.txt). It opens a pane on the right (button or Shift+F7) with meanings, synonyms and antonyms; clicking a word offers Insert, Copy and Look Up.

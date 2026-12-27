@@ -24,7 +24,7 @@ def test_proofing_speech_language(app):
     act(R.w["language"], "Set Proofing Language")
     assert [n for n, _ in got] == ["spelling", "word_count", "read_aloud", "accessibility", "language"]
     assert ("accessibility", "alt_text") in got and ("language", "proofing") in got
-    for k in ("thesaurus", "translate"):
+    for k in ("translate",):
         assert not R.w[k].isEnabled(), k
 
 

@@ -423,6 +423,9 @@ class WordEditorPage(QWidget):
         self._select("Home")
         self._update_all()
         QShortcut(QKeySequence("Ctrl+F1"), self, activated=self.toggle_ribbon)
+        self.selected_word = ""                        # the text engine keeps this up to date (the word at the cursor)
+        QShortcut(QKeySequence("Shift+F7"), self, activated=lambda: self.show_thesaurus(self.selected_word))
+        self.command.connect(self._frame_command)
         QShortcut(QKeySequence("Esc"), self, activated=self._escape)
 
     # ---- title bar
@@ -610,6 +613,10 @@ class WordEditorPage(QWidget):
         self.scroll.setFrameShape(QFrame.NoFrame)
         self.scroll.setFocusPolicy(Qt.StrongFocus)
         g.addWidget(self.scroll, 1, 2, 2, 1)
+        from .word_thesaurus import ThesaurusPane
+        self.thesaurus_pane = ThesaurusPane()
+        self.thesaurus_pane.insert.connect(lambda w: self.command.emit("replace_word", w))
+        g.addWidget(self.thesaurus_pane, 0, 3, 3, 1)
         g.setRowStretch(1, 1)
         g.setColumnStretch(2, 1)
         self.canvas.layout_changed.connect(self._update_all)
@@ -726,6 +733,16 @@ class WordEditorPage(QWidget):
 
     def title_bar_visible(self, on):
         self.layout().itemAt(0).widget().setVisible(on)
+
+    def _frame_command(self, name, value):
+        if name == "thesaurus":
+            self.show_thesaurus(self.selected_word)
+
+    def show_thesaurus(self, word="", on=True):
+        """Open (or close) the Thesaurus pane on the right and look the word up."""
+        self.thesaurus_pane.setVisible(on)
+        if on:
+            self.thesaurus_pane.look_up(word)
 
     def show_navigation(self, on=True):
         self.nav_pane.setVisible(on)

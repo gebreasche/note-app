@@ -5,7 +5,7 @@ language {proofing|preferences}, comment_new, comment_delete {one|shown|all}, co
 track_changes (bool), track_for {everyone|mine}, track_lock, display_review {simple|all|none|original}, show_markup {name: bool},
 review_pane {vertical|horizontal}, change {accept|reject: next|this|shown|all|stop}, change_go {prev|next}, compare {compare|combine},
 source_documents, block_authors, restrict_editing, hide_ink (bool).
-Translate and Thesaurus are greyed out (no online service and no thesaurus data in this app); Block Authors needs cloud co-authoring.
+Translate is greyed out (it needs an online service); the Thesaurus is offline (WordNet) and opens its pane; Block Authors needs cloud co-authoring.
 The comment and change buttons stay grey until the document has some (`set_comments_present`, `set_changes_present`).
 """
 from PySide6.QtCore import Qt
@@ -73,8 +73,7 @@ class Review(Builder):
     # ---- Proofing / Speech / Accessibility / Language
     def _proofing(self, g):
         g.body.addWidget(self.tall("spelling", "Editor (F7) — check spelling and grammar", "editor", "Spelling &&\nGrammar", 70))
-        self.stack(g, [self.small("thesaurus", "Thesaurus (Shift+F7) — no thesaurus data is included in this app", "thesaurus", "Thesaurus", 110,
-                                  enabled=False)],
+        self.stack(g, [self.small("thesaurus", "Thesaurus (Shift+F7) — find words that mean the same", "thesaurus", "Thesaurus", 110)],
                    [self.small("word_count", "Word Count — pages, words, characters, paragraphs and lines", "wordcount", "Word Count", 110)])
 
     def _speech(self, g):
