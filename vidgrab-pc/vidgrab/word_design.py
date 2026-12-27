@@ -133,37 +133,6 @@ class Design(Builder):
         self._background(r.group("Design", "Page Background"))
 
     # ---- helpers
-    def gallery(self, items, cols, command, extra=()):
-        """A drop-down with a grid of previews (items = (label, QPixmap, value)) followed by plain menu actions."""
-        m = QMenu(self.page)
-        host = QWidget()
-        g = QGridLayout(host)
-        g.setContentsMargins(6, 6, 6, 6)
-        g.setSpacing(4)
-        for i, (label, pm, value) in enumerate(items):
-            b = QToolButton()
-            b.setObjectName("wf_swatch")
-            b.setIcon(QIcon(pm))
-            b.setIconSize(pm.size())
-            b.setText(label)
-            b.setToolTip(label)
-            b.setToolButtonStyle(Qt.ToolButtonTextUnderIcon)
-            b.setFixedWidth(max(pm.width() + 14, 92))
-            b.clicked.connect(lambda _=False, v=value, mm=m: (mm.close(), self.cmd(command, v)))
-            g.addWidget(b, i // cols, i % cols)
-        wa = QWidgetAction(m)
-        wa.setDefaultWidget(host)
-        m.addAction(wa)
-        m.addSeparator()
-        for e in extra:
-            if e is None:
-                m.addSeparator()
-            else:
-                act = m.addAction(e[0], lambda n=e[1], v=e[2]: self.cmd(n, v))
-                if len(e) > 3:
-                    act.setEnabled(e[3])
-        return m
-
     def tall(self, key, tip, icon_name, text, width, menu=None, command=None):
         label = text + (" \u25be" if menu is not None else "")
         width = max(width, QFontMetrics(self.page.font()).horizontalAdvance(label) + 24)

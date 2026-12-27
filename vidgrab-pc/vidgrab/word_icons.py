@@ -880,6 +880,139 @@ def _rotate(p):
     p.drawPolygon(QPolygonF([QPointF(17, 2), QPointF(21, 8), QPointF(14, 8)]))
 
 
+# ---- References tab
+def _toc(p):
+    _page(p)
+    _lines(p, 8, 16, (7, 11, 15, 19), INK, 1.2)
+    _lines(p, 8, 11, (7,), GREEN, 1.8)
+
+
+def _addtext(p):
+    _lines(p, 4, 14, (6, 11, 16), INK, 1.5)
+    _pen(p, GREEN, 2)
+    p.drawLine(QPointF(17, 12), QPointF(17, 20))
+    p.drawLine(QPointF(13, 16), QPointF(21, 16))
+
+
+def _refresh(p):
+    _page(p, 4, 3, 13, 17)
+    _pen(p, GREEN, 1.7)
+    p.drawArc(QRectF(11, 11, 10, 10), 40 * 16, 270 * 16)
+    p.setBrush(QColor(GREEN))
+    p.setPen(Qt.NoPen)
+    p.drawPolygon(QPolygonF([QPointF(20, 9), QPointF(22.5, 14), QPointF(17, 13.5)]))
+
+
+def _footnote(p):
+    _text(p, QRectF(1, 3, 14, 18), "ab", 13, True, INK)
+    _text(p, QRectF(13, 1, 10, 10), "1", 9, True, RED)
+
+
+def _endnote(p):
+    _page(p)
+    _lines(p, 8, 16, (7, 10), INK, 1.2)
+    _lines(p, 8, 16, (18,), GREEN, 1.6)
+    _text(p, QRectF(7, 11, 10, 6), "1", 6, True, RED)
+
+
+def _nextnote(p):
+    _text(p, QRectF(1, 3, 14, 18), "ab", 12, True, INK)
+    _pen(p, GREEN, 1.8)
+    p.drawLine(QPointF(15, 15), QPointF(21, 15))
+    p.drawLine(QPointF(18.5, 12), QPointF(21, 15))
+    p.drawLine(QPointF(18.5, 18), QPointF(21, 15))
+
+
+def _shownotes(p):
+    _page(p)
+    _lines(p, 8, 16, (7, 10), INK, 1.2)
+    _pen(p, YELLOW, 1.6)
+    p.drawEllipse(QRectF(8, 13, 8, 6))
+    p.drawEllipse(QRectF(11, 14.5, 2, 2))
+
+
+def _searchtool(p):
+    _pen(p, BLUE, 1.8)
+    p.drawEllipse(QRectF(4, 4, 11, 11))
+    p.drawLine(QPointF(13, 13), QPointF(20, 20))
+
+
+def _researcher(p):
+    _page(p)
+    _pen(p, GREEN, 1.6)
+    p.drawEllipse(QRectF(8, 8, 6, 6))
+    p.drawLine(QPointF(13, 13), QPointF(17, 17))
+
+
+def _citation(p):
+    _page(p, 4, 3, 13, 17)
+    _lines(p, 7, 14, (8, 12), INK, 1.2)
+    _pen(p, GREEN, 2)
+    p.drawLine(QPointF(13, 17), QPointF(16, 20))
+    p.drawLine(QPointF(16, 20), QPointF(21, 12))
+
+
+def _sources(p):
+    _pen(p)
+    p.drawRoundedRect(QRectF(3, 6, 5, 15), 1, 1)
+    p.drawRoundedRect(QRectF(9, 4, 5, 17), 1, 1)
+    p.save()
+    p.translate(17, 13)
+    p.rotate(-15)
+    p.drawRoundedRect(QRectF(-2.5, -8, 5, 16), 1, 1)
+    p.restore()
+
+
+def _bibliography(p):
+    _page(p)
+    _lines(p, 8, 16, (8, 12, 16), BLUE, 1.2)
+    _text(p, QRectF(5, 2, 14, 7), "\u201c\u201d", 9, True, YELLOW)
+
+
+def _caption(p):
+    _pen(p)
+    p.drawRoundedRect(QRectF(3, 3, 18, 12), 2, 2)
+    _pen(p, GREEN, 1.4)
+    p.drawLine(QPointF(5, 12), QPointF(10, 7))
+    p.drawLine(QPointF(10, 7), QPointF(14, 11))
+    _lines(p, 6, 18, (19,), INK, 1.5)
+
+
+def _figures(p):
+    _lines(p, 3, 21, (5, 10, 15, 20), INK, 1.3)
+    p.setBrush(QColor(GREEN))
+    p.setPen(Qt.NoPen)
+    p.drawRect(QRectF(3, 8, 5, 4))
+
+
+def _markentry(p):
+    _page(p)
+    _lines(p, 8, 16, (8, 16), INK, 1.2)
+    p.setBrush(QColor(YELLOW))
+    p.setPen(Qt.NoPen)
+    p.drawRect(QRectF(7, 10, 10, 4))
+
+
+def _index(p):
+    _page(p)
+    _text(p, QRectF(5, 3, 14, 10), "A", 9, True, GREEN)
+    _lines(p, 8, 16, (14, 17), INK, 1.2)
+
+
+def _toa(p):
+    _pen(p)
+    p.drawLine(QPointF(12, 3), QPointF(12, 20))
+    p.drawLine(QPointF(5, 7), QPointF(19, 7))
+    p.drawLine(QPointF(7, 20), QPointF(17, 20))
+    _pen(p, YELLOW, 1.5)
+    p.drawLine(QPointF(5, 7), QPointF(3, 13))
+    p.drawLine(QPointF(5, 7), QPointF(7, 13))
+    p.drawLine(QPointF(19, 7), QPointF(17, 13))
+    p.drawLine(QPointF(19, 7), QPointF(21, 13))
+    p.drawArc(QRectF(3, 11, 4, 4), 180 * 16, 180 * 16)
+    p.drawArc(QRectF(17, 11, 4, 4), 180 * 16, 180 * 16)
+
+
 DRAW = {
     "paste": _paste, "cut": _cut, "copy": _copy, "painter": _painter, "bullets": _bullets, "numbering": _numbering,
     "multilevel": _multilevel, "dec_indent": lambda p: _indent(p, True), "inc_indent": lambda p: _indent(p, False),
@@ -898,7 +1031,10 @@ DRAW = {
     "inkshape": _inkshape, "inkmath": _inkmath, "canvas": _canvas, "replay": _replay, "addpen": _addpen,
     "actionpen": _actionpen,
     "themes": _themes, "colors": _colors, "fonts": _fonts, "pspacing": _pspacing, "effects_design": _effects_design,
-    "setdefault": _setdefault, "margins": _margins, "orientation": _orientation, "pagesize": _sizeicon, "columns": _columns,
+    "setdefault": _setdefault, "toc": _toc, "addtext": _addtext, "refresh": _refresh, "footnote": _footnote,
+    "endnote": _endnote, "nextnote": _nextnote, "shownotes": _shownotes, "searchtool": _searchtool, "researcher": _researcher,
+    "citation": _citation, "sources": _sources, "bibliography": _bibliography, "caption": _caption, "figures": _figures,
+    "markentry": _markentry, "index": _index, "toa": _toa, "margins": _margins, "orientation": _orientation, "pagesize": _sizeicon, "columns": _columns,
     "breaks": _breaks, "linenumbers": _linenumbers, "hyphen": _hyphen, "position": _position, "wrap": _wrap,
     "forward": lambda p: _stack(p, True), "backward": lambda p: _stack(p, False), "selpane": _selpane,
     "align_objs": _align_objs, "group": _group, "rotate": _rotate, "watermark": _watermark, "pagecolor": _pagecolor, "pageborders": _pageborders,

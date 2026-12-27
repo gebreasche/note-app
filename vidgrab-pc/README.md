@@ -267,3 +267,5 @@ empty for now and are filled one tab at a time; the old Editor in Tools stays un
 - **New Editor, Design tab:** Themes gallery, Style Sets, Colors (22 palettes), Fonts (11 pairings), Paragraph Spacing, Effects, Set as Default, Watermark gallery, Page Color and Page Borders. Online theme and watermark downloads are left out (offline app).
 
 - **New Editor, Layout tab:** Margins, Orientation, Size, Columns, Breaks, Line Numbers, Hyphenation, Indent and Spacing boxes, and Arrange (Position, Wrap Text, Bring Forward, Send Backward, Selection Pane, Align, Group, Rotate). Arrange buttons stay grey until an object is selected.
+
+- **New Editor, References tab:** Table of Contents (gallery), Footnotes and Endnotes, Citations (sources, 12 styles, Bibliography), Captions, Index and Table of Authorities. Search and Researcher are shown greyed out (online services).

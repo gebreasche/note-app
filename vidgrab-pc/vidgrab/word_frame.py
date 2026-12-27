@@ -25,7 +25,7 @@ GROUPS = {
     "Draw": ["Drawing Tools", "Stencils", "Edit", "Convert", "Insert", "Replay"],
     "Design": ["Document Formatting", "Page Background"],
     "Layout": ["Page Setup", "Paragraph", "Arrange"],
-    "References": ["Table of Contents", "Footnotes", "Citations & Bibliography", "Captions", "Index"],
+    "References": ["Table of Contents", "Footnotes", "Research", "Citations & Bibliography", "Captions", "Index", "Table of Authorities"],
     "Mailings": ["Create", "Start Mail Merge", "Write & Insert Fields", "Preview Results", "Finish"],
     "Review": ["Proofing", "Accessibility", "Comments", "Tracking", "Changes", "Compare", "Protect"],
     "View": ["Views", "Show", "Zoom", "Window"],
@@ -414,6 +414,8 @@ class WordEditorPage(QWidget):
         self.design = Design(self)
         from .word_layout import Layout
         self.layout_tab = Layout(self)
+        from .word_references import References
+        self.references = References(self)
         self._select("Home")
         self._update_all()
         QShortcut(QKeySequence("Ctrl+F1"), self, activated=self.toggle_ribbon)
