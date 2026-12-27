@@ -275,3 +275,5 @@ empty for now and are filled one tab at a time; the old Editor in Tools stays un
 - **New Editor, Review tab:** Spelling & Grammar, Word Count, Read Aloud, Check Accessibility, Language, Comments, Track Changes with Display for Review / Show Markup / Reviewing Pane, Accept / Reject, Compare, Restrict Editing, Hide Ink. Translate, Thesaurus and Block Authors are greyed out (online or cloud features).
 
 - **Thesaurus (Review tab):** an offline English thesaurus from Princeton WordNet 3.0 (assets/thesaurus.json.gz, built by tools/build_thesaurus.py; licence in assets/WORDNET-LICENSE.txt). It opens a pane on the right (button or Shift+F7) with meanings, synonyms and antonyms; clicking a word offers Insert, Copy and Look Up.
+
+- **Ribbon fits any window width (like Word):** when a tab is wider than the window, its right-most groups shrink into one button each (icon and name) that opens the group in a popup; they open out again when the window grows.

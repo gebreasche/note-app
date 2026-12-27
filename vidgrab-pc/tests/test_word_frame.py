@@ -106,3 +106,29 @@ def test_contextual_tabs_and_display_options(page, app):
     assert not page.tab_row.isVisible()
     page.set_display("full")
     assert page.tab_row.isVisible() and page.ribbon.isVisible()
+
+
+def test_ribbon_groups_collapse_like_word(app):
+    from vidgrab.word_frame import WordEditorPage
+    p = WordEditorPage()
+    p.resize(2300, 500)
+    p.show()
+    p._select("References")
+    app.processEvents()
+    tab = p.ribbon.stack.currentWidget()
+    assert not any(g.collapsed for g in tab.groups.values())          # a wide window shows everything
+    p.resize(1000, 500)
+    app.processEvents()
+    gone = [g for g in tab.groups.values() if g.collapsed]
+    assert gone and tab.groups["Table of Authorities"].collapsed       # the right-most go first
+    assert not tab.groups["Table of Contents"].collapsed
+    g = gone[0]
+    assert g.button.isVisible() and not g.inner.isVisible()
+    g._open_popup()
+    assert g.popup.isVisible() and g.inner.parent() is g.popup          # the group opens in a popup
+    g.popup.hide()
+    right = max(x.geometry().right() for x in tab.groups.values())
+    assert right <= tab.width()                                         # nothing is cut off any more
+    p.resize(2300, 500)
+    app.processEvents()
+    assert not any(x.collapsed for x in tab.groups.values()) and g.inner.parent() is g   # and they come back

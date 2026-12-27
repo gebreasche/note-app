@@ -93,15 +93,38 @@ def style() -> str:
 
 
 # ---------------------------------------------------------------- ribbon
+GROUP_ICONS = {
+    "Clipboard": "paste", "Font": "fontcolor", "Paragraph": "left", "Styles": "shading", "Editing": "find", "Voice": "mic",
+    "Sensitivity": "shield", "Editor": "editor", "Pages": "cover", "Tables": "table", "Illustrations": "pictures", "Media": "video",
+    "Links": "link", "Comments": "comment", "Header & Footer": "header", "Text": "textbox", "Symbols": "symbol",
+    "Drawing Tools": "lasso", "Stencils": "ruler", "Edit": "bgformat", "Convert": "inkshape", "Insert": "canvas", "Replay": "replay",
+    "Document Formatting": "themes", "Page Background": "pagecolor", "Page Setup": "margins", "Arrange": "position",
+    "Table of Contents": "toc", "Footnotes": "footnote", "Research": "searchtool", "Citations & Bibliography": "citation",
+    "Captions": "caption", "Index": "index", "Table of Authorities": "toa", "Create": "envelope", "Start Mail Merge": "startmerge",
+    "Write & Insert Fields": "insertfield", "Preview Results": "previewresults", "Finish": "finishmerge", "Proofing": "editor",
+    "Speech": "readaloud", "Accessibility": "accessibility", "Language": "language", "Tracking": "track", "Changes": "accept",
+    "Compare": "compare", "Protect": "restrict", "Ink": "hideink",
+}
+
+
 class Group(QWidget):
-    """One ribbon group: its buttons on top, its name below, and a launcher in the corner for the full dialog."""
+    """One ribbon group: its buttons on top, its name below, and a launcher in the corner for the full dialog.
+
+    When the window is too narrow the group collapses, as in Word, into one button (icon + name) that opens the group in a popup."""
     launched = Signal(str)
 
     def __init__(self, name):
         super().__init__()
         self.name = name
+        self.collapsed = False
         self.setObjectName("wf_grp")
-        v = QVBoxLayout(self)
+        outer = QHBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+        self.inner = QWidget()
+        self.inner.setObjectName("wf_grp")
+        outer.addWidget(self.inner)
+        v = QVBoxLayout(self.inner)
         v.setContentsMargins(6, 4, 6, 2)
         v.setSpacing(1)
         self.body = QHBoxLayout()
@@ -122,10 +145,63 @@ class Group(QWidget):
         self.launcher.setVisible(False)                   # shown once the group has a dialog to open
         foot.addWidget(self.launcher)
         v.addLayout(foot)
-        self.setMinimumWidth(78)
+        self.inner.setMinimumWidth(78)
+        self.button = None
+        self.popup = None
+        self._outer = outer
 
     def enable_launcher(self, on=True):
         self.launcher.setVisible(on)
+
+    # ---- collapsing
+    def _make_collapsed_parts(self):
+        from .word_icons import icon
+        b = QToolButton()
+        b.setObjectName("wf_btn")
+        b.setCursor(Qt.PointingHandCursor)
+        b.setIcon(icon(GROUP_ICONS.get(self.name, "group"), 32))
+        b.setIconSize(QSize(32, 32))
+        b.setText(self.name + " \u25be")
+        b.setToolTip(f"{self.name} — click to open the group")
+        b.setToolButtonStyle(Qt.ToolButtonTextUnderIcon)
+        b.setFixedHeight(Ribbon.HEIGHT - 14)
+        b.setMinimumWidth(66)
+        b.clicked.connect(self._open_popup)
+        self.button = b
+        pop = QFrame(self, Qt.Popup)
+        pop.setObjectName("wf_pop")
+        pop.setStyleSheet(f"QFrame#wf_pop{{background:{C['ribbon']};border:1px solid {C['line']};}}")
+        QHBoxLayout(pop).setContentsMargins(2, 2, 2, 2)
+        self.popup = pop
+
+    def set_collapsed(self, on):
+        if on == self.collapsed:
+            return
+        if self.button is None:
+            self._make_collapsed_parts()
+        self.collapsed = on
+        if on:
+            self._outer.removeWidget(self.inner)
+            self.popup.layout().addWidget(self.inner)
+            self.inner.show()
+            self._outer.addWidget(self.button)
+            self.button.show()
+        else:
+            self.popup.hide()
+            self._outer.removeWidget(self.button)
+            self.button.hide()
+            self.popup.layout().removeWidget(self.inner)
+            self._outer.addWidget(self.inner)
+            self.inner.show()
+        self._outer.invalidate()
+        self._outer.activate()
+        self.updateGeometry()
+
+    def _open_popup(self):
+        pop = self.popup
+        pop.adjustSize()
+        pop.move(self.mapToGlobal(self.rect().bottomLeft()))
+        pop.show()
 
 
 class RibbonTab(QWidget):
@@ -136,6 +212,7 @@ class RibbonTab(QWidget):
         h = QHBoxLayout(self)
         h.setContentsMargins(4, 0, 4, 0)
         h.setSpacing(0)
+        self.seps = []
         for i, n in enumerate(names):
             g = Group(n)
             self.groups[n] = g
@@ -145,7 +222,37 @@ class RibbonTab(QWidget):
                 sep.setFixedWidth(1)
                 sep.setStyleSheet(f"background:{C['line']};")
                 h.addWidget(sep)
+                self.seps.append(sep)
         h.addStretch(1)
+        self._fitting = False
+
+    def fit(self, avail=None):
+        """Collapse groups from the right, one at a time, until the tab fits the width (and open them again when there is room)."""
+        if self._fitting:
+            return
+        self._fitting = True
+        try:
+            avail = (self.width() if avail is None else avail) - 8 - 30          # margins and the collapse arrow
+            groups = list(self.groups.values())
+            for g in groups:
+                g.set_collapsed(False)
+            need = sum(g.sizeHint().width() for g in groups) + len(self.seps)
+            for g in reversed(groups):
+                if need <= avail:
+                    break
+                before = g.sizeHint().width()
+                g.set_collapsed(True)
+                need -= before - g.sizeHint().width()
+        finally:
+            self._fitting = False
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        self.fit()
+
+    def showEvent(self, e):
+        super().showEvent(e)
+        self.fit()
 
 
 class Ribbon(QFrame):
