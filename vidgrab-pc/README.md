@@ -261,3 +261,5 @@ empty for now and are filled one tab at a time; the old Editor in Tools stays un
 - **New Editor, Home tab:** Clipboard (Paste with options, Cut, Copy, Format Painter), Font, Paragraph, Styles gallery, Editing (Find/Replace/Select), and Dictate/Sensitivity/Editor. Buttons announce their commands; the text engine comes next. Dictate and Sensitivity are disabled on purpose (no speech engine, no labels).
 
 - **New Editor, Insert tab:** Pages, Tables (size grid, Draw Table, Quick Tables), Illustrations, Media, Links, Comments, Header & Footer, Text and Symbols, as buttons and menus that announce their commands. Online-only parts (stock and online pictures, cloud icons, add-ins, Copilot) are left out because the app is offline.
+
+- **New Editor, Draw tab:** Select, Lasso, Eraser (stroke / point), pens with colour, thickness and effect panels (click a chosen pen again), Action Pen, Add Pen, Ruler, Format Background, Ink to Shape / Math, Drawing Canvas, Ink Replay. Buttons announce their commands; the drawing surface comes later.

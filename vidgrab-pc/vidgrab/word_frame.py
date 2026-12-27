@@ -22,7 +22,7 @@ TABS = ["File", "Home", "Insert", "Draw", "Design", "Layout", "References", "Mai
 GROUPS = {
     "Home": ["Clipboard", "Font", "Paragraph", "Styles", "Editing", "Voice", "Sensitivity", "Editor"],
     "Insert": ["Pages", "Tables", "Illustrations", "Media", "Links", "Comments", "Header & Footer", "Text", "Symbols"],
-    "Draw": ["Drawing Tools"],
+    "Draw": ["Drawing Tools", "Stencils", "Edit", "Convert", "Insert", "Replay"],
     "Design": ["Document Formatting", "Page Background"],
     "Layout": ["Page Setup", "Paragraph", "Arrange"],
     "References": ["Table of Contents", "Footnotes", "Citations & Bibliography", "Captions", "Index"],
@@ -408,6 +408,8 @@ class WordEditorPage(QWidget):
         self.home = Home(self)
         from .word_insert import Insert
         self.insert = Insert(self)
+        from .word_draw import Draw
+        self.draw = Draw(self)
         self._select("Home")
         self._update_all()
         QShortcut(QKeySequence("Ctrl+F1"), self, activated=self.toggle_ribbon)

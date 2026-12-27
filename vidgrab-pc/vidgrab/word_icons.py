@@ -532,6 +532,176 @@ def _symbol(p):
     _text(p, QRectF(2, 1, 20, 22), "\u03a9", 18, True, GREEN)
 
 
+# ---- Draw tab
+def _select_tool(p):
+    _pen(p, INK, 1.4)
+    p.setBrush(QColor(INK))
+    p.drawPolygon(QPolygonF([QPointF(6, 3), QPointF(6, 19), QPointF(10, 15), QPointF(13, 21), QPointF(15.5, 20), QPointF(12.5, 14),
+                             QPointF(18, 14)]))
+
+
+def _lasso(p):
+    pen = QPen(QColor(INK), 1.4, Qt.DashLine)
+    p.setPen(pen)
+    p.setBrush(Qt.NoBrush)
+    p.drawEllipse(QRectF(3, 3, 17, 14))
+    _pen(p, INK, 1.4)
+    p.drawLine(QPointF(8, 16), QPointF(6, 21))
+    p.drawLine(QPointF(6, 21), QPointF(9, 21))
+
+
+def _eraser_tool(p):
+    p.save()
+    p.translate(12, 12)
+    p.rotate(-40)
+    p.translate(-12, -12)
+    p.setPen(QPen(QColor(INK), 1.2))
+    p.setBrush(QColor("#f4a6c0"))
+    p.drawRoundedRect(QRectF(4, 8, 8, 8), 1.5, 1.5)
+    p.setBrush(QColor("#e8f5ee"))
+    p.drawRoundedRect(QRectF(12, 8, 8, 8), 1.5, 1.5)
+    p.restore()
+    _lines(p, 3, 21, (21,), INK, 1.2)
+
+
+def _ruler(p):
+    p.save()
+    p.translate(12, 12)
+    p.rotate(-45)
+    p.translate(-12, -12)
+    _pen(p, INK, 1.3)
+    p.drawRoundedRect(QRectF(1, 8, 22, 8), 1.5, 1.5)
+    for i in range(5):
+        x = 4 + i * 4
+        p.drawLine(QPointF(x, 8), QPointF(x, 11 if i % 2 else 13))
+    p.restore()
+
+
+def _bgformat(p):
+    _page(p, 4, 3, 16, 18)
+    _lines(p, 7, 17, (8, 12, 16), BLUE, 1.2)
+    _pen(p, INK, 1.2)
+    p.drawLine(QPointF(9, 3), QPointF(9, 21))
+
+
+def _inkshape(p):
+    _pen(p, INK, 1.3)
+    p.setPen(QPen(QColor(INK), 1.3, Qt.DashLine))
+    p.drawEllipse(QRectF(3, 4, 9, 9))
+    _pen(p, GREEN, 1.8)
+    p.drawRect(QRectF(11, 11, 9, 9))
+    _pen(p, GREEN, 1.6)
+    p.drawLine(QPointF(8, 18), QPointF(11, 18))
+
+
+def _inkmath(p):
+    _text(p, QRectF(1, 2, 14, 16), "\u03c0", 15, True, BLUE)
+    _text(p, QRectF(10, 8, 14, 16), "\u2211", 15, True, GREEN)
+
+
+def _canvas(p):
+    _pen(p, INK, 1.3)
+    p.setPen(QPen(QColor(INK), 1.3, Qt.DashLine))
+    p.drawRect(QRectF(3, 4, 18, 16))
+    _pen(p, GREEN, 1.8)
+    path = QPainterPath()
+    path.moveTo(6, 15)
+    path.cubicTo(8, 6, 11, 6, 12, 12)
+    path.cubicTo(13, 17, 16, 9, 18, 11)
+    p.drawPath(path)
+
+
+def _replay(p):
+    _pen(p, INK, 1.5)
+    p.drawArc(QRectF(3, 3, 18, 18), 40 * 16, 290 * 16)
+    p.drawLine(QPointF(3, 4), QPointF(5, 8))
+    p.drawLine(QPointF(3, 4), QPointF(8, 4))
+    p.setBrush(QColor(GREEN))
+    p.setPen(Qt.NoPen)
+    p.drawPolygon(QPolygonF([QPointF(10, 8), QPointF(10, 16), QPointF(16, 12)]))
+
+
+def _addpen(p):
+    _pen(p, GREEN, 2.2)
+    p.drawLine(QPointF(12, 5), QPointF(12, 19))
+    p.drawLine(QPointF(5, 12), QPointF(19, 12))
+
+
+def _actionpen(p):
+    _pen(p, INK, 1.2)
+    p.setBrush(QColor(BLUE))
+    p.drawPolygon(QPolygonF([QPointF(8, 2), QPointF(16, 2), QPointF(16, 13), QPointF(12, 20), QPointF(8, 13)]))
+    p.setPen(Qt.NoPen)
+    p.setBrush(QColor(YELLOW))
+    for cx, cy, r in ((19, 17, 2.4), (15, 21, 1.4), (21, 21, 1.1)):
+        p.drawEllipse(QPointF(cx, cy), r, r)
+
+
+EFFECTS = {"Rainbow": ["#ff4d4d", "#ffd93d", "#3ddc84", "#3d9bff", "#a84dff"],
+           "Galaxy": ["#2b1b6b", "#7a3fbf", "#e06fb0", "#3d6fe0"],
+           "Lava": ["#5a0a0a", "#d62d0a", "#ff9a1a", "#ffe14d"],
+           "Ocean": ["#0a2f6b", "#1a7fd1", "#4fd6e0", "#c8f3ff"],
+           "Bronze": ["#6b3f1a", "#c98a4b", "#f0c391", "#8a5226"],
+           "Silver": ["#6e7478", "#d5dadd", "#ffffff", "#9aa1a5"],
+           "Gold": ["#8a6a0a", "#f0c419", "#fff3a8", "#b8860b"],
+           "Rose Gold": ["#8a4a4a", "#e8a39a", "#ffe0d6", "#b76e6e"]}
+
+
+def effect_css(name):
+    st = EFFECTS[name]
+    stops = ", ".join(f"stop:{i / (len(st) - 1):.2f} {c}" for i, c in enumerate(st))
+    return f"qlineargradient(x1:0, y1:0, x2:1, y2:1, {stops})"
+
+
+def _inkfill(color, effect):
+    from PySide6.QtGui import QLinearGradient
+    if effect in EFFECTS:
+        g = QLinearGradient(0, 0, 24, 24)
+        st = EFFECTS[effect]
+        for i, c in enumerate(st):
+            g.setColorAt(i / (len(st) - 1), QColor(c))
+        return g
+    return QColor(color)
+
+
+def _draw_pen(p, kind, color, effect):
+    fill = _inkfill(color, effect)
+    p.setPen(QPen(QColor(INK), 1.0))
+    if kind == "highlighter":
+        p.setBrush(QColor("#3a4a42"))
+        p.drawRoundedRect(QRectF(6, 2, 12, 6), 1.5, 1.5)
+        p.setBrush(QColor(INK))
+        p.drawPolygon(QPolygonF([QPointF(6, 8), QPointF(18, 8), QPointF(18, 13), QPointF(14, 19), QPointF(10, 19), QPointF(6, 13)]))
+        p.setPen(Qt.NoPen)
+        p.setBrush(fill)
+        p.drawPolygon(QPolygonF([QPointF(10, 15), QPointF(14, 15), QPointF(14, 19), QPointF(10, 19)]))
+    else:
+        body = "#9aa5a0" if kind == "pencil" else None
+        p.setBrush(QColor(body) if body else fill)
+        p.drawPolygon(QPolygonF([QPointF(9, 2), QPointF(15, 2), QPointF(15, 14), QPointF(12, 20), QPointF(9, 14)]))
+        p.setBrush(QColor("#e6c28a") if kind == "pencil" else QColor(INK))
+        p.drawPolygon(QPolygonF([QPointF(9, 14), QPointF(15, 14), QPointF(12, 20)]))
+        p.setPen(Qt.NoPen)
+        p.setBrush(fill)
+        p.drawPolygon(QPolygonF([QPointF(11, 18), QPointF(13, 18), QPointF(12, 20)]))
+    p.setPen(Qt.NoPen)
+    p.setBrush(fill)
+    p.drawRoundedRect(QRectF(5, 21, 14, 2.4), 1.2, 1.2)
+
+
+def pen_icon(kind, color="#000000", effect=None, size=32):
+    """The icon of a pen / pencil / highlighter slot: the tool drawn in its ink colour (or effect)."""
+    pm = QPixmap(size * 2, size * 2)
+    pm.fill(Qt.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.Antialiasing)
+    p.scale(size * 2 / 24.0, size * 2 / 24.0)
+    _draw_pen(p, kind, color, effect)
+    p.end()
+    pm.setDevicePixelRatio(2.0)
+    return QIcon(pm)
+
+
 DRAW = {
     "paste": _paste, "cut": _cut, "copy": _copy, "painter": _painter, "bullets": _bullets, "numbering": _numbering,
     "multilevel": _multilevel, "dec_indent": lambda p: _indent(p, True), "inc_indent": lambda p: _indent(p, False),
@@ -546,6 +716,9 @@ DRAW = {
     "header": lambda p: _hf(p, "header"), "footer": lambda p: _hf(p, "footer"), "pagenum": lambda p: _hf(p, "num"),
     "textbox": _textbox, "quickparts": _quickparts, "wordart": _wordart, "dropcap": _dropcap, "signature": _signature,
     "datetime": _datetime, "object": _object, "equation": _equation, "symbol": _symbol,
+    "select_tool": _select_tool, "lasso": _lasso, "eraser_tool": _eraser_tool, "ruler": _ruler, "bgformat": _bgformat,
+    "inkshape": _inkshape, "inkmath": _inkmath, "canvas": _canvas, "replay": _replay, "addpen": _addpen,
+    "actionpen": _actionpen,
 }
 
 
