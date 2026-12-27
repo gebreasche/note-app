@@ -416,6 +416,8 @@ class WordEditorPage(QWidget):
         self.layout_tab = Layout(self)
         from .word_references import References
         self.references = References(self)
+        from .word_mailings import Mailings
+        self.mailings = Mailings(self)
         self._select("Home")
         self._update_all()
         QShortcut(QKeySequence("Ctrl+F1"), self, activated=self.toggle_ribbon)

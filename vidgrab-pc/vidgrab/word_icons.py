@@ -1013,6 +1013,137 @@ def _toa(p):
     p.drawArc(QRectF(17, 11, 4, 4), 180 * 16, 180 * 16)
 
 
+# ---- Mailings tab
+def _envelope(p):
+    _pen(p)
+    p.drawRoundedRect(QRectF(3, 6, 18, 13), 1.5, 1.5)
+    p.drawLine(QPointF(3, 7), QPointF(12, 14))
+    p.drawLine(QPointF(21, 7), QPointF(12, 14))
+
+
+def _labels(p):
+    _pen(p)
+    p.drawRoundedRect(QRectF(3, 4, 18, 16), 1.5, 1.5)
+    for y in (7, 12.5):
+        p.drawRect(QRectF(5, y, 6, 4))
+        p.drawRect(QRectF(13, y, 6, 4))
+    p.drawRect(QRectF(5, 18, 14, 0.1))
+
+
+def _startmerge(p):
+    _page(p, 4, 3, 13, 17)
+    _lines(p, 7, 14, (8, 12), INK, 1.2)
+    _pen(p, BLUE, 1.6)
+    p.drawRoundedRect(QRectF(12, 13, 9, 7), 1, 1)
+    p.drawLine(QPointF(12, 14), QPointF(16.5, 17.5))
+    p.drawLine(QPointF(21, 14), QPointF(16.5, 17.5))
+
+
+def _recipients(p):
+    _pen(p)
+    p.drawEllipse(QRectF(8, 3, 8, 8))
+    p.drawArc(QRectF(4, 12, 16, 14), 0, 180 * 16)
+    _pen(p, GREEN, 1.6)
+    p.drawLine(QPointF(19, 5), QPointF(19, 11))
+    p.drawLine(QPointF(16, 8), QPointF(22, 8))
+
+
+def _editlist(p):
+    _pen(p)
+    p.drawRect(QRectF(3, 4, 18, 16))
+    for y in (9, 14):
+        p.drawLine(QPointF(3, y), QPointF(21, y))
+    p.drawLine(QPointF(9, 4), QPointF(9, 20))
+    _pen(p, YELLOW, 1.8)
+    p.drawLine(QPointF(13, 19), QPointF(21, 11))
+
+
+def _mergefields(p):
+    _page(p)
+    p.setBrush(QColor("#9aa5a0"))
+    p.setPen(Qt.NoPen)
+    p.drawRect(QRectF(7, 8, 10, 4))
+    _lines(p, 8, 16, (16,), INK, 1.2)
+    _text(p, QRectF(7, 8, 10, 4), "\u00ab\u00bb", 5, True, "#04130b")
+
+
+def _addressblock(p):
+    _page(p)
+    _lines(p, 8, 16, (7, 11, 15), INK, 1.4)
+    _lines(p, 8, 12, (7,), GREEN, 1.8)
+
+
+def _greeting(p):
+    _pen(p)
+    p.drawRoundedRect(QRectF(3, 4, 18, 14), 2, 2)
+    _text(p, QRectF(3, 4, 18, 14), "Dear", 7, True, INK)
+    p.drawLine(QPointF(8, 18), QPointF(8, 22))
+    p.drawLine(QPointF(8, 22), QPointF(12, 18))
+
+
+def _insertfield(p):
+    _page(p)
+    p.setBrush(QColor("#9aa5a0"))
+    p.setPen(Qt.NoPen)
+    p.drawRect(QRectF(7, 6, 10, 4))
+    _pen(p, GREEN, 2)
+    p.drawLine(QPointF(15, 14), QPointF(15, 20))
+    p.drawLine(QPointF(12, 17), QPointF(18, 17))
+
+
+def _rules(p):
+    _pen(p, YELLOW, 1.6)
+    p.drawPolygon(QPolygonF([QPointF(12, 3), QPointF(20, 12), QPointF(12, 21), QPointF(4, 12)]))
+    _text(p, QRectF(4, 6, 16, 12), "?", 9, True, INK)
+
+
+def _matchfields(p):
+    _pen(p)
+    p.drawRect(QRectF(3, 5, 7, 4))
+    p.drawRect(QRectF(3, 15, 7, 4))
+    p.drawRect(QRectF(14, 5, 7, 4))
+    p.drawRect(QRectF(14, 15, 7, 4))
+    _pen(p, GREEN, 1.4)
+    p.drawLine(QPointF(10, 7), QPointF(14, 7))
+    p.drawLine(QPointF(10, 17), QPointF(14, 17))
+
+
+def _previewresults(p):
+    _page(p)
+    _text(p, QRectF(5, 5, 14, 8), "\u00ab\u00bb", 7, True, "#9aa5a0")
+    _pen(p, GREEN, 1.6)
+    p.drawEllipse(QRectF(8, 13, 8, 6))
+    p.drawEllipse(QRectF(11, 14.5, 2, 2))
+
+
+def _findrecipient(p):
+    _pen(p)
+    p.drawEllipse(QRectF(3, 3, 8, 8))
+    p.drawArc(QRectF(1, 11, 12, 12), 0, 180 * 16)
+    _pen(p, BLUE, 1.8)
+    p.drawEllipse(QRectF(12, 11, 7, 7))
+    p.drawLine(QPointF(18, 17), QPointF(22, 21))
+
+
+def _checkerrors(p):
+    _page(p)
+    _lines(p, 8, 16, (8, 12), INK, 1.2)
+    _pen(p, RED, 2)
+    p.drawLine(QPointF(13, 15), QPointF(19, 21))
+    p.drawLine(QPointF(19, 15), QPointF(13, 21))
+
+
+def _finishmerge(p):
+    _page(p, 3, 3, 12, 16)
+    _lines(p, 6, 12, (8, 12), INK, 1.2)
+    p.setBrush(QColor(GREEN))
+    p.setPen(Qt.NoPen)
+    p.drawRoundedRect(QRectF(11, 12, 11, 9), 1.5, 1.5)
+    _pen(p, "#04130b", 1.6)
+    p.drawLine(QPointF(13.5, 16.5), QPointF(15.5, 18.5))
+    p.drawLine(QPointF(15.5, 18.5), QPointF(19.5, 14.5))
+
+
 DRAW = {
     "paste": _paste, "cut": _cut, "copy": _copy, "painter": _painter, "bullets": _bullets, "numbering": _numbering,
     "multilevel": _multilevel, "dec_indent": lambda p: _indent(p, True), "inc_indent": lambda p: _indent(p, False),
@@ -1031,7 +1162,10 @@ DRAW = {
     "inkshape": _inkshape, "inkmath": _inkmath, "canvas": _canvas, "replay": _replay, "addpen": _addpen,
     "actionpen": _actionpen,
     "themes": _themes, "colors": _colors, "fonts": _fonts, "pspacing": _pspacing, "effects_design": _effects_design,
-    "setdefault": _setdefault, "toc": _toc, "addtext": _addtext, "refresh": _refresh, "footnote": _footnote,
+    "setdefault": _setdefault, "envelope": _envelope, "labels": _labels, "startmerge": _startmerge, "recipients": _recipients,
+    "editlist": _editlist, "mergefields": _mergefields, "addressblock": _addressblock, "greeting": _greeting,
+    "insertfield": _insertfield, "rules": _rules, "matchfields": _matchfields, "previewresults": _previewresults,
+    "findrecipient": _findrecipient, "checkerrors": _checkerrors, "finishmerge": _finishmerge, "toc": _toc, "addtext": _addtext, "refresh": _refresh, "footnote": _footnote,
     "endnote": _endnote, "nextnote": _nextnote, "shownotes": _shownotes, "searchtool": _searchtool, "researcher": _researcher,
     "citation": _citation, "sources": _sources, "bibliography": _bibliography, "caption": _caption, "figures": _figures,
     "markentry": _markentry, "index": _index, "toa": _toa, "margins": _margins, "orientation": _orientation, "pagesize": _sizeicon, "columns": _columns,
