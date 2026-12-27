@@ -12,7 +12,7 @@ from .word_frame import C
 from .word_icons import icon
 
 FONT_SIZES = ["8", "9", "10", "10.5", "11", "12", "14", "16", "18", "20", "22", "24", "26", "28", "36", "48", "72"]
-DEFAULT_FONT, DEFAULT_SIZE = "Calibri", "11"
+DEFAULT_FONT, DEFAULT_SIZE = "Times New Roman", "12"
 
 PALETTE = ["#000000", "#7f7f7f", "#c00000", "#ff0000", "#ffc000", "#ffff00", "#92d050", "#00b050", "#00b0f0", "#0070c0",
            "#002060", "#7030a0", "#ffffff", "#d9d9d9", "#f4b183", "#ffd966", "#c5e0b3", "#bdd7ee", "#b4a7d6", "#ead1dc"]
@@ -382,7 +382,7 @@ class Home:
     def _swatch_paint(self):
         for k, b in enumerate(self.style_boxes):
             sid, name, px, bold, ital, col = STYLES[(self.style_first + k) % len(STYLES)]
-            f = QFont("Calibri")
+            f = QFont(DEFAULT_FONT)
             f.setPixelSize(px)
             f.setBold(bold)
             f.setItalic(ital)
