@@ -702,6 +702,75 @@ def pen_icon(kind, color="#000000", effect=None, size=32):
     return QIcon(pm)
 
 
+# ---- Design tab
+def _themes(p):
+    _pen(p)
+    p.drawRoundedRect(QRectF(3, 3, 18, 18), 2, 2)
+    _text(p, QRectF(3, 3, 18, 12), "Aa", 10, True, INK)
+    p.setPen(Qt.NoPen)
+    for i, c in enumerate((BLUE, GREEN, YELLOW, RED)):
+        p.setBrush(QColor(c))
+        p.drawRect(QRectF(5 + i * 3.6, 16, 3.2, 3.2))
+
+
+def _colors(p):
+    p.setPen(Qt.NoPen)
+    for (x, y), c in zip(((3, 3), (12.5, 3), (3, 12.5), (12.5, 12.5)), ("#2f6f8f", "#d9e2dc", BLUE, GREEN)):
+        p.setBrush(QColor(c))
+        p.drawRoundedRect(QRectF(x, y, 8.5, 8.5), 1.5, 1.5)
+
+
+def _fonts(p):
+    _pen(p)
+    p.drawRoundedRect(QRectF(3, 3, 18, 18), 2, 2)
+    _text(p, QRectF(3, 3, 18, 18), "A", 15, True, INK)
+
+
+def _pspacing(p):
+    _lines(p, 10, 21, (5, 9, 15, 19), INK, 1.5)
+    _pen(p, GREEN, 1.6)
+    p.drawLine(QPointF(5, 5), QPointF(5, 19))
+    p.drawLine(QPointF(3, 7), QPointF(5, 5))
+    p.drawLine(QPointF(7, 7), QPointF(5, 5))
+    p.drawLine(QPointF(3, 17), QPointF(5, 19))
+    p.drawLine(QPointF(7, 17), QPointF(5, 19))
+
+
+def _effects_design(p):
+    p.setPen(Qt.NoPen)
+    p.setBrush(QColor("#06140d"))
+    p.drawEllipse(QRectF(6, 6, 15, 15))
+    p.setBrush(QColor(BLUE))
+    p.drawEllipse(QRectF(3, 3, 15, 15))
+
+
+def _setdefault(p):
+    _pen(p, GREEN, 1.8)
+    p.drawEllipse(QRectF(3, 3, 18, 18))
+    p.drawLine(QPointF(8, 12.5), QPointF(11, 15.5))
+    p.drawLine(QPointF(11, 15.5), QPointF(16.5, 9))
+
+
+def _watermark(p):
+    _page(p)
+    _text(p, QRectF(4, 5, 16, 14), "A", 16, True, RED)
+
+
+def _pagecolor(p):
+    _page(p)
+    p.setPen(Qt.NoPen)
+    p.setBrush(QColor(BLUE))
+    p.drawPolygon(QPolygonF([QPointF(9, 11), QPointF(14, 6), QPointF(19, 11), QPointF(14, 16)]))
+    p.setBrush(QColor(YELLOW))
+    p.drawEllipse(QRectF(15, 17, 4, 4))
+
+
+def _pageborders(p):
+    _page(p)
+    _pen(p, "#ff9d3d", 2)
+    p.drawRect(QRectF(7, 6, 10, 12))
+
+
 DRAW = {
     "paste": _paste, "cut": _cut, "copy": _copy, "painter": _painter, "bullets": _bullets, "numbering": _numbering,
     "multilevel": _multilevel, "dec_indent": lambda p: _indent(p, True), "inc_indent": lambda p: _indent(p, False),
@@ -719,6 +788,8 @@ DRAW = {
     "select_tool": _select_tool, "lasso": _lasso, "eraser_tool": _eraser_tool, "ruler": _ruler, "bgformat": _bgformat,
     "inkshape": _inkshape, "inkmath": _inkmath, "canvas": _canvas, "replay": _replay, "addpen": _addpen,
     "actionpen": _actionpen,
+    "themes": _themes, "colors": _colors, "fonts": _fonts, "pspacing": _pspacing, "effects_design": _effects_design,
+    "setdefault": _setdefault, "watermark": _watermark, "pagecolor": _pagecolor, "pageborders": _pageborders,
 }
 
 

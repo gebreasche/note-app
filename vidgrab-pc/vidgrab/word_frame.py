@@ -410,6 +410,8 @@ class WordEditorPage(QWidget):
         self.insert = Insert(self)
         from .word_draw import Draw
         self.draw = Draw(self)
+        from .word_design import Design
+        self.design = Design(self)
         self._select("Home")
         self._update_all()
         QShortcut(QKeySequence("Ctrl+F1"), self, activated=self.toggle_ribbon)

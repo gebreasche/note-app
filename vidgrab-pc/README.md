@@ -263,3 +263,5 @@ empty for now and are filled one tab at a time; the old Editor in Tools stays un
 - **New Editor, Insert tab:** Pages, Tables (size grid, Draw Table, Quick Tables), Illustrations, Media, Links, Comments, Header & Footer, Text and Symbols, as buttons and menus that announce their commands. Online-only parts (stock and online pictures, cloud icons, add-ins, Copilot) are left out because the app is offline.
 
 - **New Editor, Draw tab:** Select, Lasso, Eraser (stroke / point), pens with colour, thickness and effect panels (click a chosen pen again), Action Pen, Add Pen, Ruler, Format Background, Ink to Shape / Math, Drawing Canvas, Ink Replay. Buttons announce their commands; the drawing surface comes later.
+
+- **New Editor, Design tab:** Themes gallery, Style Sets, Colors (22 palettes), Fonts (11 pairings), Paragraph Spacing, Effects, Set as Default, Watermark gallery, Page Color and Page Borders. Online theme and watermark downloads are left out (offline app).
