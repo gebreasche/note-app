@@ -28,6 +28,7 @@ READER_EXTS = NATIVE_EXTS | CONVERT_EXTS
 from .reader_gui import ReaderPage
 from .store_gui import StorePage
 from .tools_gui import ToolsPage
+from .word_frame import WordEditorPage
 from .widgets import ElidedLabel, fmt_size, fmt_time, load_thumb, open_path, reveal, run_bg
 
 SITES = [
@@ -441,6 +442,7 @@ class MainWindow(QMainWindow):
         self.incog.setChecked(settings.incognito)
         self.incog.toggled.connect(self._set_incognito)
         sl.addWidget(self.incog)
+        self.side = side
         outer.addWidget(side)
 
         # --- main column
@@ -448,6 +450,7 @@ class MainWindow(QMainWindow):
         v = QVBoxLayout(main)
         v.setContentsMargins(22, 20, 22, 10)
         v.setSpacing(12)
+        self.main_col = v
         outer.addWidget(main, 1)
 
         hero = self.hero = QFrame()
@@ -530,6 +533,8 @@ class MainWindow(QMainWindow):
         self.tabs.addTab(self.tools, "🛠   Tools")
         self.reader = ReaderPage(self)
         self.tabs.addTab(self.reader, "📖   Reader")
+        self.word = WordEditorPage(self)
+        self.tabs.addTab(self.word, "✍   Editor")
         QTimer.singleShot(4000, self.tools.pages["sync"].auto_start)
         self._build_settings_tab()
         self.tabs.on_change = self._page_changed
@@ -754,13 +759,20 @@ class MainWindow(QMainWindow):
 
         run_bg(engine.update, ok, err)
 
+    def toggle_side(self):
+        self.side.setVisible(not self.side.isVisible())
+
     def _page_changed(self, i):
+        editor = self.tabs.stack.widget(i) is self.word      # the Editor fills the whole window, like a word processor
+        self.side.setVisible(not editor)
+        self.main_col.setContentsMargins(*((0, 0, 0, 0) if editor else (22, 20, 22, 10)))
         self.hero.setVisible(i <= 3)   # the link box belongs to Discover / Downloads / Library / Books & Apps
         if i != self.TOOLS_INDEX:
             self.tools.pages["cut"].stop()
 
     TOOLS_INDEX = 4
     READER_INDEX = 5
+    EDITOR_INDEX = 6
 
     def open_reader(self, path):
         self.tabs.setCurrentIndex(self.READER_INDEX)
