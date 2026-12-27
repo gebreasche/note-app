@@ -262,6 +262,276 @@ def _quick(p, kind):
         p.drawRect(QRectF(7, 13, 10, 7))
 
 
+# ---- Insert tab
+def _page(p, x=5, y=3, w=14, h=18, fold=True):
+    _pen(p)
+    p.drawRoundedRect(QRectF(x, y, w, h), 1.5, 1.5)
+
+
+def _cover(p):
+    _page(p)
+    p.setBrush(QColor(GREEN))
+    p.setPen(Qt.NoPen)
+    p.drawRect(QRectF(5, 3, 14, 6))
+    _lines(p, 8, 16, (13, 16.5), INK, 1.2)
+
+
+def _blankpage(p):
+    _page(p)
+    _pen(p, GREEN, 1.6)
+    p.drawLine(QPointF(12, 9), QPointF(12, 15))
+    p.drawLine(QPointF(9, 12), QPointF(15, 12))
+
+
+def _pagebreak(p):
+    _pen(p)
+    p.drawRoundedRect(QRectF(6, 2, 12, 7), 1.5, 1.5)
+    p.drawRoundedRect(QRectF(6, 15, 12, 7), 1.5, 1.5)
+    pen = QPen(QColor(GREEN), 1.6, Qt.DashLine)
+    p.setPen(pen)
+    p.drawLine(QPointF(3, 12), QPointF(21, 12))
+
+
+def _table(p):
+    _pen(p)
+    p.drawRoundedRect(QRectF(3, 4, 18, 16), 1.5, 1.5)
+    p.setBrush(QColor(GREEN))
+    p.drawRect(QRectF(3, 4, 18, 4))
+    p.setBrush(Qt.NoBrush)
+    _pen(p, INK, 1.2)
+    p.drawLine(QPointF(3, 12), QPointF(21, 12))
+    p.drawLine(QPointF(3, 16), QPointF(21, 16))
+    p.drawLine(QPointF(9, 4), QPointF(9, 20))
+    p.drawLine(QPointF(15, 4), QPointF(15, 20))
+
+
+def _drawtable(p):
+    _table(p)
+    _pen(p, YELLOW, 1.8)
+    p.drawLine(QPointF(14, 22), QPointF(22, 14))
+
+
+def _converttable(p):
+    _lines(p, 3, 11, (6, 10, 14, 18), INK, 1.4)
+    _pen(p, GREEN, 1.6)
+    p.drawLine(QPointF(12, 12), QPointF(15, 12))
+    p.drawLine(QPointF(13.5, 10), QPointF(15, 12))
+    p.drawLine(QPointF(13.5, 14), QPointF(15, 12))
+    _pen(p)
+    p.drawRect(QRectF(16, 6, 6, 12))
+    p.drawLine(QPointF(16, 12), QPointF(22, 12))
+
+
+def _excel(p):
+    p.setPen(Qt.NoPen)
+    p.setBrush(QColor("#1d9b5a"))
+    p.drawRoundedRect(QRectF(3, 3, 18, 18), 2, 2)
+    _text(p, QRectF(3, 3, 18, 18), "X", 13, True, "#ffffff")
+
+
+def _pictures(p):
+    _pen(p)
+    p.drawRoundedRect(QRectF(3, 4, 18, 16), 2, 2)
+    p.setBrush(QColor(YELLOW))
+    p.setPen(Qt.NoPen)
+    p.drawEllipse(QRectF(6, 7, 3.5, 3.5))
+    p.setBrush(QColor(GREEN))
+    path = QPainterPath()
+    path.moveTo(4, 19)
+    path.lineTo(10, 12)
+    path.lineTo(14, 16)
+    path.lineTo(16.5, 13.5)
+    path.lineTo(20, 19)
+    path.closeSubpath()
+    p.drawPath(path)
+
+
+def _shapes(p):
+    _pen(p, BLUE, 1.6)
+    p.drawEllipse(QRectF(11, 3, 10, 10))
+    _pen(p, GREEN, 1.6)
+    p.drawRect(QRectF(3, 11, 9, 9))
+    _pen(p, YELLOW, 1.6)
+    p.drawPolygon(QPolygonF([QPointF(15, 21), QPointF(21, 21), QPointF(18, 15)]))
+
+
+def _icons(p):
+    _pen(p, YELLOW, 1.5)
+    path = QPainterPath()
+    cx, cy = 12, 12
+    import math
+    for i in range(10):
+        r = 9 if i % 2 == 0 else 4
+        a = -math.pi / 2 + i * math.pi / 5
+        pt = QPointF(cx + r * math.cos(a), cy + r * math.sin(a))
+        path.moveTo(pt) if i == 0 else path.lineTo(pt)
+    path.closeSubpath()
+    p.drawPath(path)
+
+
+def _models3d(p):
+    _pen(p, BLUE, 1.5)
+    p.drawPolygon(QPolygonF([QPointF(12, 3), QPointF(20, 7.5), QPointF(20, 16.5), QPointF(12, 21), QPointF(4, 16.5),
+                             QPointF(4, 7.5)]))
+    p.drawLine(QPointF(4, 7.5), QPointF(12, 12))
+    p.drawLine(QPointF(20, 7.5), QPointF(12, 12))
+    p.drawLine(QPointF(12, 12), QPointF(12, 21))
+
+
+def _smartart(p):
+    _pen(p, GREEN, 1.4)
+    p.drawRoundedRect(QRectF(8, 2.5, 8, 6), 1.5, 1.5)
+    p.drawRoundedRect(QRectF(2.5, 15.5, 8, 6), 1.5, 1.5)
+    p.drawRoundedRect(QRectF(13.5, 15.5, 8, 6), 1.5, 1.5)
+    _pen(p, INK, 1.2)
+    p.drawLine(QPointF(12, 8.5), QPointF(12, 12))
+    p.drawLine(QPointF(6.5, 12), QPointF(17.5, 12))
+    p.drawLine(QPointF(6.5, 12), QPointF(6.5, 15.5))
+    p.drawLine(QPointF(17.5, 12), QPointF(17.5, 15.5))
+
+
+def _chart(p):
+    p.setPen(Qt.NoPen)
+    for x, h, c in ((4, 8, BLUE), (9.5, 14, GREEN), (15, 10, YELLOW)):
+        p.setBrush(QColor(c))
+        p.drawRect(QRectF(x, 21 - h, 4.5, h))
+    _pen(p, INK, 1.3)
+    p.drawLine(QPointF(3, 3), QPointF(3, 21))
+    p.drawLine(QPointF(3, 21), QPointF(21, 21))
+
+
+def _screenshot(p):
+    _pen(p)
+    p.drawRoundedRect(QRectF(3, 5, 18, 14), 2, 2)
+    _pen(p, GREEN, 1.6)
+    p.drawLine(QPointF(8, 9), QPointF(8, 8))
+    p.drawLine(QPointF(8, 8), QPointF(9.5, 8))
+    p.drawLine(QPointF(16, 15), QPointF(16, 16))
+    p.drawLine(QPointF(16, 16), QPointF(14.5, 16))
+
+
+def _video(p):
+    _pen(p)
+    p.drawRoundedRect(QRectF(3, 5, 18, 14), 2.5, 2.5)
+    p.setBrush(QColor(RED))
+    p.setPen(Qt.NoPen)
+    p.drawPolygon(QPolygonF([QPointF(10, 9), QPointF(10, 15), QPointF(15.5, 12)]))
+
+
+def _link(p):
+    _pen(p, BLUE, 1.9)
+    p.drawRoundedRect(QRectF(3, 9, 11, 6), 3, 3)
+    p.drawRoundedRect(QRectF(10, 9, 11, 6), 3, 3)
+
+
+def _bookmark(p):
+    _pen(p)
+    p.drawPolygon(QPolygonF([QPointF(6, 3), QPointF(18, 3), QPointF(18, 21), QPointF(12, 16), QPointF(6, 21)]))
+    _pen(p, GREEN, 1.4)
+    p.drawLine(QPointF(9, 8), QPointF(15, 8))
+
+
+def _crossref(p):
+    _lines(p, 3, 13, (6, 10), INK, 1.4)
+    _pen(p, GREEN, 1.6)
+    p.drawLine(QPointF(14, 16), QPointF(20, 16))
+    p.drawLine(QPointF(17.5, 13.5), QPointF(20, 16))
+    p.drawLine(QPointF(17.5, 18.5), QPointF(20, 16))
+    _lines(p, 4, 12, (16, 20), INK, 1.4)
+
+
+def _comment(p):
+    _pen(p)
+    path = QPainterPath()
+    path.addRoundedRect(QRectF(3, 4, 18, 13), 2.5, 2.5)
+    p.drawPath(path)
+    p.drawLine(QPointF(8, 17), QPointF(8, 21))
+    p.drawLine(QPointF(8, 21), QPointF(12, 17))
+    _pen(p, GREEN, 1.8)
+    p.drawLine(QPointF(12, 7.5), QPointF(12, 13.5))
+    p.drawLine(QPointF(9, 10.5), QPointF(15, 10.5))
+
+
+def _hf(p, where):
+    _page(p)
+    p.setBrush(QColor(GREEN))
+    p.setPen(Qt.NoPen)
+    if where == "header":
+        p.drawRect(QRectF(5, 3, 14, 5))
+    elif where == "footer":
+        p.drawRect(QRectF(5, 16, 14, 5))
+    else:
+        _text(p, QRectF(5, 12, 14, 9), "#", 11, True, GREEN)
+        _lines(p, 8, 16, (8,), INK, 1.2)
+
+
+def _textbox(p):
+    _pen(p)
+    p.drawRect(QRectF(3, 4, 18, 16))
+    _text(p, QRectF(3, 4, 18, 16), "A", 12, True, INK)
+
+
+def _quickparts(p):
+    _pen(p)
+    p.drawRoundedRect(QRectF(4, 3, 16, 18), 2, 2)
+    _pen(p, YELLOW, 1.5)
+    p.drawRect(QRectF(8, 8, 8, 8))
+    _lines(p, 8, 16, (19,), INK, 1.2)
+
+
+def _wordart(p):
+    _text(p, QRectF(2, 2, 20, 20), "A", 20, True, BLUE)
+    _pen(p, GREEN, 1.2)
+    p.drawLine(QPointF(5, 20), QPointF(19, 20))
+
+
+def _dropcap(p):
+    p.setPen(Qt.NoPen)
+    p.setBrush(QColor(GREEN))
+    p.drawRoundedRect(QRectF(3, 4, 9, 11), 1.5, 1.5)
+    _text(p, QRectF(3, 4, 9, 11), "A", 11, True, "#04130b")
+    _lines(p, 14, 21, (6, 10, 14), INK, 1.3)
+    _lines(p, 3, 21, (19,), INK, 1.3)
+
+
+def _signature(p):
+    _pen(p, GREEN, 1.6)
+    path = QPainterPath()
+    path.moveTo(4, 15)
+    path.cubicTo(7, 4, 9, 4, 9, 11)
+    path.cubicTo(9, 16, 12, 9, 14, 12)
+    path.lineTo(19, 12)
+    p.drawPath(path)
+    _lines(p, 3, 21, (19,), INK, 1.4)
+    _pen(p, INK, 1.4)
+    p.drawLine(QPointF(4, 6), QPointF(6.5, 8.5))
+    p.drawLine(QPointF(6.5, 6), QPointF(4, 8.5))
+
+
+def _datetime(p):
+    _pen(p)
+    p.drawEllipse(QRectF(3, 3, 18, 18))
+    _pen(p, GREEN, 1.6)
+    p.drawLine(QPointF(12, 7), QPointF(12, 12))
+    p.drawLine(QPointF(12, 12), QPointF(16, 14))
+
+
+def _object(p):
+    _pen(p)
+    p.drawRoundedRect(QRectF(3, 6, 18, 14), 2, 2)
+    _pen(p, YELLOW, 1.5)
+    p.drawRect(QRectF(8, 10, 8, 6))
+    p.drawLine(QPointF(12, 2), QPointF(12, 6))
+
+
+def _equation(p):
+    _text(p, QRectF(2, 1, 20, 22), "\u03c0", 20, True, BLUE)
+
+
+def _symbol(p):
+    _text(p, QRectF(2, 1, 20, 22), "\u03a9", 18, True, GREEN)
+
+
 DRAW = {
     "paste": _paste, "cut": _cut, "copy": _copy, "painter": _painter, "bullets": _bullets, "numbering": _numbering,
     "multilevel": _multilevel, "dec_indent": lambda p: _indent(p, True), "inc_indent": lambda p: _indent(p, False),
@@ -269,6 +539,13 @@ DRAW = {
     "right": lambda p: _align(p, "right"), "justify": lambda p: _align(p, "justify"), "spacing": _spacing,
     "shading": _shading, "borders": _borders, "find": _find, "replace": _replace, "select": _select, "eraser": _eraser,
     "effects": _effects, "highlight": _highlight, "fontcolor": _fontcolor, "mic": _mic, "shield": _shield, "editor": _editor,
+    "cover": _cover, "blankpage": _blankpage, "pagebreak": _pagebreak, "table": _table, "drawtable": _drawtable,
+    "converttable": _converttable, "excel": _excel, "pictures": _pictures, "shapes": _shapes, "icons": _icons,
+    "models3d": _models3d, "smartart": _smartart, "chart": _chart, "screenshot": _screenshot, "video": _video,
+    "link": _link, "bookmark": _bookmark, "crossref": _crossref, "comment": _comment,
+    "header": lambda p: _hf(p, "header"), "footer": lambda p: _hf(p, "footer"), "pagenum": lambda p: _hf(p, "num"),
+    "textbox": _textbox, "quickparts": _quickparts, "wordart": _wordart, "dropcap": _dropcap, "signature": _signature,
+    "datetime": _datetime, "object": _object, "equation": _equation, "symbol": _symbol,
 }
 
 

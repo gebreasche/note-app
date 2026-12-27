@@ -53,29 +53,13 @@ def _tip(name, key=None):
     return f"{name} ({key})" if key else name
 
 
-class Home:
-    """Builds the Home tab into `page.ribbon` and keeps references to its controls (for tests and for the text engine)."""
+class Builder:
+    """Shared ribbon-building helpers (buttons, menus, palettes, stacked rows) for every tab."""
 
     def __init__(self, page):
         self.page = page
-        self.w = {}                                   # name -> control
-        self.fcolor, self.hcolor, self.scolor = "#ff0000", "#ffff00", "#ffff00"
-        page.setStyleSheet(page.styleSheet() + BTN_CSS)
-        r = page.ribbon
-        self._clipboard(r.group("Home", "Clipboard"))
-        self._font(r.group("Home", "Font"))
-        self._paragraph(r.group("Home", "Paragraph"))
-        self._styles(r.group("Home", "Styles"))
-        self._editing(r.group("Home", "Editing"))
-        self._voice(r.group("Home", "Voice"))
-        self._sens(r.group("Home", "Sensitivity"))
-        self._editor(r.group("Home", "Editor"))
-        for name in ("Clipboard", "Font", "Paragraph", "Styles"):
-            g = r.group("Home", name)
-            g.enable_launcher(True)
-            g.launched.connect(lambda n: page.command.emit("dialog", n))
+        self.w = {}
 
-    # ---- helpers
     def cmd(self, name, value=None):
         self.page.command.emit(name, value)
 
@@ -104,14 +88,19 @@ class Home:
         self.w[key] = b
         return b
 
-    def menu(self, items):
-        m = QMenu(self.page)
+    def menu(self, items, parent=None):
+        """Items: None = separator, (label, command, value[, enabled]) = action, (label, [items]) = submenu."""
+        m = QMenu(parent or self.page)
         for it in items:
             if it is None:
                 m.addSeparator()
-                continue
-            label, name, value = it
-            m.addAction(label, lambda n=name, v=value: self.cmd(n, v))
+            elif isinstance(it[1], list):
+                m.addMenu(self.menu(it[1], m)).setText(it[0])
+            else:
+                label, name, value = it[:3]
+                act = m.addAction(label, lambda n=name, v=value: self.cmd(n, v))
+                if len(it) > 3:
+                    act.setEnabled(bool(it[3]))
         return m
 
     def palette_menu(self, name, colors, auto_label=None, more=True):
@@ -161,6 +150,29 @@ class Home:
             col.addLayout(h)
         col.addStretch(1)
         group.body.addLayout(col)
+
+
+
+class Home(Builder):
+    """Builds the Home tab into `page.ribbon` and keeps references to its controls (for tests and for the text engine)."""
+
+    def __init__(self, page):
+        super().__init__(page)
+        self.fcolor, self.hcolor, self.scolor = "#ff0000", "#ffff00", "#ffff00"
+        page.setStyleSheet(page.styleSheet() + BTN_CSS)
+        r = page.ribbon
+        self._clipboard(r.group("Home", "Clipboard"))
+        self._font(r.group("Home", "Font"))
+        self._paragraph(r.group("Home", "Paragraph"))
+        self._styles(r.group("Home", "Styles"))
+        self._editing(r.group("Home", "Editing"))
+        self._voice(r.group("Home", "Voice"))
+        self._sens(r.group("Home", "Sensitivity"))
+        self._editor(r.group("Home", "Editor"))
+        for name in ("Clipboard", "Font", "Paragraph", "Styles"):
+            g = r.group("Home", name)
+            g.enable_launcher(True)
+            g.launched.connect(lambda n: page.command.emit("dialog", n))
 
     # ---- Clipboard
     def _clipboard(self, g):

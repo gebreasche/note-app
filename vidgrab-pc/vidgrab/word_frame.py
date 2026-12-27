@@ -21,7 +21,7 @@ TABS = ["File", "Home", "Insert", "Draw", "Design", "Layout", "References", "Mai
 # the group names of each tab, left to right, as a word processor lays them out
 GROUPS = {
     "Home": ["Clipboard", "Font", "Paragraph", "Styles", "Editing", "Voice", "Sensitivity", "Editor"],
-    "Insert": ["Pages", "Tables", "Illustrations", "Links", "Comments", "Header & Footer", "Text", "Symbols"],
+    "Insert": ["Pages", "Tables", "Illustrations", "Media", "Links", "Comments", "Header & Footer", "Text", "Symbols"],
     "Draw": ["Drawing Tools"],
     "Design": ["Document Formatting", "Page Background"],
     "Layout": ["Page Setup", "Paragraph", "Arrange"],
@@ -406,6 +406,8 @@ class WordEditorPage(QWidget):
         self.backstage = None
         from .word_home import Home
         self.home = Home(self)
+        from .word_insert import Insert
+        self.insert = Insert(self)
         self._select("Home")
         self._update_all()
         QShortcut(QKeySequence("Ctrl+F1"), self, activated=self.toggle_ribbon)

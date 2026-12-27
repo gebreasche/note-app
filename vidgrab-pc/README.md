@@ -259,3 +259,5 @@ Focus / Read / Print Layout / Web Layout buttons; zoom slider, Ctrl+wheel). **Fi
 empty for now and are filled one tab at a time; the old Editor in Tools stays until the new one is ready.
 
 - **New Editor, Home tab:** Clipboard (Paste with options, Cut, Copy, Format Painter), Font, Paragraph, Styles gallery, Editing (Find/Replace/Select), and Dictate/Sensitivity/Editor. Buttons announce their commands; the text engine comes next. Dictate and Sensitivity are disabled on purpose (no speech engine, no labels).
+
+- **New Editor, Insert tab:** Pages, Tables (size grid, Draw Table, Quick Tables), Illustrations, Media, Links, Comments, Header & Footer, Text and Symbols, as buttons and menus that announce their commands. Online-only parts (stock and online pictures, cloud icons, add-ins, Copilot) are left out because the app is offline.
