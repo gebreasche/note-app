@@ -16,8 +16,10 @@ def page(app):
 
 
 def test_tabs_are_in_word_order_and_home_is_open(page):
-    assert TABS == ["File", "Home", "Insert", "Draw", "Design", "Layout", "References", "Mailings", "Review", "View", "Help"]
-    assert list(page.tab_buttons)[:11] == TABS
+    assert TABS == ["File", "Home", "Insert", "Draw", "Design", "Layout", "References", "Mailings", "Review", "View", "Developer", "Help", "PDF"]
+    assert list(page.tab_buttons)[:13] == TABS
+    assert page.share_btn.isVisible() and page.comments_btn.isVisible() and page.edit_btn.isVisible()
+    assert page.disp_btn.isVisible() and page.ribbon.arrow.isVisible() and "Accessibility" in page.access_lbl.text()
     assert page.current_tab == "Home" and page.tab_buttons["Home"].isChecked()
     page._tab_clicked("Review")
     assert page.ribbon.stack.currentWidget() is page.ribbon.pages["Review"]

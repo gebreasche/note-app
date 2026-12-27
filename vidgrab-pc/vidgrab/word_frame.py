@@ -16,7 +16,7 @@ C = dict(title="#0a2e1e", tabs="#0f3a27", ribbon="#154432", group="#1a5039", lin
          sub="#9dc4b0", hot="#22d37e", hot_text="#04130b", work="#0d2419", ruler="#cfe6d9", ruler_out="#8fb5a1",
          ruler_ink="#1b3d2e", page="#ffffff", shadow="#06140d", status="#0a2e1e")
 
-TABS = ["File", "Home", "Insert", "Draw", "Design", "Layout", "References", "Mailings", "Review", "View", "Help"]
+TABS = ["File", "Home", "Insert", "Draw", "Design", "Layout", "References", "Mailings", "Review", "View", "Developer", "Help", "PDF"]
 
 # the group names of each tab, left to right, as a word processor lays them out
 GROUPS = {
@@ -29,7 +29,9 @@ GROUPS = {
     "Mailings": ["Create", "Start Mail Merge", "Write & Insert Fields", "Preview Results", "Finish"],
     "Review": ["Proofing", "Accessibility", "Comments", "Tracking", "Changes", "Compare", "Protect"],
     "View": ["Views", "Show", "Zoom", "Window"],
+    "Developer": ["Code", "Add-ins", "Controls", "Mapping", "Protect", "Templates"],
     "Help": ["Help"],
+    "PDF": ["Create PDF", "Review & Comment", "Protect", "Settings"],
 }
 
 CM_PX = 96 / 2.54                       # one centimetre at 100 %
@@ -62,7 +64,7 @@ def style() -> str:
     QPushButton#wf_mode:hover {{ background: {C['ribbon']}; }}
     QToolButton#wf_launch {{ background: transparent; border: none; color: {C['sub']}; font-size: 11px; padding: 0 2px; }}
     QToolButton#wf_launch:hover {{ color: {C['hot']}; }}
-    QToolButton#wf_collapse {{ background: transparent; border: 1px solid {C['line']}; border-radius: 9px; color: {C['text']}; font-size: 11px; padding: 0; }}
+    QToolButton#wf_collapse {{ background: transparent; border: 2px solid {C['hot']}; border-radius: 11px; color: {C['hot']}; font-size: 12px; font-weight: 700; padding: 0; }}
     QToolButton#wf_collapse:hover {{ border-color: {C['hot']}; color: {C['hot']}; }}
     QLineEdit#wf_search {{ background: {C['ribbon']}; border: 1px solid {C['line']}; border-radius: 3px; color: {C['text']}; padding: 3px 8px; font-size: 12px; }}
     QLineEdit#wf_search:focus {{ border-color: {C['hot']}; }}
@@ -165,8 +167,8 @@ class Ribbon(QFrame):
         col.addStretch(1)
         self.arrow = QToolButton()
         self.arrow.setObjectName("wf_collapse")
-        self.arrow.setText("˄")
-        self.arrow.setFixedSize(18, 18)
+        self.arrow.setText("^")
+        self.arrow.setFixedSize(22, 22)
         self.arrow.setToolTip("Collapse the Ribbon (Ctrl+F1)")
         self.arrow.setCursor(Qt.PointingHandCursor)
         self.arrow.clicked.connect(self.collapse_requested)
@@ -430,7 +432,7 @@ class WordEditorPage(QWidget):
         self.search.setFixedWidth(280)
         h.addWidget(self.search)
         h.addStretch(1)
-        self.disp_btn = self._qbtn("⌃", "Ribbon Display Options", None)
+        self.disp_btn = self._qbtn("⊡", "Ribbon Display Options", None)
         menu = QMenu(self)
         for key, label in (("auto", "Auto-hide Ribbon"), ("tabs", "Show Tabs only"), ("full", "Show Tabs and Commands")):
             menu.addAction(label, lambda k=key: self.set_display(k))
@@ -472,6 +474,12 @@ class WordEditorPage(QWidget):
             h.addWidget(b)
         self.ctx_slot = h.count()                    # contextual tabs appear here, after Help
         h.addStretch(1)
+        self.share_btn = QPushButton("⇪  Share ▾")
+        self.share_btn.setObjectName("wf_mode")
+        sm = QMenu(self)
+        for label in ("Send as PDF…", "Send as Word document…", "Copy file location"):
+            sm.addAction(label)
+        self.share_btn.clicked.connect(lambda: sm.exec(self.share_btn.mapToGlobal(self.share_btn.rect().bottomLeft())))
         self.comments_btn = QPushButton("💬  Comments")
         self.comments_btn.setObjectName("wf_mode")
         self.edit_btn = QPushButton("✎  Editing ▾")
@@ -483,6 +491,7 @@ class WordEditorPage(QWidget):
         self.edit_mode = "Editing"
         h.addWidget(self.comments_btn)
         h.addWidget(self.edit_btn)
+        h.addWidget(self.share_btn)
         self._tab_layout = h
         return bar
 
@@ -506,7 +515,7 @@ class WordEditorPage(QWidget):
         self._collapsed = not self._collapsed
         self._temp_open = False
         self.ribbon.setVisible(not self._collapsed and self._display == "full")
-        self.ribbon.arrow.setText("˅" if self._collapsed else "˄")
+        self.ribbon.arrow.setText("v" if self._collapsed else "^")
 
     def set_display(self, mode):
         self._display = mode
@@ -631,8 +640,10 @@ class WordEditorPage(QWidget):
         h.setSpacing(14)
         self.page_lbl = QLabel("Page 1 of 1")
         self.words_lbl = QLabel("0 words")
-        self.proof_lbl = QLabel("English (United States)")
-        for w in (self.page_lbl, self.words_lbl, self.proof_lbl):
+        self.proof_lbl = QLabel("✔ English (United States)")
+        self.predict_lbl = QLabel("Text Predictions: Off")
+        self.access_lbl = QLabel("♿ Accessibility: Good to go")
+        for w in (self.page_lbl, self.words_lbl, self.proof_lbl, self.predict_lbl, self.access_lbl):
             h.addWidget(w)
         h.addStretch(1)
         self.view_group = QButtonGroup(self)
