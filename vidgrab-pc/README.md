@@ -271,3 +271,5 @@ empty for now and are filled one tab at a time; the old Editor in Tools stays un
 - **New Editor, References tab:** Table of Contents (gallery), Footnotes and Endnotes, Citations (sources, 12 styles, Bibliography), Captions, Index and Table of Authorities. Search and Researcher are shown greyed out (online services).
 
 - **New Editor, Mailings tab:** Envelopes, Labels, Start Mail Merge, Select Recipients, Edit Recipient List, merge fields and rules, Preview Results with record navigation, Find Recipient, Check for Errors, Finish & Merge. Field and preview commands stay grey until a recipient list is connected, as in Word.
+
+- **New Editor, Review tab:** Spelling & Grammar, Word Count, Read Aloud, Check Accessibility, Language, Comments, Track Changes with Display for Review / Show Markup / Reviewing Pane, Accept / Reject, Compare, Restrict Editing, Hide Ink. Translate, Thesaurus and Block Authors are greyed out (online or cloud features).

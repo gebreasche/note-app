@@ -27,7 +27,7 @@ GROUPS = {
     "Layout": ["Page Setup", "Paragraph", "Arrange"],
     "References": ["Table of Contents", "Footnotes", "Research", "Citations & Bibliography", "Captions", "Index", "Table of Authorities"],
     "Mailings": ["Create", "Start Mail Merge", "Write & Insert Fields", "Preview Results", "Finish"],
-    "Review": ["Proofing", "Accessibility", "Comments", "Tracking", "Changes", "Compare", "Protect"],
+    "Review": ["Proofing", "Speech", "Accessibility", "Language", "Comments", "Tracking", "Changes", "Compare", "Protect", "Ink"],
     "View": ["Views", "Show", "Zoom", "Window"],
     "Developer": ["Code", "Add-ins", "Controls", "Mapping", "Protect", "Templates"],
     "Help": ["Help"],
@@ -418,6 +418,8 @@ class WordEditorPage(QWidget):
         self.references = References(self)
         from .word_mailings import Mailings
         self.mailings = Mailings(self)
+        from .word_review import Review
+        self.review = Review(self)
         self._select("Home")
         self._update_all()
         QShortcut(QKeySequence("Ctrl+F1"), self, activated=self.toggle_ribbon)

@@ -1144,6 +1144,149 @@ def _finishmerge(p):
     p.drawLine(QPointF(15.5, 18.5), QPointF(19.5, 14.5))
 
 
+# ---- Review tab
+def _thesaurus(p):
+    _pen(p)
+    p.drawRoundedRect(QRectF(4, 3, 14, 18), 1.5, 1.5)
+    _text(p, QRectF(4, 4, 14, 10), "ab", 8, True, INK)
+    _pen(p, GREEN, 1.5)
+    p.drawLine(QPointF(8, 16), QPointF(15, 16))
+    p.drawLine(QPointF(13, 14), QPointF(15, 16))
+    p.drawLine(QPointF(13, 18), QPointF(15, 16))
+
+
+def _wordcount(p):
+    _page(p)
+    _text(p, QRectF(5, 4, 14, 8), "123", 6, True, GREEN)
+    _text(p, QRectF(5, 12, 14, 8), "ABC", 6, True, INK)
+
+
+def _readaloud(p):
+    _text(p, QRectF(2, 4, 14, 16), "A", 16, True, INK)
+    _pen(p, GREEN, 1.6)
+    p.drawArc(QRectF(11, 7, 7, 10), -60 * 16, 120 * 16)
+    p.drawArc(QRectF(14, 4, 7, 16), -60 * 16, 120 * 16)
+
+
+def _accessibility(p):
+    _pen(p, BLUE, 1.6)
+    p.drawEllipse(QRectF(3, 3, 18, 18))
+    p.setBrush(QColor(BLUE))
+    p.drawEllipse(QRectF(10.5, 5.5, 3, 3))
+    p.drawLine(QPointF(7, 10), QPointF(17, 10))
+    p.drawLine(QPointF(12, 10), QPointF(12, 15))
+    p.drawLine(QPointF(12, 15), QPointF(9.5, 19))
+    p.drawLine(QPointF(12, 15), QPointF(14.5, 19))
+
+
+def _translate(p):
+    _text(p, QRectF(1, 3, 12, 14), "\u6587", 11, True, INK)
+    _text(p, QRectF(11, 9, 12, 14), "A", 12, True, GREEN)
+
+
+def _language(p):
+    _text(p, QRectF(1, 2, 14, 14), "A", 14, True, INK)
+    _pen(p, GREEN, 1.6)
+    p.drawLine(QPointF(14, 18), QPointF(21, 18))
+    p.drawLine(QPointF(14, 21), QPointF(21, 21))
+
+
+def _delcomment(p):
+    _comment(p)
+    _pen(p, RED, 2)
+    p.drawLine(QPointF(14, 14), QPointF(21, 21))
+    p.drawLine(QPointF(21, 14), QPointF(14, 21))
+
+
+def _arrow(p, left):
+    _pen(p, INK, 2)
+    if left:
+        p.drawLine(QPointF(17, 12), QPointF(7, 12))
+        p.drawLine(QPointF(11, 7), QPointF(6, 12))
+        p.drawLine(QPointF(11, 17), QPointF(6, 12))
+    else:
+        p.drawLine(QPointF(7, 12), QPointF(17, 12))
+        p.drawLine(QPointF(13, 7), QPointF(18, 12))
+        p.drawLine(QPointF(13, 17), QPointF(18, 12))
+
+
+def _showcomments(p):
+    _comment(p)
+    _lines(p, 6, 18, (9,), INK, 1.2)
+
+
+def _track(p):
+    _page(p, 4, 3, 13, 17)
+    _lines(p, 7, 14, (8, 12), INK, 1.2)
+    _pen(p, YELLOW, 1.8)
+    p.drawLine(QPointF(13, 20), QPointF(21, 12))
+
+
+def _markup(p):
+    _page(p)
+    _lines(p, 8, 16, (8, 12), INK, 1.2)
+    p.setBrush(QColor(RED))
+    p.setPen(Qt.NoPen)
+    p.drawRect(QRectF(8, 15, 8, 2.5))
+
+
+def _reviewpane(p):
+    _pen(p)
+    p.drawRoundedRect(QRectF(3, 3, 18, 18), 2, 2)
+    p.drawLine(QPointF(3, 9), QPointF(21, 9))
+    _lines(p, 6, 18, (13, 17), GREEN, 1.3)
+
+
+def _accept(p):
+    _pen(p, GREEN, 2.2)
+    p.drawLine(QPointF(5, 13), QPointF(10, 18))
+    p.drawLine(QPointF(10, 18), QPointF(19, 6))
+
+
+def _reject(p):
+    _pen(p, RED, 2.2)
+    p.drawLine(QPointF(6, 6), QPointF(18, 18))
+    p.drawLine(QPointF(18, 6), QPointF(6, 18))
+
+
+def _compare(p):
+    _page(p, 2, 4, 11, 16)
+    _page(p, 11, 4, 11, 16)
+    _lines(p, 4, 10, (9, 13), INK, 1.1)
+    _lines(p, 13, 19, (9, 13), GREEN, 1.1)
+
+
+def _blockauthors(p):
+    _pen(p)
+    p.drawEllipse(QRectF(8, 3, 8, 8))
+    p.drawArc(QRectF(4, 12, 16, 14), 0, 180 * 16)
+    _pen(p, RED, 1.8)
+    p.drawEllipse(QRectF(11, 11, 10, 10))
+    p.drawLine(QPointF(13, 19), QPointF(19, 13))
+
+
+def _restrict(p):
+    _page(p, 4, 3, 13, 17)
+    _lines(p, 7, 14, (8, 12), INK, 1.2)
+    p.setBrush(QColor(YELLOW))
+    p.setPen(Qt.NoPen)
+    p.drawRoundedRect(QRectF(12, 13, 9, 8), 1.5, 1.5)
+    _pen(p, YELLOW, 1.5)
+    p.setBrush(Qt.NoBrush)
+    p.drawArc(QRectF(13.5, 8.5, 6, 8), 0, 180 * 16)
+
+
+def _hideink(p):
+    _pen(p, GREEN, 1.8)
+    path = QPainterPath()
+    path.moveTo(4, 15)
+    path.cubicTo(7, 4, 9, 4, 10, 11)
+    path.cubicTo(11, 16, 14, 9, 16, 12)
+    p.drawPath(path)
+    _pen(p, RED, 1.6)
+    p.drawLine(QPointF(4, 21), QPointF(21, 4))
+
+
 DRAW = {
     "paste": _paste, "cut": _cut, "copy": _copy, "painter": _painter, "bullets": _bullets, "numbering": _numbering,
     "multilevel": _multilevel, "dec_indent": lambda p: _indent(p, True), "inc_indent": lambda p: _indent(p, False),
@@ -1162,7 +1305,11 @@ DRAW = {
     "inkshape": _inkshape, "inkmath": _inkmath, "canvas": _canvas, "replay": _replay, "addpen": _addpen,
     "actionpen": _actionpen,
     "themes": _themes, "colors": _colors, "fonts": _fonts, "pspacing": _pspacing, "effects_design": _effects_design,
-    "setdefault": _setdefault, "envelope": _envelope, "labels": _labels, "startmerge": _startmerge, "recipients": _recipients,
+    "setdefault": _setdefault, "thesaurus": _thesaurus, "wordcount": _wordcount, "readaloud": _readaloud,
+    "accessibility": _accessibility, "translate": _translate, "language": _language, "delcomment": _delcomment,
+    "prev_arrow": lambda p: _arrow(p, True), "next_arrow": lambda p: _arrow(p, False), "showcomments": _showcomments,
+    "track": _track, "markup": _markup, "reviewpane": _reviewpane, "accept": _accept, "reject": _reject, "compare": _compare,
+    "blockauthors": _blockauthors, "restrict": _restrict, "hideink": _hideink, "envelope": _envelope, "labels": _labels, "startmerge": _startmerge, "recipients": _recipients,
     "editlist": _editlist, "mergefields": _mergefields, "addressblock": _addressblock, "greeting": _greeting,
     "insertfield": _insertfield, "rules": _rules, "matchfields": _matchfields, "previewresults": _previewresults,
     "findrecipient": _findrecipient, "checkerrors": _checkerrors, "finishmerge": _finishmerge, "toc": _toc, "addtext": _addtext, "refresh": _refresh, "footnote": _footnote,
