@@ -412,6 +412,8 @@ class WordEditorPage(QWidget):
         self.draw = Draw(self)
         from .word_design import Design
         self.design = Design(self)
+        from .word_layout import Layout
+        self.layout_tab = Layout(self)
         self._select("Home")
         self._update_all()
         QShortcut(QKeySequence("Ctrl+F1"), self, activated=self.toggle_ribbon)

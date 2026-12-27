@@ -265,3 +265,5 @@ empty for now and are filled one tab at a time; the old Editor in Tools stays un
 - **New Editor, Draw tab:** Select, Lasso, Eraser (stroke / point), pens with colour, thickness and effect panels (click a chosen pen again), Action Pen, Add Pen, Ruler, Format Background, Ink to Shape / Math, Drawing Canvas, Ink Replay. Buttons announce their commands; the drawing surface comes later.
 
 - **New Editor, Design tab:** Themes gallery, Style Sets, Colors (22 palettes), Fonts (11 pairings), Paragraph Spacing, Effects, Set as Default, Watermark gallery, Page Color and Page Borders. Online theme and watermark downloads are left out (offline app).
+
+- **New Editor, Layout tab:** Margins, Orientation, Size, Columns, Breaks, Line Numbers, Hyphenation, Indent and Spacing boxes, and Arrange (Position, Wrap Text, Bring Forward, Send Backward, Selection Pane, Align, Group, Rotate). Arrange buttons stay grey until an object is selected.

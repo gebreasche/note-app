@@ -771,6 +771,115 @@ def _pageborders(p):
     p.drawRect(QRectF(7, 6, 10, 12))
 
 
+# ---- Layout tab
+def _margins(p):
+    _pen(p)
+    p.drawRect(QRectF(4, 3, 16, 18))
+    p.setPen(QPen(QColor(GREEN), 1.2, Qt.DashLine))
+    p.drawRect(QRectF(7, 6, 10, 12))
+
+
+def _orientation(p):
+    _pen(p)
+    p.drawRect(QRectF(3, 7, 11, 14))
+    p.drawRect(QRectF(11, 3, 11, 9))
+    _pen(p, GREEN, 1.5)
+    p.drawArc(QRectF(5, 2, 8, 8), 90 * 16, -100 * 16)
+
+
+def _sizeicon(p):
+    _page(p, 5, 3, 14, 18)
+    _pen(p, GREEN, 1.4)
+    p.drawLine(QPointF(2, 5), QPointF(2, 19))
+    p.drawLine(QPointF(22, 5), QPointF(22, 19))
+
+
+def _columns(p):
+    _pen(p)
+    p.drawRect(QRectF(3, 3, 18, 18))
+    p.drawLine(QPointF(12, 3), QPointF(12, 21))
+    _lines(p, 5, 10, (8, 12, 16), BLUE, 1.2)
+    _lines(p, 14, 19, (8, 12, 16), BLUE, 1.2)
+
+
+def _breaks(p):
+    _page(p, 6, 2, 12, 7)
+    _page(p, 6, 15, 12, 7)
+    p.setPen(QPen(QColor(GREEN), 1.6, Qt.DashLine))
+    p.drawLine(QPointF(3, 12), QPointF(21, 12))
+
+
+def _linenumbers(p):
+    _text(p, QRectF(2, 2, 6, 20), "1\n2\n3", 6, False, GREEN)
+    _lines(p, 10, 21, (6, 12, 18), INK, 1.5)
+
+
+def _hyphen(p):
+    _text(p, QRectF(1, 5, 22, 14), "a-bc", 12, True, INK)
+
+
+def _position(p):
+    _page(p)
+    p.setBrush(QColor(BLUE))
+    p.setPen(Qt.NoPen)
+    p.drawRect(QRectF(11, 12, 6, 6))
+    _lines(p, 7, 13, (7, 10), INK, 1.2)
+
+
+def _wrap(p):
+    _page(p)
+    p.setBrush(QColor(GREEN))
+    p.setPen(Qt.NoPen)
+    p.drawRect(QRectF(9, 8, 6, 7))
+    _lines(p, 7, 8, (6, 11, 17), INK, 1.2)
+    _lines(p, 16, 17, (6, 11, 17), INK, 1.2)
+
+
+def _stack(p, front):
+    p.setPen(QPen(QColor(INK), 1.2))
+    back, top = (BLUE, YELLOW) if front else (YELLOW, BLUE)
+    p.setBrush(QColor(back))
+    p.drawRect(QRectF(3, 3, 12, 12))
+    p.setBrush(QColor(top))
+    p.drawRect(QRectF(9, 9, 12, 12))
+
+
+def _selpane(p):
+    _pen(p)
+    p.drawRoundedRect(QRectF(3, 3, 18, 18), 2, 2)
+    p.drawLine(QPointF(13, 3), QPointF(13, 21))
+    _lines(p, 15, 19, (8, 12, 16), GREEN, 1.4)
+    p.setBrush(QColor(BLUE))
+    p.setPen(Qt.NoPen)
+    p.drawRect(QRectF(5.5, 6, 5, 5))
+
+
+def _align_objs(p):
+    _lines(p, 4, 20, (4, 20), INK, 1.4)
+    _pen(p, GREEN, 1.4)
+    p.drawRect(QRectF(6, 7, 5, 4))
+    p.drawRect(QRectF(13, 12, 5, 5))
+
+
+def _group(p):
+    p.setPen(QPen(QColor(INK), 1.2, Qt.DashLine))
+    p.setBrush(Qt.NoBrush)
+    p.drawRect(QRectF(2.5, 2.5, 19, 19))
+    p.setPen(QPen(QColor(INK), 1.2))
+    p.setBrush(QColor(BLUE))
+    p.drawRect(QRectF(5, 5, 8, 8))
+    p.setBrush(QColor(GREEN))
+    p.drawEllipse(QRectF(11, 11, 8, 8))
+
+
+def _rotate(p):
+    _pen(p, INK, 1.5)
+    p.drawArc(QRectF(4, 4, 16, 16), 30 * 16, 280 * 16)
+    p.setBrush(QColor(GREEN))
+    p.setPen(Qt.NoPen)
+    p.drawPolygon(QPolygonF([QPointF(17, 2), QPointF(21, 8), QPointF(14, 8)]))
+
+
 DRAW = {
     "paste": _paste, "cut": _cut, "copy": _copy, "painter": _painter, "bullets": _bullets, "numbering": _numbering,
     "multilevel": _multilevel, "dec_indent": lambda p: _indent(p, True), "inc_indent": lambda p: _indent(p, False),
@@ -789,7 +898,10 @@ DRAW = {
     "inkshape": _inkshape, "inkmath": _inkmath, "canvas": _canvas, "replay": _replay, "addpen": _addpen,
     "actionpen": _actionpen,
     "themes": _themes, "colors": _colors, "fonts": _fonts, "pspacing": _pspacing, "effects_design": _effects_design,
-    "setdefault": _setdefault, "watermark": _watermark, "pagecolor": _pagecolor, "pageborders": _pageborders,
+    "setdefault": _setdefault, "margins": _margins, "orientation": _orientation, "pagesize": _sizeicon, "columns": _columns,
+    "breaks": _breaks, "linenumbers": _linenumbers, "hyphen": _hyphen, "position": _position, "wrap": _wrap,
+    "forward": lambda p: _stack(p, True), "backward": lambda p: _stack(p, False), "selpane": _selpane,
+    "align_objs": _align_objs, "group": _group, "rotate": _rotate, "watermark": _watermark, "pagecolor": _pagecolor, "pageborders": _pageborders,
 }
 
 
