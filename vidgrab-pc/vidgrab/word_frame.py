@@ -20,7 +20,7 @@ TABS = ["File", "Home", "Insert", "Draw", "Design", "Layout", "References", "Mai
 
 # the group names of each tab, left to right, as a word processor lays them out
 GROUPS = {
-    "Home": ["Clipboard", "Font", "Paragraph", "Styles", "Editing"],
+    "Home": ["Clipboard", "Font", "Paragraph", "Styles", "Editing", "Voice", "Sensitivity", "Editor"],
     "Insert": ["Pages", "Tables", "Illustrations", "Links", "Comments", "Header & Footer", "Text", "Symbols"],
     "Draw": ["Drawing Tools"],
     "Design": ["Document Formatting", "Page Background"],
@@ -373,6 +373,7 @@ class PageCanvas(QWidget):
 class WordEditorPage(QWidget):
     """The whole Editor screen. `win` is the main window (used to bring back the app's side menu)."""
     page_changed = Signal(int)
+    command = Signal(str, object)                  # (what the ribbon asked for, its value) — the text engine listens
 
     def __init__(self, win=None):
         super().__init__()
@@ -403,6 +404,8 @@ class WordEditorPage(QWidget):
         self.status = self._build_status()
         root.addWidget(self.status)
         self.backstage = None
+        from .word_home import Home
+        self.home = Home(self)
         self._select("Home")
         self._update_all()
         QShortcut(QKeySequence("Ctrl+F1"), self, activated=self.toggle_ribbon)

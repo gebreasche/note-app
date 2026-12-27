@@ -1,0 +1,290 @@
+"""Small vector icons for the Editor's ribbon, drawn in code (no image files), in the app's light-on-green colours."""
+from PySide6.QtCore import QPointF, QRectF, Qt
+from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPainterPath, QPen, QPixmap, QPolygonF
+
+INK = "#e8f5ee"
+GREEN = "#22d37e"
+YELLOW = "#ffe14d"
+RED = "#ff5a52"
+BLUE = "#6cb6ff"
+
+
+def _pen(p, color=INK, w=1.5):
+    pen = QPen(QColor(color), w)
+    pen.setCapStyle(Qt.RoundCap)
+    pen.setJoinStyle(Qt.RoundJoin)
+    p.setPen(pen)
+    p.setBrush(Qt.NoBrush)
+
+
+def _text(p, rect, txt, size=9, bold=False, color=INK, italic=False):
+    f = QFont("Segoe UI")
+    f.setPixelSize(size)
+    f.setBold(bold)
+    f.setItalic(italic)
+    p.setFont(f)
+    p.setPen(QColor(color))
+    p.drawText(rect, Qt.AlignCenter, txt)
+
+
+def _lines(p, x0, x1, ys, color=INK, w=1.5):
+    _pen(p, color, w)
+    for y in ys:
+        p.drawLine(QPointF(x0, y), QPointF(x1, y))
+
+
+def _paste(p):
+    _pen(p)
+    p.drawRoundedRect(QRectF(5, 5, 14, 17), 2, 2)
+    p.setBrush(QColor(INK))
+    p.drawRoundedRect(QRectF(8.5, 2.5, 7, 5), 1.5, 1.5)
+    p.setBrush(Qt.NoBrush)
+    _lines(p, 8, 16, (12, 15.5, 19), INK, 1.2)
+
+
+def _cut(p):
+    _pen(p)
+    p.drawEllipse(QRectF(4, 14, 6, 6))
+    p.drawEllipse(QRectF(14, 14, 6, 6))
+    p.drawLine(QPointF(7, 14), QPointF(15, 3))
+    p.drawLine(QPointF(17, 14), QPointF(9, 3))
+
+
+def _copy(p):
+    _pen(p)
+    p.drawRoundedRect(QRectF(8, 3, 11, 14), 1.5, 1.5)
+    p.drawRoundedRect(QRectF(4, 7, 11, 14), 1.5, 1.5)
+
+
+def _painter(p):
+    _pen(p)
+    p.drawRoundedRect(QRectF(4, 3, 14, 6), 1.5, 1.5)
+    p.drawLine(QPointF(11, 9), QPointF(11, 13))
+    p.drawRect(QRectF(9, 13, 4, 8))
+    p.drawLine(QPointF(18, 6), QPointF(20, 6))
+
+
+def _bullets(p):
+    p.setPen(Qt.NoPen)
+    p.setBrush(QColor(BLUE))
+    for y in (6, 12, 18):
+        p.drawEllipse(QRectF(3, y - 1.8, 3.6, 3.6))
+    _lines(p, 9, 21, (6, 12, 18))
+
+
+def _numbering(p):
+    for i, y in enumerate((6, 12, 18)):
+        _text(p, QRectF(1, y - 4.5, 7, 9), str(i + 1), 8, True, BLUE)
+    _lines(p, 9, 21, (6, 12, 18))
+
+
+def _multilevel(p):
+    _text(p, QRectF(1, 1.5, 6, 9), "1", 8, True, BLUE)
+    _text(p, QRectF(5, 8, 6, 9), "a", 8, True, BLUE)
+    _text(p, QRectF(9, 14.5, 6, 9), "i", 8, True, BLUE)
+    _lines(p, 9, 21, (5.5,))
+    _lines(p, 13, 21, (12,))
+    _lines(p, 17, 21, (18.5,))
+
+
+def _indent(p, out):
+    _lines(p, 9, 21, (4.5, 10, 14.5, 20))
+    _pen(p, BLUE, 1.6)
+    if out:                                   # decrease: arrow pointing left
+        p.drawLine(QPointF(2, 12), QPointF(8, 12))
+        p.drawLine(QPointF(4.5, 9.5), QPointF(2, 12))
+        p.drawLine(QPointF(4.5, 14.5), QPointF(2, 12))
+    else:
+        p.drawLine(QPointF(2, 12), QPointF(8, 12))
+        p.drawLine(QPointF(5.5, 9.5), QPointF(8, 12))
+        p.drawLine(QPointF(5.5, 14.5), QPointF(8, 12))
+
+
+def _sort(p):
+    _text(p, QRectF(1, 1, 10, 11), "A", 10, True)
+    _text(p, QRectF(1, 11, 10, 11), "Z", 10, True)
+    _pen(p, BLUE, 1.7)
+    p.drawLine(QPointF(16, 3), QPointF(16, 20))
+    p.drawLine(QPointF(13, 17), QPointF(16, 20.5))
+    p.drawLine(QPointF(19, 17), QPointF(16, 20.5))
+
+
+def _pilcrow(p):
+    _text(p, QRectF(0, 0, 24, 24), "¶", 19, True)
+
+
+def _align(p, kind):
+    ys = (5, 9.5, 14, 18.5)
+    full = (3, 21)
+    spans = {"left": [(3, 21), (3, 15), (3, 21), (3, 12)], "center": [(3, 21), (6, 18), (3, 21), (7, 17)],
+             "right": [(3, 21), (9, 21), (3, 21), (12, 21)], "justify": [(3, 21)] * 4}[kind]
+    _pen(p, INK, 1.7)
+    for y, (a, b) in zip(ys, spans):
+        p.drawLine(QPointF(a, y), QPointF(b, y))
+    del full
+
+
+def _spacing(p):
+    _lines(p, 11, 21, (6, 12, 18))
+    _pen(p, BLUE, 1.6)
+    p.drawLine(QPointF(5, 4), QPointF(5, 20))
+    p.drawLine(QPointF(2.5, 7), QPointF(5, 4))
+    p.drawLine(QPointF(7.5, 7), QPointF(5, 4))
+    p.drawLine(QPointF(2.5, 17), QPointF(5, 20))
+    p.drawLine(QPointF(7.5, 17), QPointF(5, 20))
+
+
+def _bar(p, color):
+    p.setPen(Qt.NoPen)
+    p.setBrush(QColor(color))
+    p.drawRect(QRectF(3, 20, 18, 3.2))
+
+
+def _shading(p, color=None):
+    _pen(p)
+    path = QPainterPath()
+    path.moveTo(11, 3)
+    path.lineTo(18.5, 10.5)
+    path.lineTo(11, 17.5)
+    path.lineTo(3.5, 10.5)
+    path.closeSubpath()
+    p.drawPath(path)
+    p.drawLine(QPointF(6, 8), QPointF(16, 8))
+    p.setPen(Qt.NoPen)
+    p.setBrush(QColor(INK))
+    p.drawEllipse(QRectF(18.5, 12, 3, 4))
+    _bar(p, color or YELLOW)
+
+
+def _borders(p):
+    _pen(p, INK, 1.6)
+    p.drawRect(QRectF(4, 4, 16, 16))
+    pen = QPen(QColor(INK), 1.2, Qt.DotLine)
+    p.setPen(pen)
+    p.drawLine(QPointF(12, 4), QPointF(12, 20))
+    p.drawLine(QPointF(4, 12), QPointF(20, 12))
+
+
+def _find(p):
+    _pen(p, INK, 1.8)
+    p.drawEllipse(QRectF(3, 3, 11, 11))
+    p.drawLine(QPointF(12.5, 12.5), QPointF(20, 20))
+
+
+def _replace(p):
+    _text(p, QRectF(0, 1, 12, 9), "ab", 8, True)
+    _text(p, QRectF(12, 13, 12, 9), "ac", 8, True, GREEN)
+    _pen(p, BLUE, 1.4)
+    p.drawLine(QPointF(8, 14), QPointF(15, 14))
+    p.drawLine(QPointF(12.5, 11.5), QPointF(15, 14))
+    p.drawLine(QPointF(12.5, 16.5), QPointF(15, 14))
+
+
+def _select(p):
+    _pen(p, INK, 1.4)
+    p.setBrush(QColor(INK))
+    p.drawPolygon(QPolygonF([QPointF(6, 3), QPointF(6, 18), QPointF(10, 14), QPointF(13, 21), QPointF(15.5, 20), QPointF(12.5, 13), QPointF(18, 13)]))
+
+
+def _eraser(p):
+    _text(p, QRectF(1, 1, 14, 18), "A", 15, True)
+    p.setPen(Qt.NoPen)
+    p.setBrush(QColor("#ff9ac1"))
+    p.save()
+    p.translate(15, 15)
+    p.rotate(-35)
+    p.drawRoundedRect(QRectF(-5, -3.5, 10, 7), 1.5, 1.5)
+    p.restore()
+
+
+def _effects(p):
+    f = QFont("Segoe UI")
+    f.setPixelSize(20)
+    f.setBold(True)
+    path = QPainterPath()
+    path.addText(5, 18, f, "A")
+    _pen(p, BLUE, 1.5)
+    p.drawPath(path)
+
+
+def _highlight(p, color=None):
+    _pen(p, INK, 1.5)
+    p.drawLine(QPointF(14, 3), QPointF(19, 8))
+    p.drawLine(QPointF(8.5, 8.5), QPointF(14, 3))
+    p.drawLine(QPointF(8.5, 8.5), QPointF(6, 15))
+    p.drawLine(QPointF(19, 8), QPointF(13, 14))
+    p.drawLine(QPointF(6, 15), QPointF(13, 14))
+    _bar(p, color or YELLOW)
+
+
+def _fontcolor(p, color=None):
+    _text(p, QRectF(2, 0, 20, 19), "A", 17, True)
+    _bar(p, color or RED)
+
+
+def _mic(p):
+    _pen(p, INK, 1.7)
+    p.drawRoundedRect(QRectF(8, 2, 8, 12), 4, 4)
+    p.drawArc(QRectF(5, 7, 14, 11), 180 * 16, 180 * 16)
+    p.drawLine(QPointF(12, 18), QPointF(12, 22))
+    p.drawLine(QPointF(8, 22), QPointF(16, 22))
+
+
+def _shield(p):
+    _pen(p, INK, 1.6)
+    path = QPainterPath()
+    path.moveTo(12, 2.5)
+    path.lineTo(20, 5.5)
+    path.lineTo(20, 12)
+    path.cubicTo(20, 17, 16, 20, 12, 22)
+    path.cubicTo(8, 20, 4, 17, 4, 12)
+    path.lineTo(4, 5.5)
+    path.closeSubpath()
+    p.drawPath(path)
+    _pen(p, GREEN, 1.8)
+    p.drawLine(QPointF(8.5, 12), QPointF(11, 14.5))
+    p.drawLine(QPointF(11, 14.5), QPointF(16, 9))
+
+
+def _editor(p):
+    _lines(p, 3, 14, (6, 11, 16))
+    _pen(p, GREEN, 1.8)
+    p.drawLine(QPointF(10, 20), QPointF(20, 8))
+    p.drawLine(QPointF(17, 5), QPointF(22, 10))
+    p.drawLine(QPointF(10, 20), QPointF(8, 22))
+
+
+def _quick(p, kind):
+    _pen(p, INK, 1.6)
+    if kind == "save":
+        p.drawRoundedRect(QRectF(4, 4, 16, 16), 2, 2)
+        p.drawRect(QRectF(8, 4, 8, 6))
+        p.drawRect(QRectF(7, 13, 10, 7))
+
+
+DRAW = {
+    "paste": _paste, "cut": _cut, "copy": _copy, "painter": _painter, "bullets": _bullets, "numbering": _numbering,
+    "multilevel": _multilevel, "dec_indent": lambda p: _indent(p, True), "inc_indent": lambda p: _indent(p, False),
+    "sort": _sort, "pilcrow": _pilcrow, "left": lambda p: _align(p, "left"), "center": lambda p: _align(p, "center"),
+    "right": lambda p: _align(p, "right"), "justify": lambda p: _align(p, "justify"), "spacing": _spacing,
+    "shading": _shading, "borders": _borders, "find": _find, "replace": _replace, "select": _select, "eraser": _eraser,
+    "effects": _effects, "highlight": _highlight, "fontcolor": _fontcolor, "mic": _mic, "shield": _shield, "editor": _editor,
+}
+
+
+def icon(name, size=22, color=None):
+    """A QIcon for `name`; `color` recolours the colour bar of the highlight / font colour / shading icons."""
+    pm = QPixmap(size * 2, size * 2)
+    pm.fill(Qt.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.Antialiasing)
+    p.setRenderHint(QPainter.TextAntialiasing)
+    p.scale(size * 2 / 24.0, size * 2 / 24.0)
+    fn = DRAW[name]
+    if color and name in ("highlight", "fontcolor", "shading"):
+        {"highlight": _highlight, "fontcolor": _fontcolor, "shading": _shading}[name](p, color)
+    else:
+        fn(p)
+    p.end()
+    pm.setDevicePixelRatio(2.0)
+    return QIcon(pm)

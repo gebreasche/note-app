@@ -257,3 +257,5 @@ Mailings, Review, View, Help**, the ribbon of groups under them (collapse with t
 for a moment), centimetre **rulers** with draggable margins, white A4 pages, a scroll bar, and a status bar (page, words, language;
 Focus / Read / Print Layout / Web Layout buttons; zoom slider, Ctrl+wheel). **File** opens a full-screen menu. The ribbon groups are
 empty for now and are filled one tab at a time; the old Editor in Tools stays until the new one is ready.
+
+- **New Editor, Home tab:** Clipboard (Paste with options, Cut, Copy, Format Painter), Font, Paragraph, Styles gallery, Editing (Find/Replace/Select), and Dictate/Sensitivity/Editor. Buttons announce their commands; the text engine comes next. Dictate and Sensitivity are disabled on purpose (no speech engine, no labels).
