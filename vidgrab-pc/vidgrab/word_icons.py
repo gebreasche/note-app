@@ -1604,6 +1604,54 @@ def _template(p):
     _lines(p, 7, 17, (12, 16), INK, 1.2)
 
 
+# ---- Help tab
+def _help(p):
+    _pen(p, BLUE, 1.8)
+    p.drawEllipse(QRectF(3, 3, 18, 18))
+    _text(p, QRectF(3, 3, 18, 18), "?", 14, True, BLUE)
+
+
+def _support(p):
+    _pen(p, INK, 1.8)
+    p.drawArc(QRectF(4, 3, 16, 16), 0, 180 * 16)
+    p.setBrush(QColor(GREEN))
+    p.drawRoundedRect(QRectF(2.5, 10, 4, 7), 1.5, 1.5)
+    p.drawRoundedRect(QRectF(17.5, 10, 4, 7), 1.5, 1.5)
+    _pen(p, INK, 1.5)
+    p.drawArc(QRectF(10, 14, 10, 8), 270 * 16, 90 * 16)
+
+
+def _feedback(p):
+    _comment(p)
+    p.setBrush(QColor(RED))
+    p.setPen(Qt.NoPen)
+    p.drawEllipse(QRectF(8, 7.5, 3.5, 3.5))
+    p.drawEllipse(QRectF(12.5, 7.5, 3.5, 3.5))
+    p.drawPolygon(QPolygonF([QPointF(8.2, 10), QPointF(16, 10), QPointF(12, 14.5)]))
+
+
+def _training(p):
+    _pen(p)
+    p.drawRoundedRect(QRectF(3, 5, 18, 14), 2.5, 2.5)
+    p.setBrush(QColor(GREEN))
+    p.setPen(Qt.NoPen)
+    p.drawPolygon(QPolygonF([QPointF(10, 9), QPointF(10, 15), QPointF(15.5, 12)]))
+
+
+def _whatsnew(p):
+    import math
+    _pen(p, YELLOW, 1.5)
+    path = QPainterPath()
+    for i in range(10):
+        r = 9 if i % 2 == 0 else 4
+        a = -math.pi / 2 + i * math.pi / 5
+        pt = QPointF(12 + r * math.cos(a), 12 + r * math.sin(a))
+        path.moveTo(pt) if i == 0 else path.lineTo(pt)
+    path.closeSubpath()
+    p.setBrush(QColor(YELLOW))
+    p.drawPath(path)
+
+
 DRAW = {
     "paste": _paste, "cut": _cut, "copy": _copy, "painter": _painter, "bullets": _bullets, "numbering": _numbering,
     "multilevel": _multilevel, "dec_indent": lambda p: _indent(p, True), "inc_indent": lambda p: _indent(p, False),
@@ -1622,7 +1670,8 @@ DRAW = {
     "inkshape": _inkshape, "inkmath": _inkmath, "canvas": _canvas, "replay": _replay, "addpen": _addpen,
     "actionpen": _actionpen,
     "themes": _themes, "colors": _colors, "fonts": _fonts, "pspacing": _pspacing, "effects_design": _effects_design,
-    "setdefault": _setdefault, "visualbasic": _vb, "recordmacro": _recordmacro, "pausemacro": _pausemacro,
+    "setdefault": _setdefault, "help": _help, "support": _support, "feedback": _feedback, "training": _training,
+    "whatsnew": _whatsnew, "visualbasic": _vb, "recordmacro": _recordmacro, "pausemacro": _pausemacro,
     "macrosecurity": _macrosecurity, "addins": _addins, "wordaddins": lambda p: _gear(p, "#9aa5a0"), "comaddins": lambda p: _gear(p, ORANGE),
     "ctl_rich": lambda p: _ctl(p, "rich"), "ctl_plain": lambda p: _ctl(p, "plain"), "ctl_picture": lambda p: _ctl(p, "picture"),
     "ctl_blocks": lambda p: _ctl(p, "blocks"), "ctl_check": lambda p: _ctl(p, "check"), "ctl_combo": lambda p: _ctl(p, "combo"),

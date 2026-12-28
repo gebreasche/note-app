@@ -533,10 +533,13 @@ class WordEditorPage(QWidget):
         self.view_tab = View(self)
         from .word_developer import Developer
         self.developer = Developer(self)
+        from .word_help import Help
+        self.help_tab = Help(self)
         self._select("Home")
         self._update_all()
         QShortcut(QKeySequence("Ctrl+F1"), self, activated=self.toggle_ribbon)
         self.selected_word = ""                        # the text engine keeps this up to date (the word at the cursor)
+        QShortcut(QKeySequence("F1"), self, activated=lambda: self.show_help("Help"))
         QShortcut(QKeySequence("Shift+F7"), self, activated=lambda: self.show_thesaurus(self.selected_word))
         self.command.connect(self._frame_command)
         QShortcut(QKeySequence("Esc"), self, activated=self._escape)
@@ -730,6 +733,9 @@ class WordEditorPage(QWidget):
         self.thesaurus_pane = ThesaurusPane()
         self.thesaurus_pane.insert.connect(lambda w: self.command.emit("replace_word", w))
         g.addWidget(self.thesaurus_pane, 0, 3, 3, 1)
+        from .word_help import HelpPane
+        self.help_pane = HelpPane()
+        g.addWidget(self.help_pane, 0, 3, 3, 1)         # shares the right-hand column with the Thesaurus pane
         g.setRowStretch(1, 1)
         g.setColumnStretch(2, 1)
         self.canvas.layout_changed.connect(self._update_all)
@@ -866,9 +872,24 @@ class WordEditorPage(QWidget):
     def _frame_command(self, name, value):
         if name == "thesaurus":
             self.show_thesaurus(self.selected_word)
+        elif name == "help":
+            self.show_help("Help")
+        elif name == "show_training":
+            self.show_help("Training")
+        elif name == "whats_new":
+            self.show_help("What's New")
+
+    def show_help(self, section="Help", on=True):
+        """Open (or close) the Help pane on the right, on its Help, Training or What's New page."""
+        if on:
+            self.thesaurus_pane.setVisible(False)
+            self.help_pane.open_section(section)
+        self.help_pane.setVisible(on)
 
     def show_thesaurus(self, word="", on=True):
         """Open (or close) the Thesaurus pane on the right and look the word up."""
+        if on:
+            self.help_pane.setVisible(False)
         self.thesaurus_pane.setVisible(on)
         if on:
             self.thesaurus_pane.look_up(word)
