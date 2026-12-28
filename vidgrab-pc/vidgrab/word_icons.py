@@ -1287,6 +1287,204 @@ def _hideink(p):
     p.drawLine(QPointF(4, 21), QPointF(21, 4))
 
 
+# ---- View tab
+def _readmode(p):
+    _pen(p)
+    p.drawRoundedRect(QRectF(2, 5, 9.5, 14), 1.5, 1.5)
+    p.drawRoundedRect(QRectF(12.5, 5, 9.5, 14), 1.5, 1.5)
+    _lines(p, 4, 9.5, (9, 12, 15), INK, 1.1)
+    _lines(p, 14.5, 20, (9, 12, 15), INK, 1.1)
+
+
+def _printlayout(p):
+    _page(p, 4, 3, 16, 18)
+    _pen(p, GREEN, 1.2)
+    p.setPen(QPen(QColor(GREEN), 1.1, Qt.DashLine))
+    p.drawRect(QRectF(7, 6, 10, 12))
+    _lines(p, 9, 15, (9, 12), INK, 1.1)
+
+
+def _weblayout(p):
+    _pen(p)
+    p.drawEllipse(QRectF(3, 3, 18, 18))
+    p.drawEllipse(QRectF(8, 3, 8, 18))
+    p.drawLine(QPointF(3, 12), QPointF(21, 12))
+    _pen(p, BLUE, 1.0)
+    p.drawLine(QPointF(5, 7.5), QPointF(19, 7.5))
+    p.drawLine(QPointF(5, 16.5), QPointF(19, 16.5))
+
+
+def _outlineview(p):
+    _lines(p, 3, 21, (5,), INK, 1.8)
+    _lines(p, 7, 21, (10, 15), INK, 1.5)
+    _lines(p, 11, 21, (20,), INK, 1.3)
+    _pen(p, GREEN, 1.6)
+    p.drawLine(QPointF(3, 10), QPointF(5, 10))
+    p.drawLine(QPointF(3, 15), QPointF(5, 15))
+
+
+def _draft(p):
+    _lines(p, 3, 21, (5, 9, 13, 17, 21), INK, 1.4)
+    _lines(p, 3, 14, (21,), INK, 1.4)
+
+
+def _focus(p):
+    _pen(p, GREEN, 1.8)
+    for (x, y, dx, dy) in ((3, 3, 1, 1), (21, 3, -1, 1), (3, 21, 1, -1), (21, 21, -1, -1)):
+        p.drawLine(QPointF(x, y), QPointF(x + 5 * dx, y))
+        p.drawLine(QPointF(x, y), QPointF(x, y + 5 * dy))
+    _pen(p, INK, 1.4)
+    p.drawRect(QRectF(8, 8, 8, 8))
+
+
+def _immersive(p):
+    _page(p, 3, 4, 13, 16)
+    _lines(p, 6, 13, (9, 13), INK, 1.1)
+    _pen(p, GREEN, 1.6)
+    p.drawArc(QRectF(14, 8, 6, 8), -60 * 16, 120 * 16)
+    p.drawArc(QRectF(16, 5, 6, 14), -60 * 16, 120 * 16)
+
+
+def _vertical(p):
+    _pen(p, INK, 1.6)
+    p.drawRect(QRectF(7, 2, 10, 8))
+    p.drawRect(QRectF(7, 14, 10, 8))
+    _pen(p, GREEN, 1.8)
+    p.drawLine(QPointF(21, 6), QPointF(21, 18))
+    p.drawLine(QPointF(19, 8), QPointF(21, 6))
+    p.drawLine(QPointF(23, 8), QPointF(21, 6))
+    p.drawLine(QPointF(19, 16), QPointF(21, 18))
+    p.drawLine(QPointF(23, 16), QPointF(21, 18))
+
+
+def _sidetoside(p):
+    _pen(p, INK, 1.6)
+    p.drawRect(QRectF(2, 6, 8, 12))
+    p.drawRect(QRectF(14, 6, 8, 12))
+    _pen(p, GREEN, 1.8)
+    p.drawLine(QPointF(8, 3), QPointF(16, 3))
+    p.drawLine(QPointF(14, 1), QPointF(16, 3))
+    p.drawLine(QPointF(14, 5), QPointF(16, 3))
+
+
+def _gridlines(p):
+    _pen(p, INK, 1.2)
+    p.drawRect(QRectF(3, 3, 18, 18))
+    for v in (9, 15):
+        p.drawLine(QPointF(v, 3), QPointF(v, 21))
+        p.drawLine(QPointF(3, v), QPointF(21, v))
+
+
+def _navpane(p):
+    _pen(p)
+    p.drawRoundedRect(QRectF(3, 3, 18, 18), 2, 2)
+    p.drawLine(QPointF(10, 3), QPointF(10, 21))
+    _lines(p, 5, 8, (7, 11, 15), GREEN, 1.4)
+    _lines(p, 12, 19, (7, 11, 15), INK, 1.2)
+
+
+def _zoom(p):
+    _pen(p, BLUE, 1.9)
+    p.drawEllipse(QRectF(3, 3, 13, 13))
+    p.drawLine(QPointF(14, 14), QPointF(21, 21))
+    _pen(p, INK, 1.4)
+    p.drawLine(QPointF(7, 9.5), QPointF(12, 9.5))
+    p.drawLine(QPointF(9.5, 7), QPointF(9.5, 12))
+
+
+def _zoom100(p):
+    _page(p, 3, 3, 18, 18)
+    _text(p, QRectF(3, 3, 18, 18), "100%", 6, True, GREEN)
+
+
+def _onepage(p):
+    _page(p, 6, 2, 12, 20)
+    _pen(p, GREEN, 1.3)
+    p.drawLine(QPointF(3, 6), QPointF(3, 18))
+    p.drawLine(QPointF(21, 6), QPointF(21, 18))
+
+
+def _multipages(p):
+    _page(p, 2, 5, 9, 14)
+    _page(p, 13, 5, 9, 14)
+
+
+def _pagewidth(p):
+    _page(p, 5, 3, 14, 18)
+    _pen(p, GREEN, 1.6)
+    p.drawLine(QPointF(2, 12), QPointF(22, 12))
+    p.drawLine(QPointF(5, 9), QPointF(2, 12))
+    p.drawLine(QPointF(5, 15), QPointF(2, 12))
+    p.drawLine(QPointF(19, 9), QPointF(22, 12))
+    p.drawLine(QPointF(19, 15), QPointF(22, 12))
+
+
+def _newwindow(p):
+    _pen(p)
+    p.drawRoundedRect(QRectF(3, 6, 15, 13), 1.5, 1.5)
+    p.drawLine(QPointF(3, 10), QPointF(18, 10))
+    _pen(p, GREEN, 1.8)
+    p.drawLine(QPointF(19, 3), QPointF(19, 9))
+    p.drawLine(QPointF(16, 6), QPointF(22, 6))
+
+
+def _arrangeall(p):
+    _pen(p)
+    for x, y in ((3, 3), (13, 3), (3, 13), (13, 13)):
+        p.drawRect(QRectF(x, y, 8, 8))
+
+
+def _split(p):
+    _pen(p)
+    p.drawRoundedRect(QRectF(3, 3, 18, 18), 1.5, 1.5)
+    _pen(p, GREEN, 1.8)
+    p.drawLine(QPointF(3, 12), QPointF(21, 12))
+
+
+def _sidebyside(p):
+    _pen(p)
+    p.drawRect(QRectF(2, 5, 9, 14))
+    p.drawRect(QRectF(13, 5, 9, 14))
+    _lines(p, 4, 9, (9, 12), INK, 1.1)
+    _lines(p, 15, 20, (9, 12), INK, 1.1)
+
+
+def _syncscroll(p):
+    _sidebyside(p)
+    _pen(p, GREEN, 1.6)
+    p.drawLine(QPointF(12, 3), QPointF(12, 21))
+
+
+def _resetwin(p):
+    _sidebyside(p)
+    _pen(p, YELLOW, 1.6)
+    p.drawArc(QRectF(8, 8, 8, 8), 30 * 16, 280 * 16)
+
+
+def _switchwin(p):
+    _pen(p)
+    p.drawRoundedRect(QRectF(3, 3, 12, 10), 1.5, 1.5)
+    p.drawRoundedRect(QRectF(9, 11, 12, 10), 1.5, 1.5)
+    _pen(p, GREEN, 1.6)
+    p.drawLine(QPointF(9, 7), QPointF(12, 7))
+
+
+def _macros(p):
+    _pen(p)
+    p.drawRoundedRect(QRectF(3, 4, 18, 16), 2, 2)
+    p.setBrush(QColor(RED))
+    p.setPen(Qt.NoPen)
+    p.drawEllipse(QRectF(8, 8, 8, 8))
+
+
+def _properties(p):
+    _page(p)
+    _lines(p, 8, 16, (8, 12, 16), INK, 1.2)
+    _pen(p, BLUE, 1.6)
+    p.drawEllipse(QRectF(14, 14, 7, 7))
+    p.drawLine(QPointF(17.5, 17), QPointF(17.5, 19))
+
+
 DRAW = {
     "paste": _paste, "cut": _cut, "copy": _copy, "painter": _painter, "bullets": _bullets, "numbering": _numbering,
     "multilevel": _multilevel, "dec_indent": lambda p: _indent(p, True), "inc_indent": lambda p: _indent(p, False),
@@ -1305,7 +1503,12 @@ DRAW = {
     "inkshape": _inkshape, "inkmath": _inkmath, "canvas": _canvas, "replay": _replay, "addpen": _addpen,
     "actionpen": _actionpen,
     "themes": _themes, "colors": _colors, "fonts": _fonts, "pspacing": _pspacing, "effects_design": _effects_design,
-    "setdefault": _setdefault, "thesaurus": _thesaurus, "wordcount": _wordcount, "readaloud": _readaloud,
+    "setdefault": _setdefault, "readmode": _readmode, "printlayout": _printlayout, "weblayout": _weblayout,
+    "outlineview": _outlineview, "draft": _draft, "focus": _focus, "immersive": _immersive, "vertical": _vertical,
+    "sidetoside": _sidetoside, "gridlines": _gridlines, "navpane": _navpane, "zoom": _zoom, "zoom100": _zoom100,
+    "onepage": _onepage, "multipages": _multipages, "pagewidth": _pagewidth, "newwindow": _newwindow,
+    "arrangeall": _arrangeall, "split": _split, "sidebyside": _sidebyside, "syncscroll": _syncscroll,
+    "resetwin": _resetwin, "switchwin": _switchwin, "macros": _macros, "properties": _properties, "thesaurus": _thesaurus, "wordcount": _wordcount, "readaloud": _readaloud,
     "accessibility": _accessibility, "translate": _translate, "language": _language, "delcomment": _delcomment,
     "prev_arrow": lambda p: _arrow(p, True), "next_arrow": lambda p: _arrow(p, False), "showcomments": _showcomments,
     "track": _track, "markup": _markup, "reviewpane": _reviewpane, "accept": _accept, "reject": _reject, "compare": _compare,

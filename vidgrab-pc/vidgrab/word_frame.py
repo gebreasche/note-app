@@ -28,7 +28,7 @@ GROUPS = {
     "References": ["Table of Contents", "Footnotes", "Research", "Citations & Bibliography", "Captions", "Index", "Table of Authorities"],
     "Mailings": ["Create", "Start Mail Merge", "Write & Insert Fields", "Preview Results", "Finish"],
     "Review": ["Proofing", "Speech", "Accessibility", "Language", "Comments", "Tracking", "Changes", "Compare", "Protect", "Ink"],
-    "View": ["Views", "Show", "Zoom", "Window"],
+    "View": ["Views", "Immersive", "Page Movement", "Show", "Zoom", "Window", "Macros", "SharePoint"],
     "Developer": ["Code", "Add-ins", "Controls", "Mapping", "Protect", "Templates"],
     "Help": ["Help"],
     "PDF": ["Create PDF", "Review & Comment", "Protect", "Settings"],
@@ -480,6 +480,7 @@ class PageCanvas(QWidget):
 class WordEditorPage(QWidget):
     """The whole Editor screen. `win` is the main window (used to bring back the app's side menu)."""
     page_changed = Signal(int)
+    view_changed = Signal(str)                     # print | read | web | focus (the View tab follows it)
     command = Signal(str, object)                  # (what the ribbon asked for, its value) — the text engine listens
 
     def __init__(self, win=None):
@@ -489,6 +490,7 @@ class WordEditorPage(QWidget):
         self.setStyleSheet(style())
         self.doc_name = "Document1"
         self.mode = "print"
+        self._rulers_on = True
         self._collapsed = False
         self._temp_open = False
         self._display = "full"                       # full | tabs | auto
@@ -527,6 +529,8 @@ class WordEditorPage(QWidget):
         self.mailings = Mailings(self)
         from .word_review import Review
         self.review = Review(self)
+        from .word_view import View
+        self.view_tab = View(self)
         self._select("Home")
         self._update_all()
         QShortcut(QKeySequence("Ctrl+F1"), self, activated=self.toggle_ribbon)
@@ -834,9 +838,25 @@ class WordEditorPage(QWidget):
         self.tab_row.setVisible(not bare and self._display != "auto")
         self.ribbon.setVisible(not bare and not self._collapsed and self._display == "full")
         for r in (self.hruler, self.vruler, self.corner):
-            r.setVisible(mode == "print")
+            r.setVisible(mode == "print" and self._rulers_on)
         self.status.setVisible(mode != "focus")
         self.canvas.set_mode("web" if mode == "web" else "print")
+        self.view_changed.emit(mode)
+
+    def show_rulers(self, on):
+        self._rulers_on = bool(on)
+        for r in (self.hruler, self.vruler, self.corner):
+            r.setVisible(self.mode == "print" and self._rulers_on)
+
+    def zoom_fit(self, kind):
+        """Zoom so that 'page_width', 'one_page' or 'many_pages' (two side by side) fits the window; '100' resets."""
+        c = self.canvas
+        vw = max(100, self.scroll.viewport().width() - 40)
+        vh = max(100, self.scroll.viewport().height() - 2 * GAP)
+        pw, ph = c.size_cm[0] * CM_PX, c.size_cm[1] * CM_PX
+        z = {"100": 1.0, "page_width": vw / pw, "one_page": min(vw / pw, vh / ph),
+             "many_pages": min(vw / (2 * pw + 20), vh / ph)}[kind]
+        self.set_zoom(z)
 
     def title_bar_visible(self, on):
         self.layout().itemAt(0).widget().setVisible(on)

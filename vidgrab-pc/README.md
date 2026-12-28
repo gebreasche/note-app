@@ -277,3 +277,5 @@ empty for now and are filled one tab at a time; the old Editor in Tools stays un
 - **Thesaurus (Review tab):** an offline English thesaurus from Princeton WordNet 3.0 (assets/thesaurus.json.gz, built by tools/build_thesaurus.py; licence in assets/WORDNET-LICENSE.txt). It opens a pane on the right (button or Shift+F7) with meanings, synonyms and antonyms; clicking a word offers Insert, Copy and Look Up.
 
 - **Ribbon fits any window width (like Word):** when a tab is wider than the window, its right-most groups shrink into one button each (icon and name) that opens the group in a popup; they open out again when the window grows.
+
+- **New Editor, View tab (this one really works):** Read Mode, Print Layout, Web Layout, Focus, Ruler, Navigation Pane and all the Zoom buttons (Zoom box, 100%, One Page, Multiple Pages, Page Width) act on the page now. Outline, Draft, Side to Side, Gridlines and the Window group announce commands for the engine; Macros and SharePoint Properties are greyed out.
