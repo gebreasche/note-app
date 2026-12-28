@@ -6,7 +6,7 @@ qt_to_doc  : QTextDocument -> Doc (so any writer — DOCX, ODT, RTF, EPUB, PDF, 
 import json
 
 from PySide6.QtCore import QBuffer, QIODevice, QUrl, Qt
-from PySide6.QtGui import (QColor, QFont, QFontMetricsF, QImage, QTextBlockFormat, QTextCharFormat, QTextCursor, QTextDocument,
+from PySide6.QtGui import (QColor, QFont, QFontMetricsF, QImage, QPen, QTextBlockFormat, QTextCharFormat, QTextCursor, QTextDocument,
                            QTextFormat, QTextImageFormat, QTextLength, QTextList, QTextListFormat, QTextTable, QTextTableCellFormat,
                            QTextFrameFormat, QTextTableFormat)
 
@@ -20,6 +20,7 @@ FOOT = QTextFormat.UserProperty + 10         # char properties of a footnote/end
 FEND = QTextFormat.UserProperty + 11         # ... whether it is an endnote,
 FIELD = QTextFormat.UserProperty + 12        # a field ("SEQ Figure", "REF name \\h", "PAGEREF name \\h"),
 CITE = QTextFormat.UserProperty + 13         # and the source a citation refers to
+FX = QTextFormat.UserProperty + 41             # char property: text effects ("outline,shadow")
 REFFMT = QTextFormat.UserProperty + 14       # block property: JSON of the reference keys of Para.fmt (bm, cap, toc, tof, bib, ...)
 REV = QTextFormat.UserProperty + 16         # char property: a tracked change "ins|author|date" or "del|author|date"
 REVORIG = QTextFormat.UserProperty + 17      # char property: JSON of the underline/strike/colour the text had before it was marked
@@ -104,6 +105,8 @@ class _To:
             f.setBackground(QColor(r.hl))
         if r.caps:
             f.setFontCapitalization(QFont.SmallCaps if r.caps == "small" else QFont.AllUppercase)
+        if r.fx:
+            apply_fx(f, r.fx, r.color)
         if r.note:
             mark_comment(f, r.note)
         if r.foot:
@@ -508,11 +511,32 @@ def comment_ranges(qdoc):
     return out
 
 
+def apply_fx(f, fx, color=""):
+    """Outline = hollow letters drawn with a thin line in the text colour; shadow is drawn behind the text by the page."""
+    f.setProperty(FX, fx)
+    if "outline" in fx:
+        pen = QPen(QColor(color or "#000000"))
+        pen.setWidthF(0.8)
+        f.setTextOutline(pen)
+        f.setForeground(QColor("#ffffff"))
+
+
+def clear_fx(f, color=""):
+    if f.hasProperty(FX):
+        f.clearProperty(FX)
+    if f.textOutline().style() != Qt.NoPen:
+        f.setTextOutline(QPen(Qt.NoPen))
+        f.clearForeground() if not color else f.setForeground(QColor(color))
+
+
 def _run(cf, text, heading, kind):
     anchor = cf.isAnchor()
     fam = cf.fontFamilies()
     font = fam[0] if fam else ""
     color = cf.foreground().color().name() if cf.foreground().style() != Qt.NoBrush else ""
+    fx = cf.property(FX) if cf.hasProperty(FX) else ""
+    if "outline" in (fx or ""):                       # hollow letters: the text colour is the outline's
+        color = cf.textOutline().color().name()
     if color.lower() in ("#000000", LINK_COLOR) or (anchor and color.lower() == LINK_COLOR):
         color = ""
     hl = cf.background().color().name() if cf.background().style() != Qt.NoBrush else ""
@@ -524,7 +548,7 @@ def _run(cf, text, heading, kind):
             sup=va == QTextCharFormat.AlignSuperScript, sub=va == QTextCharFormat.AlignSubScript,
             link=cf.anchorHref() if anchor else "", color=color, size=round(size, 1), font=font, hl=hl,
             note=cf.property(COMMENT) if cf.hasProperty(COMMENT) else "", caps=cap,
-            foot=cf.property(FOOT) if cf.hasProperty(FOOT) else "", fend=bool(cf.property(FEND)) if cf.hasProperty(FEND) else False,
+            foot=cf.property(FOOT) if cf.hasProperty(FOOT) else "", fx=fx or "", fend=bool(cf.property(FEND)) if cf.hasProperty(FEND) else False,
             field=cf.property(FIELD) if cf.hasProperty(FIELD) else "", cite=cf.property(CITE) if cf.hasProperty(CITE) else "")
     if cf.hasProperty(REV) and cf.property(REV):
         r.rev = cf.property(REV)

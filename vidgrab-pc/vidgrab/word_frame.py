@@ -302,6 +302,9 @@ class Ruler(QWidget):
     """Horizontal or vertical ruler in centimetres. Shows the page's width/height, the margins as darker ends, and follows
     scrolling and zoom. `pages` is a list of (start px, length px) in screen pixels along the ruler's direction."""
     margins_changed = Signal(float, float)         # new left/top and right/bottom margin in cm (set by dragging)
+    indent_changed = Signal(str, float)            # "first" | "hanging" | "left" | "right", position in cm from the text edge
+    indent_done = Signal()
+    tabs_changed = Signal(list)                    # tab stops in cm from the left text edge
 
     def __init__(self, horizontal):
         super().__init__()
@@ -311,8 +314,14 @@ class Ruler(QWidget):
         self.margin = (2.54, 2.54)
         self.size_cm = A4[0] if horizontal else A4[1]
         self._drag = None
-        self.setFixedHeight(18) if horizontal else self.setFixedWidth(18)
+        self.indents = None                        # (first line, left, right) in cm for the paragraph under the cursor
+        self.tabs = []
+        self.setFixedHeight(22) if horizontal else self.setFixedWidth(22)
         self.setMouseTracking(True)
+
+    def set_indents(self, indents, tabs=()):
+        self.indents, self.tabs = indents, list(tabs)
+        self.update()
 
     def set_state(self, pages, zoom, margin_cm):
         self.pages, self.zoom, self.margin = pages, zoom, margin_cm
@@ -363,7 +372,29 @@ class Ruler(QWidget):
                     p.drawRect(QRectF(x - 1, 2, 2, self.height() - 4))
                 else:
                     p.drawRect(QRectF(2, x - 1, self.width() - 4, 2))
+            if self.h and self.indents is not None:
+                self._paint_indents(p, start, span, ml, mr)
         p.end()
+
+    def _marks(self, start, span):
+        """x of the first-line, hanging/left and right markers on the page starting at `start`."""
+        ml, mr = self._px(self.margin[0]), self._px(self.margin[1])
+        first, left, right = self.indents
+        return start + ml + self._px(first), start + ml + self._px(left), start + span - mr - self._px(right)
+
+    def _paint_indents(self, p, start, span, ml, mr):
+        fx, lx, rx = self._marks(start, span)
+        p.setPen(QPen(QColor(C["ruler_ink"]), 1))
+        p.setBrush(QColor("#ffffff"))
+        p.drawPolygon([QPointF(fx - 4, 1), QPointF(fx + 4, 1), QPointF(fx, 8)])             # first line: points down
+        p.drawPolygon([QPointF(lx - 4, 15), QPointF(lx + 4, 15), QPointF(lx, 9)])           # hanging: points up
+        p.drawRect(QRectF(lx - 4, 16, 8, 4))                                                # left indent box
+        p.drawPolygon([QPointF(rx - 4, 15), QPointF(rx + 4, 15), QPointF(rx, 9)])           # right indent
+        p.setPen(QPen(QColor(C["ruler_ink"]), 2))
+        for t in self.tabs:
+            x = start + ml + self._px(t)
+            p.drawLine(QPointF(x, 12), QPointF(x, 19))
+            p.drawLine(QPointF(x, 19), QPointF(x + 4, 19))
 
     def _hit(self, pos):
         v = pos.x() if self.h else pos.y()
@@ -375,13 +406,77 @@ class Ruler(QWidget):
                 return i, 1, start, span
         return None
 
+    def _hit_indent(self, pos):
+        if not self.h or self.indents is None:
+            return None
+        y = pos.y()
+        for i, (start, span) in enumerate(self.pages):
+            fx, lx, rx = self._marks(start, span)
+            for name, x in (("first", fx), ("left", lx), ("hanging", lx), ("right", rx)):
+                ok_y = {"first": y < 9, "hanging": 9 <= y < 16, "left": y >= 16, "right": y >= 9}[name]
+                if ok_y and abs(pos.x() - x) <= 5:
+                    return name, start, span
+        return None
+
+    def _hit_tab(self, pos):
+        for start, span in self.pages:
+            for k, t in enumerate(self.tabs):
+                if abs(pos.x() - (start + self._px(self.margin[0] + t))) <= 4 and pos.y() >= 10:
+                    return k
+        return None
+
     def mousePressEvent(self, e):
+        self._tab_drag = None
+        hit = self._hit_indent(e.position())
+        if hit is not None:
+            self._drag = ("indent",) + hit
+            return
+        k = self._hit_tab(e.position())
+        if k is not None:
+            self._drag = ("tab", k)
+            return
         self._drag = self._hit(e.position())
+        if self._drag is None and self.h and self.indents is not None and e.position().y() >= 9:      # a click on the ruler adds a tab stop
+            for start, span in self.pages:
+                if start <= e.position().x() <= start + span:
+                    cm = round((e.position().x() - start) / (CM_PX * self.zoom) - self.margin[0], 2)
+                    if 0 < cm < self.size_cm - self.margin[0] - self.margin[1]:
+                        self.tabs = sorted(set(self.tabs + [cm]))
+                        self.tabs_changed.emit(list(self.tabs))
+                        self.update()
+                    break
+
+    def mouseDoubleClickEvent(self, e):
+        k = self._hit_tab(e.position())
+        if k is not None:
+            del self.tabs[k]
+            self.tabs_changed.emit(list(self.tabs))
+            self.update()
 
     def mouseMoveEvent(self, e):
         if self._drag is None:
-            self.setCursor(Qt.SizeHorCursor if self.h and self._hit(e.position()) else
+            self.setCursor(Qt.SizeHorCursor if self.h and (self._hit(e.position()) or self._hit_indent(e.position()) or
+                                                            self._hit_tab(e.position()) is not None) else
                            Qt.SizeVerCursor if (not self.h) and self._hit(e.position()) else Qt.ArrowCursor)
+            return
+        if self._drag[0] == "indent":
+            _t, name, start, span = self._drag
+            cm = (e.position().x() - start) / (CM_PX * self.zoom) - self.margin[0]
+            if name == "right":
+                cm = (start + span - self._px(self.margin[1]) - e.position().x()) / (CM_PX * self.zoom)
+            cm = round(cm * 20) / 20.0                                    # steps of 0.05 cm
+            width = self.size_cm - self.margin[0] - self.margin[1]
+            cm = max(-self.margin[0] if name != "right" else 0.0, min(cm, width - 1.0))
+            self.indent_changed.emit(name, cm)
+            return
+        if self._drag[0] == "tab":
+            k = self._drag[1]
+            if k < len(self.tabs):
+                if not (0 <= e.position().y() <= self.height()):          # pulled off the ruler: removed
+                    del self.tabs[k]
+                    self._drag = None
+                    self.tabs_changed.emit(list(self.tabs))
+                    self.update()
             return
         _i, side, start, span = self._drag
         v = e.position().x() if self.h else e.position().y()
@@ -396,6 +491,8 @@ class Ruler(QWidget):
         self.margins_changed.emit(*self.margin)
 
     def mouseReleaseEvent(self, _e):
+        if self._drag is not None and self._drag[0] == "indent":
+            self.indent_done.emit()
         self._drag = None
 
 
@@ -760,6 +857,9 @@ class WordEditorPage(QWidget):
         self.canvas.on_press = self._page_clicked
         self.command.connect(self.canvas.do)
         self.canvas.format_changed.connect(self._show_format)
+        self.hruler.indent_changed.connect(self.canvas.set_indent)
+        self.hruler.indent_done.connect(self.canvas.indent_done)
+        self.hruler.tabs_changed.connect(self.canvas.set_tabs)
         self.canvas.text_changed.connect(self._show_counts)
         self.canvas.selection_changed.connect(self._selection)
         self.canvas.format_painter_done.connect(lambda: self.home.w["painter"].setChecked(False))
@@ -778,6 +878,7 @@ class WordEditorPage(QWidget):
                       subscript=s["subscript"], superscript=s["superscript"])
         h.set_align(s["align"])
         h.show_style(s["style"])
+        self.hruler.set_indents(self.canvas.indent_state(), self.canvas.tab_state())
 
     def _show_counts(self):
         c = self.canvas

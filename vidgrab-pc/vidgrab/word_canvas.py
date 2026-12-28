@@ -129,6 +129,7 @@ class DocCanvas(Actions, PageCanvas):
         self._count_timer.setInterval(200)
         self._count_timer.timeout.connect(self._counted)
         self.words = 0
+        self._deco = None
         self.meta = {}
         self.doc.contentsChanged.connect(self._contents_changed)
         self._init_actions()
@@ -231,6 +232,7 @@ class DocCanvas(Actions, PageCanvas):
     # ---------------------------------------------------------------- changes
     def _contents_changed(self):
         self._dirty = True
+        self._deco = None
         self._relayout_timer.start()
         self._count_timer.start()
         self.text_changed.emit()
@@ -296,8 +298,81 @@ class DocCanvas(Actions, PageCanvas):
         p.scale(z, z)
         p.translate(0, -lo)
         p.setClipRect(ctx.clip)
+        deco = self._decorations()
+        tw = self.text_width()
+        for top, bot, lm, rm, bdr, shade in deco:
+            if shade and bot >= lo and top <= hi:
+                p.fillRect(QRectF(lm, top, tw - rm - lm, bot - top), QColor(shade))
+        self._shadow_pass(p, lo, hi)
         lay.draw(p, ctx)
+        for top, bot, lm, rm, bdr, shade in deco:
+            if not bdr or bot < lo or top > hi:
+                continue
+            x0, x1 = lm, tw - rm
+            for k, ln in bdr.items():
+                pen = QPen(QColor(ln[1]))
+                pen.setWidthF(max(0.8, ln[0] * PX_PER_PT))
+                p.setPen(pen)
+                gap = (ln[2] if len(ln) > 2 else 0.0) * PX_PER_PT
+                if k == "t":
+                    p.drawLine(QPointF(x0, top - gap), QPointF(x1, top - gap))
+                elif k == "b":
+                    p.drawLine(QPointF(x0, bot + gap), QPointF(x1, bot + gap))
+                elif k == "l":
+                    p.drawLine(QPointF(x0 - gap, top), QPointF(x0 - gap, bot))
+                elif k == "r":
+                    p.drawLine(QPointF(x1 + gap, top), QPointF(x1 + gap, bot))
         p.restore()
+
+    def _decorations(self):
+        if self._deco is None:
+            from .editor_pages import collect_deco
+            self.doc.documentLayout().documentSize()
+            self._deco = collect_deco(self.doc)
+        return self._deco
+
+    def _shadow_pass(self, p, lo, hi):
+        """Text with the Shadow effect gets a grey copy drawn just behind it."""
+        from .editor_bridge import FX
+        lay = self.doc.documentLayout()
+        pos = lay.hitTest(QPointF(0, lo), Qt.FuzzyHit)
+        blk = self.doc.findBlock(max(0, pos))
+        while blk.isValid():
+            r = lay.blockBoundingRect(blk)
+            if r.top() > hi:
+                break
+            tl = blk.layout()
+            if r.bottom() >= lo and tl is not None and tl.lineCount() and QTextCursor(blk).currentTable() is None or (
+                    r.bottom() >= lo and tl is not None and tl.lineCount()):
+                it = blk.begin()
+                while not it.atEnd():
+                    fr = it.fragment()
+                    cf = fr.charFormat()
+                    if fr.isValid() and cf.hasProperty(FX) and "shadow" in (cf.property(FX) or ""):
+                        self._draw_shadow(p, blk, r, fr, cf)
+                    it += 1
+            blk = blk.next()
+
+    def _draw_shadow(self, p, blk, r, fr, cf):
+        tl = blk.layout()
+        a = fr.position() - blk.position()
+        b = a + fr.length()
+        f = QFont(cf.font())
+        if not (cf.hasProperty(QTextFormat.FontFamily) or cf.hasProperty(QTextFormat.FontFamilies)):
+            f.setFamily(self.doc.defaultFont().family())
+        pt = cf.fontPointSize() or self.doc.defaultFont().pointSizeF()
+        f.setPixelSize(max(4, int(round(pt * PX_PER_PT))))
+        p.setFont(f)
+        p.setPen(QColor(0, 0, 0, 110))
+        off = max(1.0, pt * PX_PER_PT / 14)
+        text = fr.text()
+        for n in range(tl.lineCount()):
+            ln = tl.lineAt(n)
+            s0, s1 = max(a, ln.textStart()), min(b, ln.textStart() + ln.textLength())
+            if s0 >= s1:
+                continue
+            x = r.left() + ln.cursorToX(s0)[0]
+            p.drawText(QPointF(x + off, r.top() + ln.y() + ln.ascent() + off), text[s0 - a:s1 - a].rstrip("\n\u2028"))
 
     def paint_page(self, p, i, x, y, w, h):
         lo, hi = self.page_range(i)

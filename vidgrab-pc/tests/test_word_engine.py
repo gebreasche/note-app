@@ -182,3 +182,71 @@ def test_model_round_trip(app):
     assert c.doc.toPlainText() == ""
     c.set_model(m)
     assert c.doc.toPlainText() == "Title text"
+
+
+def test_borders_shading_and_effects_are_saved(app, tmp_path):
+    from vidgrab import docread, docwrite
+    p, c = page(app)
+    type_(c, "boxed")
+    p.command.emit("border", ("all"))
+    p.command.emit("shading", "#ffe9a8")
+    QTest.keyClick(c, Qt.Key_A, Qt.ControlModifier)
+    p.command.emit("effect", "outline")
+    p.command.emit("effect", "shadow")
+    m = c.to_model()
+    assert set(m.blocks[0].fmt["bdr"]) == {"t", "b", "l", "r"} and m.blocks[0].fmt["shade"] == "#ffe9a8"
+    assert set(m.blocks[0].runs[0].fx.split(",")) == {"outline", "shadow"}
+    out = tmp_path / "x.docx"
+    docwrite.WRITERS["docx"](m, str(out))
+    back = docread.read_any(str(out))
+    assert set(back.blocks[0].fmt["bdr"]) == {"t", "b", "l", "r"} and back.blocks[0].fmt["shade"] == "#ffe9a8"
+    assert set(back.blocks[0].runs[0].fx.split(",")) == {"outline", "shadow"}
+    c.clear()
+    c.set_model(back)
+    assert c._decorations() and c.doc.toPlainText() == "boxed"
+
+
+def test_border_sides_toggle_and_effects_switch_off(app):
+    p, c = page(app)
+    type_(c, "x")
+    p.command.emit("border", "bottom")
+    assert list(c.to_model().blocks[0].fmt["bdr"]) == ["b"]
+    p.command.emit("border", "bottom")
+    assert "bdr" not in c.to_model().blocks[0].fmt
+    QTest.keyClick(c, Qt.Key_A, Qt.ControlModifier)
+    p.command.emit("effect", "outline")
+    p.command.emit("effect", "outline")
+    assert c.to_model().blocks[0].runs[0].fx == ""
+
+
+def test_ruler_indent_markers_edit_the_paragraph(app):
+    from PySide6.QtCore import QPoint
+    p, c = page(app)
+    type_(c, "word " * 60)
+    c.cur.setPosition(3)
+    c._moved()
+    r = p.hruler
+    assert r.indents == (0.0, 0.0, 0.0)
+    start, span = r.pages[0]
+    fx, lx, rx = r._marks(start, span)
+    QTest.mousePress(r, Qt.LeftButton, Qt.NoModifier, QPoint(int(lx), 12))        # the hanging marker
+    QTest.mouseMove(r, QPoint(int(lx + r._px(1.5)), 12))
+    QTest.mouseRelease(r, Qt.LeftButton, Qt.NoModifier, QPoint(int(lx + r._px(1.5)), 12))
+    assert abs(r.indents[1] - 1.5) < 0.06 and abs(r.indents[0]) < 0.06            # left moved, first line stayed put
+    m = c.to_model()
+    assert abs(m.blocks[0].fmt["left"] - 1.5 / 2.54 * 72) < 3 and abs(m.blocks[0].fmt["first"] + 1.5 / 2.54 * 72) < 3
+    c.undo()
+    assert c.indent_state()[1] == 0.0
+
+
+def test_ruler_tab_stops_add_and_remove(app):
+    from PySide6.QtCore import QPoint
+    p, c = page(app)
+    type_(c, "a")
+    r = p.hruler
+    start, span = r.pages[0]
+    x = int(start + r._px(r.margin[0] + 5))
+    QTest.mouseClick(r, Qt.LeftButton, Qt.NoModifier, QPoint(x, 18))
+    assert len(r.tabs) == 1 and abs(c.tab_state()[0] - r.tabs[0]) < 0.01
+    QTest.mouseDClick(r, Qt.LeftButton, Qt.NoModifier, QPoint(x, 18))
+    assert r.tabs == [] and c.tab_state() == []

@@ -7,7 +7,9 @@ from PySide6.QtCore import QMimeData, QUrl, Qt
 from PySide6.QtGui import (QColor, QFont, QGuiApplication, QTextBlockFormat, QTextCharFormat, QTextCursor, QTextDocument,
                            QTextDocumentFragment, QTextFormat, QTextListFormat)
 
-from .editor_bridge import HEADING_PT, KIND, insert_page_break
+import json
+
+from .editor_bridge import FX, SPACED, HEADING_PT, KIND, REFFMT, apply_fx, clear_fx, insert_page_break, ref_fmt_of
 
 STYLE = QTextFormat.UserProperty + 40            # block property: the id of the style applied to the paragraph
 SIZES = [8, 9, 10, 10.5, 11, 12, 14, 16, 18, 20, 22, 24, 26, 28, 36, 48, 72]
@@ -266,6 +268,25 @@ class Actions:
         if caps is not None:
             on = self.state_caps() != caps
             self._chars(lambda cf: cf.setFontCapitalization(caps if on else QFont.MixedCase))
+        elif kind in ("outline", "shadow"):
+            have = (self.cur.charFormat().property(FX) or "") if self.cur.charFormat().hasProperty(FX) else ""
+            on = kind not in have.split(",")
+
+            def f(cf):
+                cur = [k for k in ((cf.property(FX) or "").split(",") if cf.hasProperty(FX) else []) if k]
+                col = cf.textOutline().color().name() if "outline" in cur else (
+                    cf.foreground().color().name() if cf.foreground().style() != Qt.NoBrush else "")
+                if on and kind not in cur:
+                    cur.append(kind)
+                if not on:
+                    cur = [k for k in cur if k != kind]
+                if kind == "outline" or "outline" in cur:
+                    clear_fx(cf, "" if col.lower() == "#000000" else col)
+                if cur:
+                    apply_fx(cf, ",".join(cur), col)
+                elif cf.hasProperty(FX):
+                    cf.clearProperty(FX)
+            self._chars(f)
 
     def state_caps(self):
         return self.cur.charFormat().fontCapitalization()
@@ -364,21 +385,73 @@ class Actions:
             nf.setIndent(level)
             c.createList(nf)
         else:
-            self._paras(lambda bf: bf.setIndent(max(0, bf.indent() + int(step))))
+            self._paras(lambda bf: (bf.setIndent(max(0, bf.indent() + int(step))), bf.setProperty(SPACED, True)))
 
     def cmd_line_spacing(self, v):
-        self._paras(lambda bf: bf.setLineHeight(float(v) * 100, QTextBlockFormat.LineHeightTypes.ProportionalHeight.value))
+        self._paras(lambda bf: (bf.setLineHeight(float(v) * 100, QTextBlockFormat.LineHeightTypes.ProportionalHeight.value), bf.setProperty(SPACED, True)))
 
     def cmd_space_before(self, pt):
-        self._paras(lambda bf: bf.setTopMargin(float(pt) * 96 / 72))
+        self._paras(lambda bf: (bf.setTopMargin(float(pt) * 96 / 72), bf.setProperty(SPACED, True)))
 
     def cmd_space_after(self, pt):
-        self._paras(lambda bf: bf.setBottomMargin(float(pt) * 96 / 72))
+        self._paras(lambda bf: (bf.setBottomMargin(float(pt) * 96 / 72), bf.setProperty(SPACED, True)))
+
+    def _refs(self, fn):
+        """Changes what is kept in the paragraph's reference keys (borders, shading) so it is saved with the file."""
+        def f(bf):
+            d = ref_fmt_of(bf)
+            fn(d)
+            if d:
+                bf.setProperty(REFFMT, json.dumps(d))
+            elif bf.hasProperty(REFFMT):
+                bf.clearProperty(REFFMT)
+        self._paras(f)
 
     def cmd_shading(self, col):
-        def f(bf):
-            bf.setBackground(QColor(col)) if col else bf.clearBackground()
-        self._paras(f)
+        def f(d):
+            if col:
+                d["shade"] = QColor(col).name()
+            else:
+                d.pop("shade", None)
+        self._refs(f)
+
+    def cmd_border(self, kind, spec=None):
+        """Paragraph borders: bottom/top/left/right toggle that side, all/outside box the paragraph, none removes them."""
+        line = tuple(spec) if spec else (0.5, "#000000", 1.0)
+
+        def f(d):
+            bd = dict(d.get("bdr") or {})
+            sides = {"bottom": "b", "top": "t", "left": "l", "right": "r"}
+            if kind in sides:
+                k = sides[kind]
+                if k in bd:
+                    del bd[k]
+                else:
+                    bd[k] = line
+            elif kind in ("all", "outside"):
+                bd = {k: line for k in "tblr"}
+            elif kind == "none":
+                bd = {}
+            if bd:
+                d["bdr"] = bd
+            else:
+                d.pop("bdr", None)
+        self._refs(f)
+
+    def cmd_dialog(self, name):
+        if name == "Borders and Shading":
+            from .word_borders import BordersDialog
+            d = BordersDialog(self.window(), ref_fmt_of(self.cur.blockFormat()))
+            if d.exec():
+                bd, shade = d.result_values()
+                def f(refs):
+                    refs.pop("bdr", None)
+                    refs.pop("shade", None)
+                    if bd:
+                        refs["bdr"] = bd
+                    if shade:
+                        refs["shade"] = shade
+                self._refs(f)
 
     def cmd_show_marks(self, on):
         from PySide6.QtGui import QTextOption
@@ -541,3 +614,58 @@ class Actions:
 
     def cmd_replace(self, _v=None):
         self._find_dialog(True)
+
+    # ---------------------------------------------------------------- ruler: indents and tab stops
+    def indent_state(self):
+        """(first line, left, right) of the paragraph at the caret, in cm from the text edges."""
+        from .word_frame import CM_PX
+        bf = self.cur.blockFormat()
+        left = bf.leftMargin() / CM_PX
+        return (left + bf.textIndent() / CM_PX, left, bf.rightMargin() / CM_PX)
+
+    def set_indent(self, which, cm):
+        from .word_frame import CM_PX
+        px = cm * CM_PX
+        join = getattr(self, "_indent_join", False)
+        (self.cur.joinPreviousEditBlock if join else self.cur.beginEditBlock)()
+        self._indent_join = True
+
+        def f(bf):
+            first_abs = bf.leftMargin() + bf.textIndent()
+            if which == "first":
+                bf.setTextIndent(px - bf.leftMargin())
+            elif which == "hanging":
+                bf.setLeftMargin(px)
+                bf.setTextIndent(first_abs - px)
+            elif which == "left":
+                bf.setLeftMargin(px)
+            elif which == "right":
+                bf.setRightMargin(px)
+            bf.setProperty(SPACED, True)
+        self._paras(f)
+        self.cur.endEditBlock()
+        self.format_changed.emit()
+        self.update()
+
+    def indent_done(self):
+        self._indent_join = False
+        self.setFocus()
+
+    def tab_state(self):
+        from .word_frame import CM_PX
+        return [t.position / CM_PX for t in self.cur.blockFormat().tabPositions()]
+
+    def set_tabs(self, cms):
+        from PySide6.QtGui import QTextOption
+        from .word_frame import CM_PX
+        tabs = []
+        for c in cms:
+            t = QTextOption.Tab()
+            t.position = c * CM_PX
+            t.type = QTextOption.LeftTab
+            tabs.append(t)
+        self.cur.beginEditBlock()
+        self._paras(lambda bf: bf.setTabPositions(tabs))
+        self.cur.endEditBlock()
+        self.setFocus()
+        self.update()

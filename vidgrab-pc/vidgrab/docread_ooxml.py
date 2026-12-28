@@ -256,6 +256,7 @@ class _Docx:
 
     def _run_basic(self, rpr):
         return dict(caps="small" if _flag(rpr, "smallCaps") else ("all" if _flag(rpr, "caps") else ""),
+                    fx=",".join(k for k in ("outline", "shadow") if _flag(rpr, k)),
                     b=_flag(rpr, "b"), i=_flag(rpr, "i"), u=(rpr is not None and rpr.find(W + "u") is not None
                     and rpr.find(W + "u").get(W + "val") not in (None, "none")), s=_flag(rpr, "strike"),
                     sup=(rpr is not None and (rpr.find(W + "vertAlign") is not None) and

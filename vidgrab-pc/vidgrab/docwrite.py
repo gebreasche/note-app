@@ -127,6 +127,10 @@ def _docx_run(r):
         pr += "<w:smallCaps/>"
     elif r.caps == "all":
         pr += "<w:caps/>"
+    if "outline" in (r.fx or ""):
+        pr += "<w:outline/>"
+    if "shadow" in (r.fx or ""):
+        pr += "<w:shadow/>"
     if r.color:
         pr += f'<w:color w:val="{r.color.lstrip("#").upper()[:6]}"/>'
     if r.size:

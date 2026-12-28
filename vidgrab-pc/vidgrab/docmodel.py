@@ -40,10 +40,11 @@ class Run:
     fend: bool = False         # a footnote marker that is an endnote (its text goes at the end of the document)
     cite: str = ""             # this text is a citation of the source with this id
     rev: str = ""              # a tracked change: "ins|author|date" (inserted text) or "del|author|date" (deleted text)
+    fx: str = ""               # text effects, comma separated: "outline", "shadow"
 
     def same_style(self, o):
-        return ((self.b, self.i, self.u, self.s, self.sup, self.sub, self.link, self.color, self.size, self.font, self.hl, self.note, self.foot, self.field, self.caps, self.fend, self.cite, self.rev) ==
-                (o.b, o.i, o.u, o.s, o.sup, o.sub, o.link, o.color, o.size, o.font, o.hl, o.note, o.foot, o.field, o.caps, o.fend, o.cite, o.rev))
+        return ((self.b, self.i, self.u, self.s, self.sup, self.sub, self.link, self.color, self.size, self.font, self.hl, self.note, self.foot, self.field, self.caps, self.fend, self.cite, self.rev, self.fx) ==
+                (o.b, o.i, o.u, o.s, o.sup, o.sub, o.link, o.color, o.size, o.font, o.hl, o.note, o.foot, o.field, o.caps, o.fend, o.cite, o.rev, o.fx))
 
 
 @dataclass
@@ -164,7 +165,7 @@ def merge_runs(runs):
         if out and out[-1].same_style(r):
             out[-1].text += r.text
         else:
-            out.append(Run(r.text, r.b, r.i, r.u, r.s, r.sup, r.sub, r.link, r.color, r.size, r.font, r.hl, r.note, r.foot, field=r.field, caps=r.caps, fend=r.fend, cite=r.cite, rev=r.rev))
+            out.append(Run(r.text, r.b, r.i, r.u, r.s, r.sup, r.sub, r.link, r.color, r.size, r.font, r.hl, r.note, r.foot, field=r.field, caps=r.caps, fend=r.fend, cite=r.cite, rev=r.rev, fx=r.fx))
     return out
 
 
