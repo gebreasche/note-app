@@ -531,6 +531,8 @@ class WordEditorPage(QWidget):
         self.review = Review(self)
         from .word_view import View
         self.view_tab = View(self)
+        from .word_developer import Developer
+        self.developer = Developer(self)
         self._select("Home")
         self._update_all()
         QShortcut(QKeySequence("Ctrl+F1"), self, activated=self.toggle_ribbon)

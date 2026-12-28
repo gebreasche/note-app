@@ -279,3 +279,5 @@ empty for now and are filled one tab at a time; the old Editor in Tools stays un
 - **Ribbon fits any window width (like Word):** when a tab is wider than the window, its right-most groups shrink into one button each (icon and name) that opens the group in a popup; they open out again when the window grows.
 
 - **New Editor, View tab (this one really works):** Read Mode, Print Layout, Web Layout, Focus, Ruler, Navigation Pane and all the Zoom buttons (Zoom box, 100%, One Page, Multiple Pages, Page Width) act on the page now. Outline, Draft, Side to Side, Gridlines and the Window group announce commands for the engine; Macros and SharePoint Properties are greyed out.
+
+- **New Editor, Developer tab:** Code, Add-ins, Controls (nine content controls, Legacy Tools with 18 fields, Design Mode, Properties, Group), Mapping, Protect and Templates. Visual Basic, macros, the add-in buttons, XML Mapping and Block Authors are greyed out (no VBA, add-in or cloud engine in this app).

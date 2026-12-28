@@ -5,6 +5,7 @@ from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPainterPath, QPen, QP
 INK = "#e8f5ee"
 GREEN = "#22d37e"
 YELLOW = "#ffe14d"
+ORANGE = "#ff9d3d"
 RED = "#ff5a52"
 BLUE = "#6cb6ff"
 
@@ -1485,6 +1486,124 @@ def _properties(p):
     p.drawLine(QPointF(17.5, 17), QPointF(17.5, 19))
 
 
+# ---- Developer tab
+def _vb(p):
+    _pen(p)
+    p.drawRoundedRect(QRectF(3, 3, 18, 18), 2, 2)
+    _text(p, QRectF(3, 3, 18, 18), "VB", 8, True, YELLOW)
+
+
+def _recordmacro(p):
+    p.setBrush(QColor(RED))
+    p.setPen(Qt.NoPen)
+    p.drawEllipse(QRectF(5, 5, 14, 14))
+
+
+def _pausemacro(p):
+    p.setBrush(QColor("#9aa5a0"))
+    p.setPen(Qt.NoPen)
+    p.drawRect(QRectF(6, 5, 4, 14))
+    p.drawRect(QRectF(14, 5, 4, 14))
+
+
+def _macrosecurity(p):
+    p.setBrush(QColor(YELLOW))
+    p.setPen(Qt.NoPen)
+    p.drawPolygon(QPolygonF([QPointF(12, 3), QPointF(22, 20), QPointF(2, 20)]))
+    _text(p, QRectF(2, 8, 20, 12), "!", 10, True, "#04130b")
+
+
+def _addins(p):
+    p.setBrush(QColor(BLUE))
+    p.setPen(Qt.NoPen)
+    p.drawPolygon(QPolygonF([QPointF(12, 3), QPointF(20, 7.5), QPointF(20, 16.5), QPointF(12, 21), QPointF(4, 16.5),
+                             QPointF(4, 7.5)]))
+
+
+def _gear(p, color):
+    import math
+    p.setPen(Qt.NoPen)
+    p.setBrush(QColor(color))
+    p.drawEllipse(QRectF(6, 6, 12, 12))
+    for i in range(8):
+        a = i * math.pi / 4
+        p.drawEllipse(QPointF(12 + 8 * math.cos(a), 12 + 8 * math.sin(a)), 2, 2)
+    p.setBrush(QColor("#0d2419"))
+    p.drawEllipse(QRectF(9.5, 9.5, 5, 5))
+
+
+def _ctl(p, kind):
+    _pen(p, INK, 1.4)
+    if kind == "rich":
+        _text(p, QRectF(2, 3, 20, 18), "Aa", 11, True, INK)
+    elif kind == "plain":
+        _text(p, QRectF(2, 3, 20, 18), "Aa", 10, False, INK)
+    elif kind == "picture":
+        _pictures(p)
+    elif kind == "blocks":
+        p.drawRect(QRectF(4, 4, 7, 7))
+        p.drawRect(QRectF(13, 4, 7, 7))
+        p.drawRect(QRectF(4, 13, 7, 7))
+        p.drawRect(QRectF(13, 13, 7, 7))
+    elif kind == "check":
+        p.drawRect(QRectF(4, 4, 16, 16))
+        _pen(p, GREEN, 2)
+        p.drawLine(QPointF(7, 12), QPointF(11, 16))
+        p.drawLine(QPointF(11, 16), QPointF(18, 7))
+    elif kind in ("combo", "dropdown"):
+        p.drawRect(QRectF(3, 7, 18, 10))
+        p.setBrush(QColor(GREEN))
+        p.setPen(Qt.NoPen)
+        p.drawPolygon(QPolygonF([QPointF(14, 10), QPointF(19, 10), QPointF(16.5, 14)]))
+        if kind == "combo":
+            _lines(p, 5, 12, (12,), INK, 1.2)
+    elif kind == "date":
+        p.drawRect(QRectF(3, 5, 18, 16))
+        p.drawLine(QPointF(3, 10), QPointF(21, 10))
+        _pen(p, GREEN, 1.6)
+        p.drawLine(QPointF(8, 3), QPointF(8, 7))
+        p.drawLine(QPointF(16, 3), QPointF(16, 7))
+    elif kind == "repeat":
+        p.drawRect(QRectF(4, 4, 16, 6))
+        p.drawRect(QRectF(4, 13, 16, 6))
+        _pen(p, GREEN, 1.6)
+        p.drawArc(QRectF(8, 7, 8, 10), 40 * 16, 260 * 16)
+
+
+def _legacy(p):
+    _pen(p)
+    p.drawRoundedRect(QRectF(3, 4, 18, 16), 2, 2)
+    _lines(p, 6, 18, (9, 13), INK, 1.2)
+    p.setBrush(QColor(YELLOW))
+    p.setPen(Qt.NoPen)
+    p.drawRect(QRectF(6, 15, 6, 3))
+
+
+def _designmode(p):
+    _pen(p)
+    p.drawRect(QRectF(3, 4, 14, 14))
+    _pen(p, YELLOW, 1.7)
+    p.drawLine(QPointF(9, 20), QPointF(21, 8))
+    _pen(p, GREEN, 1.4)
+    p.drawLine(QPointF(3, 21), QPointF(9, 21))
+
+
+def _xmlmap(p):
+    _text(p, QRectF(1, 2, 22, 10), "</>", 8, True, GREEN)
+    _pen(p)
+    p.drawRect(QRectF(4, 12, 7, 8))
+    p.drawRect(QRectF(13, 12, 7, 8))
+    p.drawLine(QPointF(11, 16), QPointF(13, 16))
+
+
+def _template(p):
+    _page(p, 4, 3, 16, 18)
+    p.setBrush(QColor(BLUE))
+    p.setPen(Qt.NoPen)
+    p.drawRect(QRectF(4, 3, 16, 5))
+    _lines(p, 7, 17, (12, 16), INK, 1.2)
+
+
 DRAW = {
     "paste": _paste, "cut": _cut, "copy": _copy, "painter": _painter, "bullets": _bullets, "numbering": _numbering,
     "multilevel": _multilevel, "dec_indent": lambda p: _indent(p, True), "inc_indent": lambda p: _indent(p, False),
@@ -1503,7 +1622,12 @@ DRAW = {
     "inkshape": _inkshape, "inkmath": _inkmath, "canvas": _canvas, "replay": _replay, "addpen": _addpen,
     "actionpen": _actionpen,
     "themes": _themes, "colors": _colors, "fonts": _fonts, "pspacing": _pspacing, "effects_design": _effects_design,
-    "setdefault": _setdefault, "readmode": _readmode, "printlayout": _printlayout, "weblayout": _weblayout,
+    "setdefault": _setdefault, "visualbasic": _vb, "recordmacro": _recordmacro, "pausemacro": _pausemacro,
+    "macrosecurity": _macrosecurity, "addins": _addins, "wordaddins": lambda p: _gear(p, "#9aa5a0"), "comaddins": lambda p: _gear(p, ORANGE),
+    "ctl_rich": lambda p: _ctl(p, "rich"), "ctl_plain": lambda p: _ctl(p, "plain"), "ctl_picture": lambda p: _ctl(p, "picture"),
+    "ctl_blocks": lambda p: _ctl(p, "blocks"), "ctl_check": lambda p: _ctl(p, "check"), "ctl_combo": lambda p: _ctl(p, "combo"),
+    "ctl_dropdown": lambda p: _ctl(p, "dropdown"), "ctl_date": lambda p: _ctl(p, "date"), "ctl_repeat": lambda p: _ctl(p, "repeat"),
+    "legacy": _legacy, "designmode": _designmode, "xmlmap": _xmlmap, "template": _template, "readmode": _readmode, "printlayout": _printlayout, "weblayout": _weblayout,
     "outlineview": _outlineview, "draft": _draft, "focus": _focus, "immersive": _immersive, "vertical": _vertical,
     "sidetoside": _sidetoside, "gridlines": _gridlines, "navpane": _navpane, "zoom": _zoom, "zoom100": _zoom100,
     "onepage": _onepage, "multipages": _multipages, "pagewidth": _pagewidth, "newwindow": _newwindow,
