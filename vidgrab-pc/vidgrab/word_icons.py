@@ -1652,6 +1652,63 @@ def _whatsnew(p):
     p.drawPath(path)
 
 
+# ---- PDF tab
+def _createpdf(p):
+    _page(p, 4, 3, 14, 18)
+    p.setBrush(QColor(RED))
+    p.setPen(Qt.NoPen)
+    p.drawRoundedRect(QRectF(2, 13, 14, 8), 1.5, 1.5)
+    _text(p, QRectF(2, 13, 14, 8), "PDF", 6, True, "#ffffff")
+
+
+def _pdfprefs(p):
+    _createpdf(p)
+    _gear(p, "#9aa5a0")
+
+
+def _emailpdf(p):
+    _envelope(p)
+    p.setBrush(QColor(RED))
+    p.setPen(Qt.NoPen)
+    p.drawRoundedRect(QRectF(13, 13, 9, 7), 1.2, 1.2)
+    _text(p, QRectF(13, 13, 9, 7), "PDF", 4, True, "#ffffff")
+
+
+def _mergepdf(p):
+    _startmerge(p)
+    p.setBrush(QColor(RED))
+    p.setPen(Qt.NoPen)
+    p.drawRoundedRect(QRectF(14, 3, 8, 6), 1.2, 1.2)
+
+
+def _sendreview(p):
+    _createpdf(p)
+    _pen(p, GREEN, 1.8)
+    p.drawLine(QPointF(13, 20), QPointF(22, 12))
+    p.drawLine(QPointF(22, 12), QPointF(17, 12))
+    p.drawLine(QPointF(22, 12), QPointF(22, 17))
+
+
+def _signature_pdf(p):
+    _page(p, 4, 3, 14, 18)
+    _pen(p, GREEN, 1.8)
+    path = QPainterPath()
+    path.moveTo(7, 16)
+    path.cubicTo(9, 8, 11, 8, 11, 13)
+    path.cubicTo(11, 17, 14, 11, 16, 14)
+    p.drawPath(path)
+    _pen(p, YELLOW, 1.8)
+    p.drawLine(QPointF(14, 21), QPointF(22, 13))
+
+
+def _importcomments(p):
+    _comment(p)
+    _pen(p, GREEN, 2)
+    p.drawLine(QPointF(18, 3), QPointF(18, 11))
+    p.drawLine(QPointF(15, 8), QPointF(18, 11))
+    p.drawLine(QPointF(21, 8), QPointF(18, 11))
+
+
 DRAW = {
     "paste": _paste, "cut": _cut, "copy": _copy, "painter": _painter, "bullets": _bullets, "numbering": _numbering,
     "multilevel": _multilevel, "dec_indent": lambda p: _indent(p, True), "inc_indent": lambda p: _indent(p, False),
@@ -1670,7 +1727,8 @@ DRAW = {
     "inkshape": _inkshape, "inkmath": _inkmath, "canvas": _canvas, "replay": _replay, "addpen": _addpen,
     "actionpen": _actionpen,
     "themes": _themes, "colors": _colors, "fonts": _fonts, "pspacing": _pspacing, "effects_design": _effects_design,
-    "setdefault": _setdefault, "help": _help, "support": _support, "feedback": _feedback, "training": _training,
+    "setdefault": _setdefault, "createpdf": _createpdf, "pdfprefs": _pdfprefs, "emailpdf": _emailpdf, "mergepdf": _mergepdf,
+    "sendreview": _sendreview, "signaturepdf": _signature_pdf, "importcomments": _importcomments, "help": _help, "support": _support, "feedback": _feedback, "training": _training,
     "whatsnew": _whatsnew, "visualbasic": _vb, "recordmacro": _recordmacro, "pausemacro": _pausemacro,
     "macrosecurity": _macrosecurity, "addins": _addins, "wordaddins": lambda p: _gear(p, "#9aa5a0"), "comaddins": lambda p: _gear(p, ORANGE),
     "ctl_rich": lambda p: _ctl(p, "rich"), "ctl_plain": lambda p: _ctl(p, "plain"), "ctl_picture": lambda p: _ctl(p, "picture"),

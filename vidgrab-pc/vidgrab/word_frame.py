@@ -31,7 +31,7 @@ GROUPS = {
     "View": ["Views", "Immersive", "Page Movement", "Show", "Zoom", "Window", "Macros", "SharePoint"],
     "Developer": ["Code", "Add-ins", "Controls", "Mapping", "Protect", "Templates"],
     "Help": ["Help"],
-    "PDF": ["Create PDF", "Review & Comment", "Protect", "Settings"],
+    "PDF": ["Create PDF", "Create and Share", "Review and Comment"],
 }
 
 CM_PX = 96 / 2.54                       # one centimetre at 100 %
@@ -535,6 +535,8 @@ class WordEditorPage(QWidget):
         self.developer = Developer(self)
         from .word_help import Help
         self.help_tab = Help(self)
+        from .word_pdf import Pdf
+        self.pdf_tab = Pdf(self)
         self._select("Home")
         self._update_all()
         QShortcut(QKeySequence("Ctrl+F1"), self, activated=self.toggle_ribbon)

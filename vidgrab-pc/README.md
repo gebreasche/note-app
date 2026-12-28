@@ -283,3 +283,4 @@ empty for now and are filled one tab at a time; the old Editor in Tools stays un
 - **New Editor, Developer tab:** Code, Add-ins, Controls (nine content controls, Legacy Tools with 18 fields, Design Mode, Properties, Group), Mapping, Protect and Templates. Visual Basic, macros, the add-in buttons, XML Mapping and Block Authors are greyed out (no VBA, add-in or cloud engine in this app).
 
 - **New Editor, Help tab:** Help (F1), Show Training and What's New open an offline Help pane with searchable topics, four short lessons and a list of new features. Contact Support and Feedback are greyed out (no service behind them).
+- New Editor, PDF tab: Create PDF, Preferences (Settings, Security, Word, Bookmarks; passwords kept in memory for the session only), Mail Merge to PDF (after a recipient list is connected), and Comments ▾ Import Comments from a PDF. Email, Send for Review and Send for Signature stay greyed out.
