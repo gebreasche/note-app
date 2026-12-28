@@ -92,7 +92,7 @@ def test_view_modes_hide_and_show_parts(page, app):
 def test_file_screen_opens_and_closes(page, app):
     page.open_backstage()
     assert page.backstage.isVisible()
-    assert [n for n in page.backstage_items] == ["Info", "New", "Open", "Save", "Save As", "Print", "Export", "Close"]
+    assert [n for n in page.backstage_items] == ["Info", "Open", "Print", "Export"]
     page._escape()
     assert not page.backstage.isVisible()
 

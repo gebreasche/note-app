@@ -6,7 +6,7 @@
 This file is the frame only: it knows where everything sits and how the page, rulers, zoom and view modes behave.
 What goes into each ribbon tab is filled in one tab at a time through `Ribbon.group(tab, name)`.
 """
-from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
+from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QFont, QKeySequence, QPainter, QPen, QShortcut, QTextCursor
 from PySide6.QtWidgets import (QAbstractButton, QApplication, QButtonGroup, QFrame, QGridLayout, QHBoxLayout, QLabel,
                                QLineEdit, QMenu, QPushButton, QScrollArea, QScrollBar, QSizePolicy, QSlider,
@@ -561,7 +561,7 @@ class WordEditorPage(QWidget):
         h.setSpacing(0)
         self.menu_btn = self._qbtn("≡", "Show the VidGrab menu", self._show_app_menu)
         h.addWidget(self.menu_btn)
-        for txt, tip, fn in (("💾", "Save", lambda: None), ("↶", "Undo", lambda: None), ("↷", "Redo", lambda: None)):
+        for txt, tip, fn in (("💾", "Save (Ctrl+S)", lambda: self.files.save()), ("↶", "Undo (Ctrl+Z)", lambda: self.canvas.undo()), ("↷", "Redo (Ctrl+Y)", lambda: self.canvas.redo())):
             h.addWidget(self._qbtn(txt, tip, fn))
         more = self._qbtn("▾", "Customize Quick Access Toolbar", lambda: None)
         h.addWidget(more)
@@ -752,6 +752,11 @@ class WordEditorPage(QWidget):
         self.scroll.horizontalScrollBar().valueChanged.connect(self._update_all)
         self.hruler.margins_changed.connect(lambda lo, hi: self._margins(lo, hi, True))
         self.vruler.margins_changed.connect(lambda lo, hi: self._margins(lo, hi, False))
+        from .word_file import FileOps
+        self.files = FileOps(self)
+        for key, fn in (("Ctrl+N", self.files.new), ("Ctrl+O", self.files.open_dialog), ("Ctrl+S", self.files.save),
+                        ("F12", self.files.save_as), ("Ctrl+P", self.files.print_)):
+            QShortcut(QKeySequence(key), self, activated=fn)
         self.canvas.on_press = self._page_clicked
         self.command.connect(self.canvas.do)
         self.canvas.format_changed.connect(self._show_format)
@@ -967,24 +972,47 @@ class WordEditorPage(QWidget):
         self.backstage_stack = QStackedWidget()
         self.backstage_items = {}
         grp = QButtonGroup(w)
-        for name in ("Info", "New", "Open", "Save", "Save As", "Print", "Share", "Export", "Close"):
-            if name == "Share":
-                continue                              # this is a personal-use app: nothing to share to
+        for name in ("Info", "New", "Open", "Save", "Save As", "Print", "Export", "Close"):
             b = QPushButton(name)
             b.setObjectName("wf_bk")
             b.setCheckable(True)
             grp.addButton(b)
-            page = QLabel(name)
-            page.setStyleSheet("font-size:26px;padding:28px;")
-            page.setAlignment(Qt.AlignTop | Qt.AlignLeft)
-            self.backstage_stack.addWidget(page)
-            self.backstage_items[name] = page
-            b.clicked.connect(lambda _=False, p=page: self.backstage_stack.setCurrentWidget(p))
+            if name in ("Info", "Open", "Print", "Export"):
+                page = self.files.pane(name)
+                self.backstage_stack.addWidget(page)
+                self.backstage_items[name] = page
+            else:
+                page = None
+            b.clicked.connect(lambda _=False, n=name, p=page: self._backstage_pick(n, p))
             v.addWidget(b)
+            if name == "Info":
+                b.setChecked(True)
         v.addStretch(1)
         h.addWidget(side)
         h.addWidget(self.backstage_stack, 1)
         return w
+
+    def _backstage_pick(self, name, page):
+        if self.files.activate(name):
+            self.close_backstage()
+        elif page is not None:
+            self.backstage_stack.setCurrentWidget(page)
+
+    def flash(self, text):
+        """A short message at the bottom of the page area."""
+        lbl = getattr(self, "_flash", None)
+        if lbl is None:
+            lbl = self._flash = QLabel(self)
+            lbl.setStyleSheet(f"background:{C['hot']};color:white;padding:6px 14px;border-radius:4px;")
+            self._flash_timer = QTimer(self)
+            self._flash_timer.setSingleShot(True)
+            self._flash_timer.timeout.connect(lbl.hide)
+        lbl.setText(text)
+        lbl.adjustSize()
+        lbl.move(max(8, (self.width() - lbl.width()) // 2), self.height() - lbl.height() - 44)
+        lbl.show()
+        lbl.raise_()
+        self._flash_timer.start(5000)
 
     def resizeEvent(self, e):
         super().resizeEvent(e)
@@ -1001,7 +1029,13 @@ class WordEditorPage(QWidget):
         self.doc_name = name or "Document1"
         self.title_lbl.setText(f"{self.doc_name} - Editor")
 
+    def add_files(self, paths):
+        self.files.add_files(paths)
+
     def showEvent(self, e):
         super().showEvent(e)
+        if self.win is not None and not getattr(self, "_recovery_asked", False):
+            self._recovery_asked = True
+            QTimer.singleShot(1500, self.files.offer_recovery)
         if not self.title_lbl.text():
             self.set_document_name(self.doc_name)

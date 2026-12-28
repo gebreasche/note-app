@@ -129,8 +129,10 @@ class DocCanvas(Actions, PageCanvas):
         self._count_timer.setInterval(200)
         self._count_timer.timeout.connect(self._counted)
         self.words = 0
+        self.meta = {}
         self.doc.contentsChanged.connect(self._contents_changed)
         self._init_actions()
+        self.doc.setModified(False)
         self._fit()
 
     # ---------------------------------------------------------------- geometry
@@ -265,9 +267,12 @@ class DocCanvas(Actions, PageCanvas):
         self.update()
 
     # ---------------------------------------------------------------- painting
-    def paint_page(self, p, i, x, y, w, h):
+    def page_px_at(self, z):
+        return self.size_cm[0] * CM_PX * z, self.size_cm[1] * CM_PX * z
+
+    def draw_text(self, p, i, x, y, z, bare=False):
+        """Draws the text of page i with the sheet's top-left corner at (x, y); `bare` leaves out the cursor and selection (printing)."""
         lo, hi = self.page_range(i)
-        z = self.zoom
         l, r, t, _b = self.margins_cm
         lay = self.doc.documentLayout()
         ctx = QAbstractTextDocumentLayout.PaintContext()
@@ -277,15 +282,15 @@ class DocCanvas(Actions, PageCanvas):
         pal.setColor(QPalette.HighlightedText, QColor("#000000"))
         ctx.palette = pal
         ctx.clip = QRectF(-l * CM_PX, lo, self.text_width() + (l + r) * CM_PX, hi - lo)
-        if self.cur.hasSelection():
-            sel = QAbstractTextDocumentLayout.Selection()
-            sel.cursor = self.cur
-            sel.format.setBackground(QColor("#b7e4cf"))
-            ctx.selections = [sel]
-        if self.hasFocus() and self._blink and not self.cur.hasSelection():
-            ctx.cursorPosition = self.cur.position()
-        else:
-            ctx.cursorPosition = -1
+        ctx.cursorPosition = -1
+        if not bare:
+            if self.cur.hasSelection():
+                sel = QAbstractTextDocumentLayout.Selection()
+                sel.cursor = self.cur
+                sel.format.setBackground(QColor("#b7e4cf"))
+                ctx.selections = [sel]
+            elif self.hasFocus() and self._blink:
+                ctx.cursorPosition = self.cur.position()
         p.save()
         p.translate(x + l * CM_PX * z, y + t * CM_PX * z)
         p.scale(z, z)
@@ -293,6 +298,10 @@ class DocCanvas(Actions, PageCanvas):
         p.setClipRect(ctx.clip)
         lay.draw(p, ctx)
         p.restore()
+
+    def paint_page(self, p, i, x, y, w, h):
+        lo, hi = self.page_range(i)
+        self.draw_text(p, i, x, y, self.zoom)
         if self._preedit and self.cur.block().isValid() and lo <= self.cursor_rect().top() < hi:
             cr = self.cursor_view_rect()
             f = QFont(self.doc.defaultFont())
@@ -557,8 +566,11 @@ class DocCanvas(Actions, PageCanvas):
         """Shows a docmodel.Doc."""
         from .editor_bridge import doc_to_qt
         qdoc, self.images = doc_to_qt(model, self.doc)
-        self._reset_doc()
         pg = model.page or {}
+        self.meta = {"title": model.title, "author": model.author, "lang": model.lang, "header": list(model.header or []),
+                     "footer": list(model.footer or []), "sources": [dict(s) for s in (model.sources or [])],
+                     "page_extra": {k: pg[k] for k in ("hdr", "ftr", "first_blank", "font", "size") if k in pg}}
+        self._reset_doc()
         if pg.get("w") and pg.get("h"):
             self.size_cm = (pg["w"] / 72 * 2.54, pg["h"] / 72 * 2.54)
         if pg.get("ml") is not None:
@@ -566,8 +578,10 @@ class DocCanvas(Actions, PageCanvas):
 
     def to_model(self, title=""):
         from .editor_bridge import qt_to_doc
-        m = qt_to_doc(self.doc, getattr(self, "images", {}), title=title)
-        m.page = {"w": self.size_cm[0] / 2.54 * 72, "h": self.size_cm[1] / 2.54 * 72, "ml": self.margins_cm[0] / 2.54 * 72,
+        mt = self.meta
+        m = qt_to_doc(self.doc, getattr(self, "images", {}), mt.get("title") or title, mt.get("author", ""), mt.get("lang", ""))
+        m.header, m.footer, m.sources = list(mt.get("header", [])), list(mt.get("footer", [])), [dict(s) for s in mt.get("sources", [])]
+        m.page = {**mt.get("page_extra", {}),"w": self.size_cm[0] / 2.54 * 72, "h": self.size_cm[1] / 2.54 * 72, "ml": self.margins_cm[0] / 2.54 * 72,
                   "mr": self.margins_cm[1] / 2.54 * 72, "mt": self.margins_cm[2] / 2.54 * 72, "mb": self.margins_cm[3] / 2.54 * 72}
         return m
 
@@ -586,6 +600,8 @@ class DocCanvas(Actions, PageCanvas):
         self._moved()
 
     def clear(self):
+        self.meta = {}
+        self.images = {}
         self.doc.clear()
         self.cur = QTextCursor(self.doc)
         self.cur.setBlockFormat(normal_block())
