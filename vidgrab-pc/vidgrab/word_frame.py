@@ -7,7 +7,7 @@ This file is the frame only: it knows where everything sits and how the page, ru
 What goes into each ribbon tab is filled in one tab at a time through `Ribbon.group(tab, name)`.
 """
 from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
-from PySide6.QtGui import QColor, QFont, QKeySequence, QPainter, QPen, QShortcut
+from PySide6.QtGui import QColor, QFont, QKeySequence, QPainter, QPen, QShortcut, QTextCursor
 from PySide6.QtWidgets import (QAbstractButton, QApplication, QButtonGroup, QFrame, QGridLayout, QHBoxLayout, QLabel,
                                QLineEdit, QMenu, QPushButton, QScrollArea, QScrollBar, QSizePolicy, QSlider,
                                QStackedWidget, QToolButton, QVBoxLayout, QWidget)
@@ -461,7 +461,12 @@ class PageCanvas(QWidget):
             if self.mode != "web":
                 p.fillRect(QRectF(x + 3, y + 3, w, h), QColor(C["shadow"]))
             p.fillRect(QRectF(x, y, w, h), QColor(C["page"]))
+            self.paint_page(p, i, x, y, w, h)
         p.end()
+
+    def paint_page(self, p, i, x, y, w, h):
+        """What goes on page i (the text engine draws here)."""
+
 
     def wheelEvent(self, e):
         if e.modifiers() & Qt.ControlModifier:
@@ -724,7 +729,8 @@ class WordEditorPage(QWidget):
         g.addWidget(self.corner, 0, 1)
         g.addWidget(self.hruler, 0, 2)
         g.addWidget(self.vruler, 1, 1)
-        self.canvas = PageCanvas()
+        from .word_canvas import DocCanvas
+        self.canvas = DocCanvas()
         self.scroll = QScrollArea()
         self.scroll.setWidgetResizable(True)
         self.scroll.setWidget(self.canvas)
@@ -746,13 +752,43 @@ class WordEditorPage(QWidget):
         self.scroll.horizontalScrollBar().valueChanged.connect(self._update_all)
         self.hruler.margins_changed.connect(lambda lo, hi: self._margins(lo, hi, True))
         self.vruler.margins_changed.connect(lambda lo, hi: self._margins(lo, hi, False))
-        self.canvas.mousePressEvent = lambda e: (self._page_clicked(), QWidget.mousePressEvent(self.canvas, e))
+        self.canvas.on_press = self._page_clicked
+        self.command.connect(self.canvas.do)
+        self.canvas.format_changed.connect(self._show_format)
+        self.canvas.text_changed.connect(self._show_counts)
+        self.canvas.selection_changed.connect(self._selection)
+        self.canvas.format_painter_done.connect(lambda: self.home.w["painter"].setChecked(False))
         return w
 
     def _margins(self, lo, hi, horizontal):
         l, r, t, b = self.canvas.margins_cm
-        self.canvas.margins_cm = (lo, hi, t, b) if horizontal else (l, r, lo, hi)
-        self.canvas.update()
+        self.canvas.set_margins((lo, hi, t, b) if horizontal else (l, r, lo, hi))
+
+    def _show_format(self):
+        s = self.canvas.state()
+        h = self.home
+        h.set_font(s["font"])
+        h.set_size(s["size"])
+        h.set_toggles(bold=s["bold"], italic=s["italic"], underline=s["underline"], strike=s["strike"],
+                      subscript=s["subscript"], superscript=s["superscript"])
+        h.set_align(s["align"])
+        h.show_style(s["style"])
+
+    def _show_counts(self):
+        c = self.canvas
+        self.words_lbl.setText("%d word%s" % (c.words, "" if c.words == 1 else "s"))
+        self._update_all()
+
+    def _selection(self, text):
+        w = text.split()
+        if w:
+            self.selected_word = w[0] if len(w) == 1 else ""
+            self.words_lbl.setText("%d of %d words" % (len(w), self.canvas.words))
+        else:
+            c = QTextCursor(self.canvas.cur)
+            c.select(QTextCursor.WordUnderCursor)
+            self.selected_word = c.selectedText()
+            self._show_counts()
 
     def _update_all(self, *_):
         c = self.canvas

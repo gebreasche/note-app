@@ -48,6 +48,11 @@ def test_zoom_slider_and_labels(page):
 
 
 def test_status_bar_reports_page_of_pages(page, app):
+    page.canvas.cur.insertText("one")
+    page.canvas.do("page_break")
+    page.canvas.cur.insertText("two")
+    page.canvas._fit()
+    app.processEvents()
     assert page.page_lbl.text() == "Page 1 of 2"
     sb = page.scroll.verticalScrollBar()
     sb.setValue(sb.maximum())
