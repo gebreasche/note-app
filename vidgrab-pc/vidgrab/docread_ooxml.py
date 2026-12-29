@@ -687,6 +687,16 @@ def _page_and_headers(rd, body, z):
             page[key] = abs(v)
     if sp.find(W + "titlePg") is not None:
         page["first_blank"] = True
+    pb = sp.find(W + "pgBorders")
+    if pb is not None and pb.find(W + "top") is not None:
+        t = pb.find(W + "top")
+        if t.get(W + "val") not in (None, "nil", "none"):
+            col = t.get(W + "color") or "000000"
+            page["pgbdr"] = "#" + (col if col != "auto" else "000000")
+            try:
+                page["pgbdr_w"] = int(t.get(W + "sz") or 8) / 8
+            except ValueError:
+                pass
     if page:
         rd.doc.page = {**rd.doc.page, **page}
     for tag, target in (("headerReference", rd.doc.header), ("footerReference", rd.doc.footer)):

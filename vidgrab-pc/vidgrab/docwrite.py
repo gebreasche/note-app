@@ -532,6 +532,11 @@ def _sectpr(page, cols, gap, new_page, first, doc_page, hdr_refs):
         x += '<w:type w:val="continuous"/>'
     x += (f'<w:pgSz w:w="{tw("w", 595.3)}" w:h="{tw("h", 841.9)}"/><w:pgMar w:top="{tw("mt", 72)}" w:right="{tw("mr", 72)}" '
           f'w:bottom="{tw("mb", 72)}" w:left="{tw("ml", 72)}" w:header="{tw("hdr", 35) if pg.get("hdr") else min(tw("mt", 72) // 2, 708)}" w:footer="{tw("ftr", 35) if pg.get("ftr") else min(tw("mb", 72) // 2, 708)}" w:gutter="0"/>')
+    if pg.get("pgbdr"):
+        sz = int(float(pg.get("pgbdr_w", 1.0)) * 8)
+        col = str(pg["pgbdr"]).lstrip("#")
+        x += '<w:pgBorders w:offsetFrom="page">' + "".join(
+            f'<w:{s} w:val="single" w:sz="{sz}" w:space="24" w:color="{col}"/>' for s in ("top", "left", "bottom", "right")) + "</w:pgBorders>"
     if len(cols) > 1:
         equal = max(cols) - min(cols) < 2
         x += f'<w:cols w:num="{len(cols)}" w:space="{int(gap * 20)}"' + (' w:equalWidth="1"/>' if equal else ' w:equalWidth="0">' + "".join(

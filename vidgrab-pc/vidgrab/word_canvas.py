@@ -18,6 +18,7 @@ from .word_actions import Actions
 from .word_insert_actions import InsertActions
 from .word_layout_actions import LayoutActions
 from .word_review_actions import ReviewActions
+from .word_design_actions import DesignActions
 from .word_frame import C, CM_PX, PageCanvas
 
 from .editor_review import lang_code as rv_lang
@@ -100,7 +101,7 @@ def page_starts(doc, content_h):
     return breaks
 
 
-class DocCanvas(ReviewActions, LayoutActions, InsertActions, Actions, PageCanvas):
+class DocCanvas(DesignActions, ReviewActions, LayoutActions, InsertActions, Actions, PageCanvas):
     """PageCanvas with real text on it."""
     format_changed = Signal()                    # the cursor moved or the formatting under it changed
     text_changed = Signal()                      # the text itself changed
@@ -294,6 +295,7 @@ class DocCanvas(ReviewActions, LayoutActions, InsertActions, Actions, PageCanvas
         """Draws the text of page i with the sheet's top-left corner at (x, y); `bare` leaves out the cursor and selection (printing)."""
         lo, hi = self.page_range(i)
         l, r, t, _b = self.margins_cm
+        self.draw_page_art(p, x, y, z, bare)
         lay = self.doc.documentLayout()
         ctx = QAbstractTextDocumentLayout.PaintContext()
         pal = QPalette()
@@ -709,7 +711,7 @@ class DocCanvas(ReviewActions, LayoutActions, InsertActions, Actions, PageCanvas
         self.spell_code = rv_lang(model.lang)
         self.meta = {"title": model.title, "author": model.author, "lang": model.lang, "header": list(model.header or []),
                      "footer": list(model.footer or []), "sources": [dict(s) for s in (model.sources or [])],
-                     "page_extra": {k: pg[k] for k in ("hdr", "ftr", "first_blank", "font", "size") if k in pg}}
+                     "page_extra": {k: pg[k] for k in ("hdr", "ftr", "first_blank", "font", "size", "pgbdr", "pgbdr_w") if k in pg}}
         self._reset_doc()
         if pg.get("w") and pg.get("h"):
             self.size_cm = (pg["w"] / 72 * 2.54, pg["h"] / 72 * 2.54)
