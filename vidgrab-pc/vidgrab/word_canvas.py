@@ -18,6 +18,7 @@ from .word_actions import Actions
 from .word_insert_actions import InsertActions
 from .word_layout_actions import LayoutActions
 from .word_review_actions import ReviewActions
+from .word_references_actions import ReferencesActions
 from .word_design_actions import DesignActions
 from .word_frame import C, CM_PX, PageCanvas
 
@@ -101,7 +102,7 @@ def page_starts(doc, content_h):
     return breaks
 
 
-class DocCanvas(DesignActions, ReviewActions, LayoutActions, InsertActions, Actions, PageCanvas):
+class DocCanvas(ReferencesActions, DesignActions, ReviewActions, LayoutActions, InsertActions, Actions, PageCanvas):
     """PageCanvas with real text on it."""
     format_changed = Signal()                    # the cursor moved or the formatting under it changed
     text_changed = Signal()                      # the text itself changed
@@ -717,6 +718,7 @@ class DocCanvas(DesignActions, ReviewActions, LayoutActions, InsertActions, Acti
             self.size_cm = (pg["w"] / 72 * 2.54, pg["h"] / 72 * 2.54)
         if pg.get("ml") is not None:
             self.margins_cm = tuple((pg.get(k) or 72) / 72 * 2.54 for k in ("ml", "mr", "mt", "mb"))
+        self.refresh_sources_menu()
 
     def to_model(self, title=""):
         from .editor_bridge import qt_to_doc
