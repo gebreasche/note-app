@@ -9,7 +9,7 @@ from PySide6.QtGui import (QColor, QFont, QGuiApplication, QTextBlockFormat, QTe
 
 import json
 
-from .editor_bridge import FX, SPACED, HEADING_PT, KIND, REFFMT, apply_fx, clear_fx, insert_page_break, ref_fmt_of
+from .editor_bridge import FX, SPACED, HEADING_PT, KIND, REFFMT, apply_fx, clear_fx, insert_page_break, ref_fmt_of, tab_stop
 
 STYLE = QTextFormat.UserProperty + 40            # block property: the id of the style applied to the paragraph
 SIZES = [8, 9, 10, 10.5, 11, 12, 14, 16, 18, 20, 22, 24, 26, 28, 36, 48, 72]
@@ -79,12 +79,15 @@ class Actions:
     def do(self, name, value=None):
         fn = getattr(self, "cmd_" + name, None)
         if fn is None:
+            if name not in ("thesaurus", "help", "show_training", "whats_new"):
+                self.unhandled.emit(name, value)
             return False
-        self.cur.beginEditBlock()
+        edit = QTextCursor(self.doc)               # one undo step per command
+        edit.beginEditBlock()
         try:
             fn(value)
         finally:
-            self.cur.endEditBlock()
+            edit.endEditBlock()
         self.setFocus()
         self._moved(keep_goal=True)
         return True
@@ -452,6 +455,8 @@ class Actions:
                     if shade:
                         refs["shade"] = shade
                 self._refs(f)
+        else:
+            self.unhandled.emit("dialog", name)
 
     def cmd_show_marks(self, on):
         from PySide6.QtGui import QTextOption
@@ -474,7 +479,13 @@ class Actions:
         c.setPosition(b, QTextCursor.KeepAnchor)
         c.insertText("\u2029".join(new))
 
+    def _leave_table(self):
+        t = self.cur.currentTable()
+        if t is not None:                                   # a page break can't sit inside a table cell
+            self.cur.setPosition(t.lastPosition() + 1) if t.lastPosition() + 1 < self.doc.characterCount() else self.cur.movePosition(QTextCursor.End)
+
     def cmd_page_break(self, _v=None):
+        self._leave_table()
         insert_page_break(self.doc, self.cur)
 
     # ---------------------------------------------------------------- styles
@@ -656,16 +667,17 @@ class Actions:
         return [t.position / CM_PX for t in self.cur.blockFormat().tabPositions()]
 
     def set_tabs(self, cms):
-        from PySide6.QtGui import QTextOption
         from .word_frame import CM_PX
-        tabs = []
-        for c in cms:
-            t = QTextOption.Tab()
-            t.position = c * CM_PX
-            t.type = QTextOption.LeftTab
-            tabs.append(t)
+        stops = [(round(c / 2.54 * 72, 1), "left", "") for c in cms]
+
+        def f(d):
+            if stops:
+                d["tabs"] = stops
+            else:
+                d.pop("tabs", None)
         self.cur.beginEditBlock()
-        self._paras(lambda bf: bf.setTabPositions(tabs))
+        self._refs(f)
+        self._paras(lambda bf: bf.setTabPositions([tab_stop(s) for s in stops]))
         self.cur.endEditBlock()
         self.setFocus()
         self.update()

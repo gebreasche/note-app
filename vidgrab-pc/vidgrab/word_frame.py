@@ -857,6 +857,8 @@ class WordEditorPage(QWidget):
         self.canvas.on_press = self._page_clicked
         self.command.connect(self.canvas.do)
         self.canvas.format_changed.connect(self._show_format)
+        self.canvas.notice.connect(self.flash)
+        self.canvas.unhandled.connect(self._unhandled)
         self.hruler.indent_changed.connect(self.canvas.set_indent)
         self.hruler.indent_done.connect(self.canvas.indent_done)
         self.hruler.tabs_changed.connect(self.canvas.set_tabs)
@@ -868,6 +870,10 @@ class WordEditorPage(QWidget):
     def _margins(self, lo, hi, horizontal):
         l, r, t, b = self.canvas.margins_cm
         self.canvas.set_margins((lo, hi, t, b) if horizontal else (l, r, lo, hi))
+
+    def _unhandled(self, name, value):
+        what = (value if name == "dialog" and isinstance(value, str) else name).replace("_", " ")
+        self.flash(f"“{what}” isn't available yet.")
 
     def _show_format(self):
         s = self.canvas.state()

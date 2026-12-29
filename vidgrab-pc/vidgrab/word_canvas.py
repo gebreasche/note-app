@@ -15,6 +15,7 @@ from PySide6.QtWidgets import QApplication, QScrollArea
 
 from .editor_bridge import KIND
 from .word_actions import Actions
+from .word_insert_actions import InsertActions
 from .word_frame import C, CM_PX, PageCanvas
 
 DEFAULT_FONT, DEFAULT_PT = "Times New Roman", 12.0
@@ -95,12 +96,14 @@ def page_starts(doc, content_h):
     return breaks
 
 
-class DocCanvas(Actions, PageCanvas):
+class DocCanvas(InsertActions, Actions, PageCanvas):
     """PageCanvas with real text on it."""
     format_changed = Signal()                    # the cursor moved or the formatting under it changed
     text_changed = Signal()                      # the text itself changed
     selection_changed = Signal(str)              # the selected text, "" when nothing is selected
     format_painter_done = Signal()
+    notice = Signal(str)                         # a short message for the person (shown at the foot of the page)
+    unhandled = Signal(str, object)              # a ribbon command nothing here does yet
 
     def __init__(self):
         super().__init__()
@@ -131,6 +134,7 @@ class DocCanvas(Actions, PageCanvas):
         self.words = 0
         self._deco = None
         self.meta = {}
+        self.images = {}
         self.doc.contentsChanged.connect(self._contents_changed)
         self._init_actions()
         self.doc.setModified(False)
@@ -269,6 +273,9 @@ class DocCanvas(Actions, PageCanvas):
         self.update()
 
     # ---------------------------------------------------------------- painting
+    def page_notice(self, text):
+        self.notice.emit(text)
+
     def page_px_at(self, z):
         return self.size_cm[0] * CM_PX * z, self.size_cm[1] * CM_PX * z
 
@@ -323,6 +330,28 @@ class DocCanvas(Actions, PageCanvas):
                 elif k == "r":
                     p.drawLine(QPointF(x1 + gap, top), QPointF(x1 + gap, bot))
         p.restore()
+        self._draw_header_footer(p, i, x, y, z)
+
+    def _draw_header_footer(self, p, i, x, y, z):
+        l = self.margins_cm[0] * CM_PX
+        extra = self.meta.get("page_extra", {})
+        _w, ph = self.page_px_at(1.0)
+        for kind in ("header", "footer"):
+            d = self.hf_document(kind, i + 1)
+            if d is None:
+                continue
+            h = d.size().height()
+            off = (extra.get("hdr", 36.0) * PX_PER_PT) if kind == "header" else ph - extra.get("ftr", 36.0) * PX_PER_PT - h
+            ctx = QAbstractTextDocumentLayout.PaintContext()
+            pal = QPalette()
+            pal.setColor(QPalette.Text, QColor("#444444"))
+            ctx.palette = pal
+            ctx.cursorPosition = -1
+            p.save()
+            p.translate(x + l * z, y + off * z)
+            p.scale(z, z)
+            d.documentLayout().draw(p, ctx)
+            p.restore()
 
     def _decorations(self):
         if self._deco is None:
@@ -439,6 +468,9 @@ class DocCanvas(Actions, PageCanvas):
         super().mouseReleaseEvent(e)
 
     # ---------------------------------------------------------------- keyboard
+    def focusNextPrevChild(self, _next):
+        return False                                  # Tab belongs to the text, not to focus
+
     def keyPressEvent(self, e):
         c, key, mods = self.cur, e.key(), e.modifiers()
         ctrl, shift = bool(mods & Qt.ControlModifier), bool(mods & Qt.ShiftModifier)

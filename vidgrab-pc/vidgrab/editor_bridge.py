@@ -153,6 +153,8 @@ class _To:
         refs = {k: b.fmt[k] for k in REF_KEYS if b.fmt and k in b.fmt}
         if refs:
             bf.setProperty(REFFMT, json.dumps(refs))
+        if b.fmt and b.fmt.get("tabs"):
+            bf.setTabPositions([tab_stop(t) for t in b.fmt["tabs"]])
         if b.fmt and (b.fmt.get("toc") or b.fmt.get("tof")):
             bf.setLeftMargin(max(0, (int(b.fmt.get("toc") or 1) - 1)) * 11 * PX if b.fmt.get("toc") else 0)
             bf.setBottomMargin(4)
@@ -509,6 +511,15 @@ def comment_ranges(qdoc):
             it += 1
         b = b.next()
     return out
+
+
+def tab_stop(t):
+    """A tab stop of the model (position pt, "left|center|right|decimal", leader) as a Qt tab."""
+    from PySide6.QtGui import QTextOption
+    tab = QTextOption.Tab()
+    tab.position = float(t[0]) * PX
+    tab.type = {"center": QTextOption.CenterTab, "right": QTextOption.RightTab, "decimal": QTextOption.DelimiterTab}.get(t[1], QTextOption.LeftTab)
+    return tab
 
 
 def apply_fx(f, fx, color=""):
