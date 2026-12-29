@@ -2,7 +2,7 @@
 sources, citations and the bibliography. The work itself is done by editor_refs.py (shared with the old Editor)."""
 import bisect
 
-from PySide6.QtGui import QTextCursor
+from PySide6.QtGui import QTextCharFormat, QTextCursor
 
 from PySide6.QtWidgets import QInputDialog, QMessageBox
 
@@ -33,6 +33,59 @@ class ReferencesActions:
     @property
     def sources(self):
         return self.meta.setdefault("sources", [])
+
+    # ---- footnotes at the foot of the page
+    def _note_doc(self, k, text):
+        from PySide6.QtGui import QFont, QTextDocument
+        from .word_canvas import NOTE_PT
+        d = QTextDocument()
+        f = QFont(self.doc.defaultFont())
+        f.setPointSizeF(NOTE_PT)
+        d.setDefaultFont(f)
+        d.setDocumentMargin(0)
+        d.setTextWidth(self.text_width())
+        d.setPlainText(f"{er.note_label(k)}  {text}")
+        return d
+
+    def note_heights(self):
+        """Position of each footnote mark -> height its note takes at the foot of the page."""
+        out = {}
+        for k, (pos, _n, text) in enumerate(er.note_marks(self.doc, False), 1):
+            out[pos] = self._note_doc(k, text).size().height()
+        return out
+
+    def _draw_footnotes(self, p, i, x, y, z):
+        from PySide6.QtCore import QRectF
+        from PySide6.QtGui import QColor, QPen
+        from .word_canvas import NOTE_GAP
+        marks = er.note_marks(self.doc, False)
+        if not marks:
+            return
+        lo, hi = self.page_range(i)
+        lay = self.doc.documentLayout()
+        mine = []
+        for k, (pos, _n, text) in enumerate(marks, 1):
+            blk = self.doc.findBlock(pos)
+            ln = blk.layout().lineForTextPosition(pos - blk.position())
+            top = lay.blockBoundingRect(blk).top() + (ln.y() if ln.isValid() else 0.0)
+            if lo <= top < hi or (i == len(self.starts()) - 1 and top >= lo):
+                mine.append(self._note_doc(k, text))
+        if not mine:
+            return
+        from .word_canvas import CM_PX
+        l, _r, _t, b = self.margins_cm
+        _w, ph = self.page_px_at(1.0)
+        total = sum(d.size().height() for d in mine)
+        top = ph - b * CM_PX - total
+        p.save()
+        p.setPen(QPen(QColor("#555555"), max(1.0, z)))
+        p.drawLine(int(x + l * CM_PX * z), int(y + (top - NOTE_GAP / 2) * z), int(x + (l * CM_PX + self.text_width() / 3) * z), int(y + (top - NOTE_GAP / 2) * z))
+        p.translate(x + l * CM_PX * z, y + top * z)
+        p.scale(z, z)
+        for d in mine:
+            d.drawContents(p)
+            p.translate(0, d.size().height())
+        p.restore()
 
     def repaginate(self):
         self._dirty = True
@@ -220,3 +273,151 @@ class ReferencesActions:
         if er.real_sources(self.sources):
             er.insert_bibliography(self, self.sources, title if isinstance(title, str) and title else "Bibliography")
             self._refs_done()
+
+    # ---- index and table of authorities
+    TOA_CATEGORIES = ["Cases", "Statutes", "Other Authorities", "Rules", "Treatises", "Regulations", "Constitutional Provisions"]
+
+    def page_of_pos(self, pos):
+        blk = self.doc.findBlock(pos)
+        ln = blk.layout().lineForTextPosition(max(0, pos - blk.position()))
+        y = self.doc.documentLayout().blockBoundingRect(blk).top() + (ln.y() if ln.isValid() else 0.0)
+        return max(0, bisect.bisect_right(self.starts(), y) - 1) + 1
+
+    def _mark(self, value):
+        """Put an index / authorities mark on the selected text (or the word at the cursor)."""
+        def fn(f):
+            f = QTextCharFormat(f)
+            f.setProperty(eb.XE, value)
+            return f
+        self._chars(fn)
+        self.doc.setModified(True)
+
+    def _selected_or_word(self):
+        c = QTextCursor(self.cur)
+        if not c.hasSelection():
+            c.select(QTextCursor.WordUnderCursor)
+        return c.selectedText().replace("\u2029", " ").strip()
+
+    def cmd_mark_entry(self, _v=None):
+        from PySide6.QtWidgets import QDialog, QDialogButtonBox, QFormLayout, QLineEdit
+        d = QDialog(self.window())
+        d.setWindowTitle("Mark Index Entry")
+        f = QFormLayout(d)
+        main, sub = QLineEdit(self._selected_or_word()), QLineEdit()
+        f.addRow("Main entry", main)
+        f.addRow("Subentry", sub)
+        box = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        box.accepted.connect(d.accept)
+        box.rejected.connect(d.reject)
+        f.addRow(box)
+        if d.exec() and main.text().strip():
+            self._mark(f"{main.text().strip().replace('|', '/')}|{sub.text().strip().replace('|', '/')}|idx")
+            self.notice.emit("Marked for the index. Use Insert Index to build it.")
+
+    def cmd_mark_citation(self, _v=None):
+        from PySide6.QtWidgets import QComboBox, QDialog, QDialogButtonBox, QFormLayout, QLineEdit
+        d = QDialog(self.window())
+        d.setWindowTitle("Mark Citation")
+        f = QFormLayout(d)
+        long, short, cat = QLineEdit(self._selected_or_word()), QLineEdit(), QComboBox()
+        cat.addItems(self.TOA_CATEGORIES)
+        f.addRow("Long citation", long)
+        f.addRow("Short citation", short)
+        f.addRow("Category", cat)
+        box = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        box.accepted.connect(d.accept)
+        box.rejected.connect(d.reject)
+        f.addRow(box)
+        if d.exec() and long.text().strip():
+            self._mark(f"{long.text().strip().replace('|', '/')}|{short.text().strip().replace('|', '/')}|toa:{cat.currentText()}")
+            self.notice.emit("Citation marked. Use Insert Table of Authorities to build the table.")
+
+    def _marks(self, kind_prefix):
+        out = []
+        for pos, _n, f in er._fragments(self.doc):
+            if f.hasProperty(eb.XE):
+                a, b, k = (str(f.property(eb.XE)).split("|") + ["", "", ""])[:3]
+                if k.startswith(kind_prefix):
+                    out.append((a, b, k, self.page_of_pos(pos)))
+        return out
+
+    @staticmethod
+    def _pages(nums):
+        nums = sorted(set(nums))
+        runs, i = [], 0
+        while i < len(nums):
+            j = i
+            while j + 1 < len(nums) and nums[j + 1] == nums[j] + 1:
+                j += 1
+            runs.append(str(nums[i]) if i == j else (f"{nums[i]}, {nums[j]}" if j == i + 1 else f"{nums[i]}\u2013{nums[j]}"))
+            i = j + 1
+        return ", ".join(runs)
+
+    def index_paras(self):
+        from .docmodel import Para, Run
+        tree = {}
+        for main, sub, _k, pg in self._marks("idx"):
+            tree.setdefault(main, {"": [], "subs": {}})
+            (tree[main][""] if not sub else tree[main]["subs"].setdefault(sub, [])).append(pg)
+        paras = []
+        for main in sorted(tree, key=str.lower):
+            pgs = self._pages(tree[main][""])
+            paras.append(Para([Run(main + (", " + pgs if pgs else ""))], "p", fmt={"idx": True}))
+            for sub in sorted(tree[main]["subs"], key=str.lower):
+                paras.append(Para([Run(f"{sub}, {self._pages(tree[main]['subs'][sub])}")], "p", fmt={"idx": True, "left": 18.0}))
+        if paras:
+            paras[-1].fmt["tocend"] = True
+        return paras
+
+    def toa_paras(self, category=""):
+        from .docmodel import Para, Run
+        by = {}
+        for long, short, k, pg in self._marks("toa:"):
+            cat = k[4:]
+            if category and cat != category:
+                continue
+            by.setdefault(cat, {}).setdefault(long, []).append(pg)
+        paras, tw = [], self.text_width() / eb.PX
+        for cat in self.TOA_CATEGORIES:
+            if cat not in by:
+                continue
+            paras.append(Para([Run(cat, b=True)], "p", fmt={"toa": True}))
+            for long in sorted(by[cat], key=str.lower):
+                paras.append(Para([Run(long), Run("\t"), Run(self._pages(by[cat][long]))], "p", fmt={"toa": True, "tabs": [(round(tw, 1), "right", "dot")]}))
+        if paras:
+            paras[-1].fmt["tocend"] = True
+        return paras
+
+    def _generate(self, key, paras, empty_msg, done_msg):
+        if not paras:
+            self.notice.emit(empty_msg)
+            return
+        reg = er._region(self.doc, key)
+        if reg:
+            er._replace_region(self, reg[0], reg[1], paras)
+        else:
+            cur = self.cur
+            cur.beginEditBlock()
+            c = er._new_block_after(cur.block()) if cur.block().text() else cur
+            er._insert_paras(self, c, paras)
+            cur.endEditBlock()
+        self._refs_done(done_msg)
+
+    def cmd_insert_index(self, _v=None):
+        self._generate("idx", self.index_paras(), "Nothing is marked yet: select a word and use Mark Entry.", "Index built.")
+
+    def cmd_update_index(self, _v=None):
+        if er._region(self.doc, "idx"):
+            self.cmd_insert_index()
+        else:
+            self.notice.emit("There is no index to update.")
+
+    def cmd_insert_toa(self, category=""):
+        self._generate("toa", self.toa_paras(category if isinstance(category, str) else ""),
+                       "Nothing is marked yet: select a citation and use Mark Citation.", "Table of authorities built.")
+
+    def cmd_update_toa(self, _v=None):
+        if er._region(self.doc, "toa"):
+            self.cmd_insert_toa()
+        else:
+            self.notice.emit("There is no table of authorities to update.")

@@ -57,10 +57,16 @@ def normal_block():
     return bf
 
 
-def page_starts(doc, content_h):
+NOTE_GAP = 14.0                                   # room for the short line above the footnotes
+NOTE_PT = 10.0
+
+
+def page_starts(doc, content_h, notes=None):
     """Heights (in the text column) where page 2, 3, … begin. Lines and table rows are kept whole; a page break starts a new page."""
     layout = doc.documentLayout()
     layout.documentSize()
+    notes = notes or {}                          # position of a footnote mark -> height its text takes at the foot of the page
+    npos = sorted(notes)
     items, rows = [], {}
     block = doc.begin()
     while block.isValid():
@@ -76,7 +82,7 @@ def page_starts(doc, content_h):
             row = table.cellAt(cur).row()
             e = rows.get((key, row))
             if e is None:
-                rows[(key, row)] = [r.top(), r.bottom() + 6, force_before, False]
+                rows[(key, row)] = [r.top(), r.bottom() + 6, force_before, False, 0.0]
             else:
                 e[0], e[1] = min(e[0], r.top()), max(e[1], r.bottom() + 6)
         else:
@@ -85,20 +91,25 @@ def page_starts(doc, content_h):
                 if lay.lineCount():
                     ln = lay.lineAt(i)
                     top = r.top() + ln.y()
-                    items.append([top, top + ln.height(), force_before and i == 0, force_after and i == lay.lineCount() - 1])
+                    a = block.position() + ln.textStart()
+                    nh = sum(notes[q] for q in npos if a <= q < a + max(1, ln.textLength())) if npos else 0.0
+                    items.append([top, top + ln.height(), force_before and i == 0, force_after and i == lay.lineCount() - 1, nh])
                 else:
-                    items.append([r.top(), r.bottom(), force_before, force_after])
+                    items.append([r.top(), r.bottom(), force_before, force_after, 0.0])
         block = block.next()
     for (_k, _r), e in rows.items():
         if e[1] - e[0] > content_h:             # a row taller than a page can't be kept whole
             e[1] = e[0] + content_h
         items.append(e)
     items.sort(key=lambda it: it[0])
-    breaks, start, pending = [], 0.0, False
-    for top, bottom, before, after in items:
-        if top > start and (pending or before or bottom - start > content_h + 0.5):
+    breaks, start, pending, reserve = [], 0.0, False, 0.0
+    for top, bottom, before, after, nh in items:
+        add = nh + (NOTE_GAP if nh and not reserve else 0.0)
+        if top > start and (pending or before or bottom - start + reserve + add > content_h + 0.5):
             breaks.append(top)
-            start = top
+            start, reserve = top, 0.0
+            add = nh + (NOTE_GAP if nh else 0.0)
+        reserve += add
         pending = after
     return breaks
 
@@ -182,7 +193,7 @@ class DocCanvas(MailingsActions, ReferencesActions, DesignActions, ReviewActions
     def starts(self):
         """Where each page begins in the text column (always at least [0])."""
         if self._dirty:
-            self._starts = [0.0] + page_starts(self.doc, self.content_height())
+            self._starts = [0.0] + page_starts(self.doc, self.content_height(), self.note_heights())
             self._dirty = False
         return self._starts
 
@@ -346,6 +357,7 @@ class DocCanvas(MailingsActions, ReferencesActions, DesignActions, ReviewActions
                     p.drawLine(QPointF(x1 + gap, top), QPointF(x1 + gap, bot))
         p.restore()
         self._draw_header_footer(p, i, x, y, z)
+        self._draw_footnotes(p, i, x, y, z)
 
     def _draw_header_footer(self, p, i, x, y, z):
         l = self.margins_cm[0] * CM_PX

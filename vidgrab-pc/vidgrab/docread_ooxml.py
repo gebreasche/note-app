@@ -93,6 +93,7 @@ class _Docx:
         self.fstack = []                       # complex fields being read: {"instr", "stage"}
         self.simple = ""                       # the instruction of the fldSimple being read
         self.cite = ""
+        self.xe = ""
         self.rev = ""
         self.bms = []                          # bookmark events of the paragraph being read: [name, start chars, end chars]
         self.toc_end = False
@@ -277,7 +278,7 @@ class _Docx:
                     if text:
                         t = clean("".join(text))
                         self.chars += len(t)
-                        runs.append(Run(t, link=link, note=self._note(), field=self.cur_field(), cite=self.cite, rev=self.rev, **st))
+                        runs.append(Run(t, link=link, note=self._note(), field=self.cur_field(), cite=self.cite, xe=self.xe, rev=self.rev, **st))
                         text.clear()
 
                 for x in ch:
@@ -353,11 +354,13 @@ class _Docx:
             elif t == W + "sdt":
                 tag = ch.find(f"{W}sdtPr/{W}tag")
                 val = (tag.get(W + "val") or "") if tag is not None else ""
-                prev = self.cite
+                prev, prev_xe = self.cite, self.xe
                 if val.startswith("vgcite:"):
                     self.cite = val[7:]
+                elif val.startswith("vgxe:"):
+                    self.xe = val[5:]
                 self.inline(ch, runs, blocks, link)
-                self.cite = prev
+                self.cite, self.xe = prev, prev_xe
             elif t in (W + "ins", W + "del") and KEEP_REVISIONS:
                 prev, self.rev = self.rev, f"{'ins' if t == W + 'ins' else 'del'}|{ch.get(W + 'author') or ''}|{ch.get(W + 'date') or ''}"
                 self.inline(ch, runs, blocks, link)

@@ -95,3 +95,81 @@ def test_sources_citation_bibliography(app, monkeypatch):
     assert "A Book" in c.doc.toPlainText()
     p.references._fill_citations(p.references.cite_menu)
     assert p.references.cite_menu.actions()[0].text().endswith("A Book")
+
+
+def test_footnote_text_sits_at_the_foot_of_its_page(app, monkeypatch):
+    from PySide6.QtGui import QImage, QPainter
+    p, c = page(app)
+    c.type_text("Mark")
+    monkeypatch.setattr(QInputDialog, "getMultiLineText", staticmethod(lambda *a, **k: ("NOTE TEXT " * 30, True)))
+    p.command.emit("footnote", None)
+    heights = c.note_heights()
+    assert len(heights) == 1 and list(heights.values())[0] > 20
+    for _ in range(80):
+        c.enter()
+    c.type_text("end")
+    assert len(c.starts()) >= 2
+    w, h = c.page_px_at(1.0)
+    img = QImage(int(w), int(h), QImage.Format_RGB32)
+    img.fill(0xffffff)
+    pt = QPainter(img)
+    c.draw_text(pt, 0, 0, 0, 1.0)
+    pt.end()
+    dark = [y for y in range(int(h * 0.80), int(h)) if any(img.pixelColor(x, y).lightness() < 140 for x in range(60, int(w) - 60, 3))]
+    assert dark, "no footnote text near the bottom of page 1"
+
+
+def fake_dialog(monkeypatch, values):
+    """Auto-accept the small dialogs of Mark Entry / Mark Citation: fill the first line edits with values."""
+    from PySide6.QtWidgets import QLineEdit
+
+    def run(self):
+        edits = self.findChildren(QLineEdit)
+        for e, v in zip(edits, values):
+            if v is not None:
+                e.setText(v)
+        return 1
+    monkeypatch.setattr(QDialog, "exec", run)
+
+
+def test_index_marks_build_and_save(app, monkeypatch, tmp_path):
+    from PySide6.QtGui import QTextCursor
+    from vidgrab import docread, docwrite
+    p, c = page(app)
+    c.type_text("apple pie")
+    c.enter()
+    c.type_text("banana apple")
+    fake_dialog(monkeypatch, ["Apples", "pie"])
+    c.cur.setPosition(0)
+    c.cur.setPosition(5, QTextCursor.KeepAnchor)
+    p.command.emit("mark_entry", None)
+    fake_dialog(monkeypatch, ["Apples", ""])
+    c.cur.setPosition(c.doc.characterCount() - 6)
+    c.cur.setPosition(c.doc.characterCount() - 1, QTextCursor.KeepAnchor)
+    p.command.emit("mark_entry", None)
+    c.cur.setPosition(c.doc.characterCount() - 1)
+    c.enter()
+    p.command.emit("insert_index", None)
+    text = c.doc.toPlainText()
+    assert "Apples, 1" in text and "pie, 1" in text
+    out = tmp_path / "i.docx"
+    docwrite.write_docx(c.to_model("t"), str(out))
+    back = docread.read_document(str(out))
+    assert any(r.xe == "Apples|pie|idx" for b in back.blocks for r in getattr(b, "runs", []))
+
+
+def test_table_of_authorities(app, monkeypatch):
+    from PySide6.QtGui import QTextCursor
+    p, c = page(app)
+    c.type_text("Smith v. Jones")
+    fake_dialog(monkeypatch, ["Smith v. Jones, 12 U.S. 3", "Smith"])
+    c.cur.setPosition(0)
+    c.cur.setPosition(14, QTextCursor.KeepAnchor)
+    p.command.emit("mark_citation", None)
+    c.cur.setPosition(c.doc.characterCount() - 1)
+    c.enter()
+    p.command.emit("insert_toa", "")
+    text = c.doc.toPlainText()
+    assert "Cases" in text and "Smith v. Jones, 12 U.S. 3" in text
+    p.command.emit("update_toa", None)
+    assert c.doc.toPlainText().count("Cases") == 1

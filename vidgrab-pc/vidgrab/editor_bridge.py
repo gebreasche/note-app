@@ -20,13 +20,14 @@ FOOT = QTextFormat.UserProperty + 10         # char properties of a footnote/end
 FEND = QTextFormat.UserProperty + 11         # ... whether it is an endnote,
 FIELD = QTextFormat.UserProperty + 12        # a field ("SEQ Figure", "REF name \\h", "PAGEREF name \\h"),
 CITE = QTextFormat.UserProperty + 13         # and the source a citation refers to
+XE = QTextFormat.UserProperty + 42             # char property: an index / authorities mark
 FX = QTextFormat.UserProperty + 41             # char property: text effects ("outline,shadow")
 REFFMT = QTextFormat.UserProperty + 14       # block property: JSON of the reference keys of Para.fmt (bm, cap, toc, tof, bib, ...)
 REV = QTextFormat.UserProperty + 16         # char property: a tracked change "ins|author|date" or "del|author|date"
 REVORIG = QTextFormat.UserProperty + 17      # char property: JSON of the underline/strike/colour the text had before it was marked
 INS_COLOUR, DEL_COLOUR = "#1565c0", "#c62828"
 TOCRAW = QTextFormat.UserProperty + 15       # block property: JSON [entry, page, shown text] of a contents entry
-REF_KEYS = ("bm", "bmruns", "cap", "toc", "tof", "tocbm", "bib", "tocstart", "tocend", "tabs", "bdr", "shade")
+REF_KEYS = ("bm", "bmruns", "cap", "toc", "tof", "tocbm", "bib", "tocstart", "tocend", "tabs", "bdr", "shade", "idx", "toa")
 CELLX = QTextFormat.UserProperty + 30           # table cell property: JSON of what the file gave (lines, padding) that Qt can't hold exactly
 TBLX = QTextFormat.UserProperty + 31           # table property: JSON of column widths, row heights, indent, lines
 HEADER = QTextFormat.UserProperty + 2        # table cell property: header cell
@@ -117,6 +118,8 @@ class _To:
             f.setProperty(FIELD, r.field)
         if r.cite:
             f.setProperty(CITE, r.cite)
+        if r.xe:
+            f.setProperty(XE, r.xe)
         if r.font and not code:
             f.setFontFamilies([r.font])
         if r.size and not heading:
@@ -560,7 +563,7 @@ def _run(cf, text, heading, kind):
             link=cf.anchorHref() if anchor else "", color=color, size=round(size, 1), font=font, hl=hl,
             note=cf.property(COMMENT) if cf.hasProperty(COMMENT) else "", caps=cap,
             foot=cf.property(FOOT) if cf.hasProperty(FOOT) else "", fx=fx or "", fend=bool(cf.property(FEND)) if cf.hasProperty(FEND) else False,
-            field=cf.property(FIELD) if cf.hasProperty(FIELD) else "", cite=cf.property(CITE) if cf.hasProperty(CITE) else "")
+            field=cf.property(FIELD) if cf.hasProperty(FIELD) else "", cite=cf.property(CITE) if cf.hasProperty(CITE) else "", xe=cf.property(XE) if cf.hasProperty(XE) else "")
     if cf.hasProperty(REV) and cf.property(REV):
         r.rev = cf.property(REV)
         try:
