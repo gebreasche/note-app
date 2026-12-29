@@ -120,6 +120,8 @@ class _Docx:
         k = toks[0].upper()
         if k in ("PAGE", "NUMPAGES"):
             return k
+        if k == "MERGEFIELD" and len(toks) > 1:
+            return f"MERGEFIELD {toks[1].strip(chr(34))}"
         if k == "SEQ" and len(toks) > 1:
             return f"SEQ {toks[1]}"
         if k in ("REF", "PAGEREF") and len(toks) > 1:

@@ -19,6 +19,7 @@ from .word_insert_actions import InsertActions
 from .word_layout_actions import LayoutActions
 from .word_review_actions import ReviewActions
 from .word_references_actions import ReferencesActions
+from .word_mailings_actions import MailingsActions
 from .word_design_actions import DesignActions
 from .word_frame import C, CM_PX, PageCanvas
 
@@ -102,7 +103,7 @@ def page_starts(doc, content_h):
     return breaks
 
 
-class DocCanvas(ReferencesActions, DesignActions, ReviewActions, LayoutActions, InsertActions, Actions, PageCanvas):
+class DocCanvas(MailingsActions, ReferencesActions, DesignActions, ReviewActions, LayoutActions, InsertActions, Actions, PageCanvas):
     """PageCanvas with real text on it."""
     format_changed = Signal()                    # the cursor moved or the formatting under it changed
     text_changed = Signal()                      # the text itself changed
