@@ -17,7 +17,10 @@ from .editor_bridge import KIND
 from .word_actions import Actions
 from .word_insert_actions import InsertActions
 from .word_layout_actions import LayoutActions
+from .word_review_actions import ReviewActions
 from .word_frame import C, CM_PX, PageCanvas
+
+from .editor_review import lang_code as rv_lang
 
 DEFAULT_FONT, DEFAULT_PT = "Times New Roman", 12.0
 PX_PER_PT = 96 / 72
@@ -97,13 +100,16 @@ def page_starts(doc, content_h):
     return breaks
 
 
-class DocCanvas(LayoutActions, InsertActions, Actions, PageCanvas):
+class DocCanvas(ReviewActions, LayoutActions, InsertActions, Actions, PageCanvas):
     """PageCanvas with real text on it."""
     format_changed = Signal()                    # the cursor moved or the formatting under it changed
     text_changed = Signal()                      # the text itself changed
     selection_changed = Signal(str)              # the selected text, "" when nothing is selected
     format_painter_done = Signal()
     page_setup_changed = Signal()
+    review_state = Signal(bool, bool)            # (there are comments, there are tracked changes)
+    pane_requested = Signal(str)                 # "comments" | "changes"
+    tracking_off = Signal()
     notice = Signal(str)                         # a short message for the person (shown at the foot of the page)
     unhandled = Signal(str, object)              # a ribbon command nothing here does yet
 
@@ -139,6 +145,7 @@ class DocCanvas(LayoutActions, InsertActions, Actions, PageCanvas):
         self.images = {}
         self.doc.contentsChanged.connect(self._contents_changed)
         self._init_actions()
+        self._init_review()
         self.doc.setModified(False)
         self._fit()
 
@@ -245,6 +252,7 @@ class DocCanvas(LayoutActions, InsertActions, Actions, PageCanvas):
 
     def _counted(self):
         self.words = len(self.doc.toPlainText().split())
+        self.refresh_review_state()
         self.text_changed.emit()
 
     def _moved(self, keep_goal=False):
@@ -577,11 +585,18 @@ class DocCanvas(LayoutActions, InsertActions, Actions, PageCanvas):
 
     # ---------------------------------------------------------------- typing
     def type_text(self, text):
-        self.cur.insertText(text)
+        if self.read_only:
+            return
+        if self.track:
+            self.tracked_insert(text)
+        else:
+            self.cur.insertText(text)
         self._moved()
 
     def enter(self):
         c = self.cur
+        if self.read_only:
+            return
         c.beginEditBlock()
         bf = c.blockFormat()
         lst = c.currentList()
@@ -599,7 +614,11 @@ class DocCanvas(LayoutActions, InsertActions, Actions, PageCanvas):
 
     def backspace(self, word=False):
         c = self.cur
-        if c.hasSelection():
+        if self.read_only:
+            return
+        if self.track:
+            self.tracked_remove(QTextCursor.PreviousWord if word else QTextCursor.PreviousCharacter)
+        elif c.hasSelection():
             c.removeSelectedText()
         elif c.atBlockStart() and c.currentList() is not None:
             c.currentList().remove(c.block())
@@ -615,7 +634,11 @@ class DocCanvas(LayoutActions, InsertActions, Actions, PageCanvas):
 
     def delete_forward(self, word=False):
         c = self.cur
-        if c.hasSelection():
+        if self.read_only:
+            return
+        if self.track:
+            self.tracked_remove(QTextCursor.NextWord if word else QTextCursor.NextCharacter)
+        elif c.hasSelection():
             c.removeSelectedText()
         elif word:
             c.movePosition(QTextCursor.NextWord, QTextCursor.KeepAnchor)
@@ -645,13 +668,16 @@ class DocCanvas(LayoutActions, InsertActions, Actions, PageCanvas):
     # ---------------------------------------------------------------- input methods (Amharic, Chinese, … keyboards)
     def inputMethodEvent(self, e):
         c = self.cur
+        if self.read_only:
+            e.accept()
+            return
         if e.replacementLength() > 0 or e.replacementStart():
             c2 = QTextCursor(c)
             c2.setPosition(c.position() + e.replacementStart())
             c2.setPosition(c.position() + e.replacementStart() + e.replacementLength(), QTextCursor.KeepAnchor)
             c2.removeSelectedText()
         if e.commitString():
-            self.cur.insertText(e.commitString())
+            self.type_text(e.commitString())
         self._preedit = e.preeditString()
         self._moved()
         e.accept()
@@ -676,6 +702,7 @@ class DocCanvas(LayoutActions, InsertActions, Actions, PageCanvas):
         from .editor_bridge import doc_to_qt
         qdoc, self.images = doc_to_qt(model, self.doc)
         pg = model.page or {}
+        self.spell_code = rv_lang(model.lang)
         self.meta = {"title": model.title, "author": model.author, "lang": model.lang, "header": list(model.header or []),
                      "footer": list(model.footer or []), "sources": [dict(s) for s in (model.sources or [])],
                      "page_extra": {k: pg[k] for k in ("hdr", "ftr", "first_blank", "font", "size") if k in pg}}

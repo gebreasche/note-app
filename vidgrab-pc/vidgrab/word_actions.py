@@ -22,6 +22,9 @@ UNDERLINES = {"single": QTextCharFormat.SingleUnderline, "double": QTextCharForm
               "dotted": QTextCharFormat.DotLine, "dashed": QTextCharFormat.DashUnderline, "wave": QTextCharFormat.WaveUnderline,
               "words": QTextCharFormat.SingleUnderline}
 _shared = {"painter": None}
+READ_OK = {"copy", "select_all", "find", "find_advanced", "replace_word_no", "restrict_editing", "comment_go", "change_go", "word_count",
+           "spelling_no", "show_comments", "review_pane", "track_changes_no", "accessibility", "thesaurus", "help", "show_training",
+           "whats_new", "show_marks"}
 
 
 class Actions:
@@ -78,6 +81,9 @@ class Actions:
     # ---------------------------------------------------------------- one door for every command
     def do(self, name, value=None):
         fn = getattr(self, "cmd_" + name, None)
+        if self.read_only and name not in READ_OK:
+            self.page_notice("This document is read only (Review → Restrict Editing).")
+            return False
         if fn is None:
             if name not in ("thesaurus", "help", "show_training", "whats_new"):
                 self.unhandled.emit(name, value)
@@ -169,9 +175,27 @@ class Actions:
     def cmd_cut(self, _v=None):
         if self.cur.hasSelection():
             self.cmd_copy()
-            self.cur.removeSelectedText()
+            if self.track:
+                self._track_delete(self.cur.selectionStart(), self.cur.selectionEnd(), True)
+            else:
+                self.cur.removeSelectedText()
 
     def cmd_paste(self, mode="keep"):
+        if not self.track:
+            return self._paste(mode)
+        from . import editor_bridge as eb, editor_review as rv
+        if self.cur.hasSelection():
+            self._track_delete(self.cur.selectionStart(), self.cur.selectionEnd(), True)
+        start = self.cur.position()
+        self._paste(mode)
+        for s, en, f in rv._frags(self.doc, start, self.cur.position()):
+            f2 = QTextCharFormat(f)
+            if f2.hasProperty(eb.REV):
+                eb.unmark_revision(f2)
+            eb.mark_revision(f2, rv.new_rev("ins", self.track))
+            rv._set(self.doc, s, en, f2)
+
+    def _paste(self, mode):
         md = QGuiApplication.clipboard().mimeData()
         if md is None:
             return

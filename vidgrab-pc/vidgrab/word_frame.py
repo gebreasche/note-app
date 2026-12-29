@@ -841,6 +841,13 @@ class WordEditorPage(QWidget):
         from .word_help import HelpPane
         self.help_pane = HelpPane()
         g.addWidget(self.help_pane, 0, 3, 3, 1)         # shares the right-hand column with the Thesaurus pane
+        from .word_review_pane import ReviewPane
+        self.review_pane = ReviewPane(self.canvas)
+        g.addWidget(self.review_pane, 0, 3, 3, 1)
+        self.canvas.pane_requested.connect(self.show_review_pane)
+        self.canvas.review_state.connect(self._review_state)
+        self.canvas.tracking_off.connect(lambda: self.review.set_tracking(False))
+        self.canvas.text_changed.connect(lambda: self.review_pane.isVisible() and self.review_pane.refresh())
         g.setRowStretch(1, 1)
         g.setColumnStretch(2, 1)
         self.canvas.layout_changed.connect(self._update_all)
@@ -1039,10 +1046,23 @@ class WordEditorPage(QWidget):
         elif name == "whats_new":
             self.show_help("What's New")
 
+    def show_review_pane(self, kind="comments", on=True):
+        """Open (or close) the Comments / Reviewing list on the right."""
+        if on:
+            self.thesaurus_pane.setVisible(False)
+            self.help_pane.setVisible(False)
+            self.review_pane.open_kind(kind)
+        self.review_pane.setVisible(on)
+
+    def _review_state(self, notes, revs):
+        self.review.set_comments_present(notes)
+        self.review.set_changes_present(revs)
+
     def show_help(self, section="Help", on=True):
         """Open (or close) the Help pane on the right, on its Help, Training or What's New page."""
         if on:
             self.thesaurus_pane.setVisible(False)
+            self.review_pane.setVisible(False)
             self.help_pane.open_section(section)
         self.help_pane.setVisible(on)
 
@@ -1050,6 +1070,7 @@ class WordEditorPage(QWidget):
         """Open (or close) the Thesaurus pane on the right and look the word up."""
         if on:
             self.help_pane.setVisible(False)
+            self.review_pane.setVisible(False)
         self.thesaurus_pane.setVisible(on)
         if on:
             self.thesaurus_pane.look_up(word)
