@@ -1,4 +1,5 @@
 """Writers: turn a document (docmodel.Doc) into EPUB, DOCX, PDF, FB2, RTF, HTML, Markdown or plain text — all built in."""
+import re
 import json
 import time
 import base64
@@ -524,6 +525,32 @@ def _numbering(extra_ordered):
             f'<w:abstractNum w:abstractNumId="1"><w:multiLevelType w:val="hybridMultilevel"/>{lvls(False)}</w:abstractNum>{nums}</w:numbering>')
 
 
+_VML_NS = 'xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w10="urn:schemas-microsoft-com:office:word"'
+
+
+def _watermark_xml(text, diagonal):
+    """A Word watermark: a faint WordArt line in the header, behind the text of every page."""
+    from xml.sax.saxutils import quoteattr
+    n = max(1, len(text))
+    width = min(468, max(160, n * 36))
+    style = (f"position:absolute;margin-left:0;margin-top:0;width:{width}pt;height:{int(width / n * 1.3) + 20}pt;"
+             + ("rotation:315;" if diagonal else "")
+             + "z-index:-251658752;mso-position-horizontal:center;mso-position-horizontal-relative:margin;"
+               "mso-position-vertical:center;mso-position-vertical-relative:margin")
+    return ('<w:p><w:pPr><w:pStyle w:val="Header"/></w:pPr><w:r><w:rPr><w:noProof/></w:rPr><w:pict>'
+            '<v:shapetype id="_x0000_t136" coordsize="21600,21600" o:spt="136" adj="10800" path="m@7,l@8,m@5,21600l@6,21600e"><v:formulas>'
+            '<v:f eqn="sum #0 0 10800"/><v:f eqn="prod #0 2 1"/><v:f eqn="sum 21600 0 @1"/><v:f eqn="sum 0 0 @2"/><v:f eqn="sum 21600 0 @3"/>'
+            '<v:f eqn="if @0 @3 0"/><v:f eqn="if @0 21600 @1"/><v:f eqn="if @0 0 @2"/><v:f eqn="if @0 @4 21600"/><v:f eqn="mid @5 @6"/>'
+            '<v:f eqn="mid @8 @5"/><v:f eqn="mid @7 @8"/><v:f eqn="mid @6 @7"/><v:f eqn="sum @6 0 @5"/></v:formulas>'
+            '<v:path textpathok="t" o:connecttype="custom" o:connectlocs="@9,0;@10,10800;@11,21600;@12,10800" o:connectangles="270,180,90,0"/>'
+            '<v:textpath on="t" fitshape="t"/><v:handles><v:h position="#0,bottomRight" xrange="6629,14971"/></v:handles>'
+            '<o:lock v:ext="edit" text="t" shapetype="t"/></v:shapetype>'
+            f'<v:shape id="PowerPlusWaterMarkObject1" o:spid="_x0000_s2049" type="#_x0000_t136" style={quoteattr(style)} o:allowincell="f" '
+            'fillcolor="silver" stroked="f"><v:fill opacity=".5"/>'
+            f'<v:textpath style="font-family:&quot;Calibri&quot;;font-size:1pt" string={quoteattr(text)}/>'
+            '<w10:wrap anchorx="margin" anchory="margin"/></v:shape></w:pict></w:r></w:p>')
+
+
 def _sectpr(page, cols, gap, new_page, first, doc_page, hdr_refs):
     pg = {**(doc_page or {}), **(page or {})}
     tw = lambda k, d: int(round(float(pg.get(k) or d) * 20))        # noqa: E731  (points -> twips)
@@ -567,12 +594,15 @@ def write_docx(doc, out, progress=None):
     items = b.blocks(doc.blocks, raw=True)
     # header and footer parts
     hdr_refs = ""
+    wm = (doc.page or {}).get("wm")
     for kind, blocks in (("header", doc.header), ("footer", doc.footer)):
-        if not blocks:
+        if not blocks and not (wm and kind == "header"):
             continue
-        inner = b.blocks(blocks, True) or "<w:p/>"
+        inner = (b.blocks(blocks, True) if blocks else "") or ("<w:p/>" if not (wm and kind == "header") else "")
+        if wm and kind == "header":
+            inner += _watermark_xml(wm[0], wm[1] == "diagonal")
         rid = b.rel(f"http://schemas.openxmlformats.org/officeDocument/2006/relationships/{kind}", f"{kind}1.xml")
-        b.parts.append((f"{kind}1.xml", f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:{"hdr" if kind == "header" else "ftr"} {W_NS}>{inner}'
+        b.parts.append((f"{kind}1.xml", f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:{"hdr" if kind == "header" else "ftr"} {W_NS} {_VML_NS}>{inner}'
                         f'</w:{"hdr" if kind == "header" else "ftr"}>', f"application/vnd.openxmlformats-officedocument.wordprocessingml.{kind}+xml"))
         hdr_refs += f'<w:{kind}Reference w:type="default" r:id="{rid}"/>'
     # sections: each section's properties go at its end; the last ones are the body's
@@ -610,7 +640,9 @@ def write_docx(doc, out, progress=None):
         b.rel(f"http://schemas.openxmlformats.org/officeDocument/2006/relationships/{kind}s", part)
         note_parts.append(kind)
     body = "".join(items)
-    document = (f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document {W_NS}><w:body>{body}{sect}</w:body></w:document>')
+    bgc = str((doc.page or {}).get("bg") or "").lstrip("#")
+    bgxml = f'<w:background w:color="{bgc}"/>' if re.fullmatch(r"[0-9a-fA-F]{6}", bgc) else ""
+    document = (f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document {W_NS}>{bgxml}<w:body>{body}{sect}</w:body></w:document>')
     rels = "".join(f'<Relationship Id="{i}" Type="{t}" Target="{xesc(tg)}"' + (' TargetMode="External"' if ext else "") + "/>"
                    for i, t, tg, ext in b.rels)
     rels += ('<Relationship Id="rId4" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings" Target="settings.xml"/>'
@@ -649,7 +681,7 @@ def write_docx(doc, out, progress=None):
         z.writestr("word/styles.xml", _docx_styles(doc.page))
         z.writestr("word/numbering.xml", _numbering(b.nums))
         z.writestr("word/settings.xml", '<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:settings xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">'
-                   '<w:defaultTabStop w:val="720"/>'
+                   + ('<w:displayBackgroundShape/>' if bgxml else "") + '<w:defaultTabStop w:val="720"/>'
                    + ('<w:footnotePr><w:footnote w:id="-1"/><w:footnote w:id="0"/></w:footnotePr>' if "footnote" in note_parts else "")
                    + ('<w:endnotePr><w:endnote w:id="-1"/><w:endnote w:id="0"/></w:endnotePr>' if "endnote" in note_parts else "") + '</w:settings>')
         if doc.sources:

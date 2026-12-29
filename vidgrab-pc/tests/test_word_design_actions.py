@@ -61,9 +61,16 @@ def test_page_border_saved_to_docx(app, tmp_path):
     from vidgrab import docread, docwrite
     p, c = page(app)
     c.type_text("x")
-    c.meta.setdefault("page_extra", {}).update(pgbdr="#112233", pgbdr_w=1.5)
+    c.meta.setdefault("page_extra", {}).update(pgbdr="#112233", pgbdr_w=1.5, bg="#ffeeaa", wm=["DRAFT", "diagonal"])
     m = c.to_model("t")
     out = tmp_path / "a.docx"
     docwrite.write_docx(m, str(out))
     back = docread.read_document(str(out))
     assert back.page.get("pgbdr") == "#112233" and back.page.get("pgbdr_w") == 1.5
+    assert back.page.get("bg") == "#ffeeaa" and back.page.get("wm") == ["DRAFT", "diagonal"]
+    import zipfile
+    z = zipfile.ZipFile(out)
+    assert b"displayBackgroundShape" in z.read("word/settings.xml") and b"PowerPlusWaterMarkObject" in z.read("word/header1.xml")
+    c.set_model(back)
+    assert c.meta["page_extra"]["bg"] == "#ffeeaa" and c.meta["page_extra"]["wm"][0] == "DRAFT"
+    assert not c.doc.toPlainText().strip() or "DRAFT" not in c.doc.toPlainText()

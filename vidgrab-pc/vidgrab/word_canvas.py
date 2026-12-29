@@ -711,7 +711,7 @@ class DocCanvas(DesignActions, ReviewActions, LayoutActions, InsertActions, Acti
         self.spell_code = rv_lang(model.lang)
         self.meta = {"title": model.title, "author": model.author, "lang": model.lang, "header": list(model.header or []),
                      "footer": list(model.footer or []), "sources": [dict(s) for s in (model.sources or [])],
-                     "page_extra": {k: pg[k] for k in ("hdr", "ftr", "first_blank", "font", "size", "pgbdr", "pgbdr_w") if k in pg}}
+                     "page_extra": {k: pg[k] for k in ("hdr", "ftr", "first_blank", "font", "size", "pgbdr", "pgbdr_w", "bg", "wm") if k in pg}}
         self._reset_doc()
         if pg.get("w") and pg.get("h"):
             self.size_cm = (pg["w"] / 72 * 2.54, pg["h"] / 72 * 2.54)

@@ -707,6 +707,13 @@ def _page_and_headers(rd, body, z):
             root = _xml(z, tgt[0]) if tgt else None
             if root is None:
                 continue
+            if tag == "headerReference":
+                for tp in root.iter("{urn:schemas-microsoft-com:vml}textpath"):
+                    if tp.get("string"):
+                        shape = next((s for s in root.iter("{urn:schemas-microsoft-com:vml}shape") if tp in list(s)), None)
+                        diag = shape is not None and "rotation" in (shape.get("style") or "")
+                        rd.doc.page = {**rd.doc.page, "wm": [tp.get("string"), "diagonal" if diag else "horizontal"]}
+                        break
             for p in root.findall(W + "p"):
                 target.append(_hf_para(p))
             while target and not target[-1].text.strip() and not any(r.field for r in target[-1].runs):
@@ -800,6 +807,9 @@ def read_docx(path):
         raise MediaError("This Word document has no content.")
     rd.body(body, rd.doc.blocks)
     _page_and_headers(rd, body, z)
+    bg = root.find(W + "background")
+    if bg is not None and re.fullmatch(r"[0-9a-fA-F]{6}", bg.get(W + "color") or ""):
+        rd.doc.page = {**rd.doc.page, "bg": "#" + bg.get(W + "color").lower()}
     if "customXml/vidgrab-sources.json" in z.namelist():
         try:
             data = json.loads(z.read("customXml/vidgrab-sources.json").decode("utf8"))
