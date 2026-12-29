@@ -92,7 +92,10 @@ class Review(Builder):
                         ("Mini Translator", "translate", "mini", False), None, ("Choose Translation Language…", "translate", "choose", False)])
         g.body.addWidget(self.tall("translate", "Translate — needs an online service, which this app does not use", "translate", "Translate", 62, tr,
                                    enabled=False))
-        lm = self.menu([("Set Proofing Language…", "language", "proofing"), ("Language Preferences…", "language", "preferences")])
+        from . import legacy_geez as lg
+        kb = [("Normal keyboard", "geez_layout", "")] + [(n, "geez_layout", n) for n in lg.SYSTEMS]
+        lm = self.menu([("Set Proofing Language…", "language", "proofing"), ("Typing layout (Power Geez and other old keyboards)", kb), None,
+                        ("Language Preferences…", "language", "preferences")])
         g.body.addWidget(self.tall("language", "Language — the proofing language of the selected text", "language", "Language", 62, lm))
 
     # ---- Comments

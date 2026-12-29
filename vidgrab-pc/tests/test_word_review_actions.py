@@ -78,3 +78,22 @@ def test_read_only_and_restrict(app, monkeypatch):
     assert not c.read_only
     c.type_text("d")
     assert c.doc.toPlainText() == "abcd"
+
+
+def test_geez_typing_layout(app):
+    from PySide6.QtCore import Qt
+    from PySide6.QtGui import QKeyEvent
+    from PySide6.QtCore import QEvent
+    from vidgrab import legacy_geez as lg
+    p, c = page(app)
+    system = list(lg.SYSTEMS)[0]
+    p.command.emit("geez_layout", system)
+    assert c.geez_table
+    for ch in "sel":
+        c.keyPressEvent(QKeyEvent(QEvent.KeyPress, ord(ch.upper()), Qt.NoModifier, ch))
+    text = c.doc.toPlainText()
+    assert text and all(ord(x) > 0x1200 for x in text)
+    p.command.emit("geez_layout", "")
+    assert not c.geez_table
+    c.keyPressEvent(QKeyEvent(QEvent.KeyPress, ord("A"), Qt.NoModifier, "a"))
+    assert c.doc.toPlainText().endswith("a")

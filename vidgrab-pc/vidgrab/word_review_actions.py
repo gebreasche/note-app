@@ -149,6 +149,33 @@ class ReviewActions:
             if self._hl:
                 self._hl.rehighlight()
 
+    def cmd_geez_layout(self, system=""):
+        """Type with an old Ethiopic keyboard layout (Power Ge'ez ...): keys make Unicode Amharic letters."""
+        from . import legacy_geez as lg
+        self.geez_table = lg.keyboard_table(system) if system else ""
+        self._geez_prev = None
+        self.page_notice(f"Typing with the {system} layout. Use a Unicode Ethiopic font such as Nyala." if system else "Typing with the normal keyboard.")
+
+    def geez_key(self, e):
+        from . import legacy_geez as lg
+        t = e.text()
+        if not self.geez_table or self.read_only or len(t) != 1 or not t.isprintable() or e.modifiers() & (Qt.ControlModifier | Qt.AltModifier):
+            self._geez_prev = None
+            return False
+        c = self.cur
+        prev = self._geez_prev if (self._geez_prev and not c.hasSelection() and c.position() == self._geez_prev[0]) else None
+        rep, out = lg.type_key(prev[1] if prev else "", t, self.geez_table)
+        if out == t and not rep:
+            self._geez_prev = None
+            return False
+        c.beginEditBlock()
+        if rep:
+            c.deletePreviousChar()
+        self.type_text(out)
+        c.endEditBlock()
+        self._geez_prev = None if rep else (c.position(), t)
+        return True
+
     # ---------------------------------------------------------------- comments
     def cmd_comment_new(self, _v=None):
         note, ok = QInputDialog.getMultiLineText(self.window(), "New Comment", "Comment:")

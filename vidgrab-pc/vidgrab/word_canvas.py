@@ -145,6 +145,7 @@ class DocCanvas(ReviewActions, LayoutActions, InsertActions, Actions, PageCanvas
         self.images = {}
         self.doc.contentsChanged.connect(self._contents_changed)
         self._init_actions()
+        self.geez_table, self._geez_prev = "", None
         self._init_review()
         self.doc.setModified(False)
         self._fit()
@@ -483,6 +484,9 @@ class DocCanvas(ReviewActions, LayoutActions, InsertActions, Actions, PageCanvas
 
     def keyPressEvent(self, e):
         c, key, mods = self.cur, e.key(), e.modifiers()
+        if self.geez_table and self.geez_key(e):
+            e.accept()
+            return
         ctrl, shift = bool(mods & Qt.ControlModifier), bool(mods & Qt.ShiftModifier)
         keep = QTextCursor.KeepAnchor if shift else QTextCursor.MoveAnchor
         M = QTextCursor
