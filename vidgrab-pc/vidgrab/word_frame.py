@@ -858,6 +858,7 @@ class WordEditorPage(QWidget):
         self.command.connect(self.canvas.do)
         self.canvas.format_changed.connect(self._show_format)
         self.canvas.notice.connect(self.flash)
+        self.canvas.page_setup_changed.connect(self._show_page_setup)
         self.canvas.unhandled.connect(self._unhandled)
         self.hruler.indent_changed.connect(self.canvas.set_indent)
         self.hruler.indent_done.connect(self.canvas.indent_done)
@@ -871,8 +872,15 @@ class WordEditorPage(QWidget):
         l, r, t, b = self.canvas.margins_cm
         self.canvas.set_margins((lo, hi, t, b) if horizontal else (l, r, lo, hi))
 
+    def _show_page_setup(self):
+        from .word_layout_actions import size_name
+        c = self.canvas
+        w, h = c.size_cm
+        self.layout_tab.set_page_setup(size_name(w, h), "landscape" if w > h else "portrait")
+        self._update_all()
+
     def _unhandled(self, name, value):
-        what = (value if name == "dialog" and isinstance(value, str) else name).replace("_", " ")
+        what = (value if name in ("dialog", "break") and isinstance(value, str) else name).replace("_", " ")
         self.flash(f"“{what}” isn't available yet.")
 
     def _show_format(self):
@@ -885,6 +893,8 @@ class WordEditorPage(QWidget):
         h.set_align(s["align"])
         h.show_style(s["style"])
         self.hruler.set_indents(self.canvas.indent_state(), self.canvas.tab_state())
+        left, right, before, after = self.canvas.para_spacing_state()
+        self.layout_tab.set_paragraph(left, right, before, after)
 
     def _show_counts(self):
         c = self.canvas

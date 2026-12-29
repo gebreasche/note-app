@@ -16,6 +16,7 @@ from PySide6.QtWidgets import QApplication, QScrollArea
 from .editor_bridge import KIND
 from .word_actions import Actions
 from .word_insert_actions import InsertActions
+from .word_layout_actions import LayoutActions
 from .word_frame import C, CM_PX, PageCanvas
 
 DEFAULT_FONT, DEFAULT_PT = "Times New Roman", 12.0
@@ -96,12 +97,13 @@ def page_starts(doc, content_h):
     return breaks
 
 
-class DocCanvas(InsertActions, Actions, PageCanvas):
+class DocCanvas(LayoutActions, InsertActions, Actions, PageCanvas):
     """PageCanvas with real text on it."""
     format_changed = Signal()                    # the cursor moved or the formatting under it changed
     text_changed = Signal()                      # the text itself changed
     selection_changed = Signal(str)              # the selected text, "" when nothing is selected
     format_painter_done = Signal()
+    page_setup_changed = Signal()
     notice = Signal(str)                         # a short message for the person (shown at the foot of the page)
     unhandled = Signal(str, object)              # a ribbon command nothing here does yet
 

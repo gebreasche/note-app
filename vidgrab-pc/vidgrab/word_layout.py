@@ -121,6 +121,11 @@ class Layout(Builder):
         if size_name in self.size_actions:
             self.size_name = size_name
             self.size_actions[size_name].setChecked(True)
+        elif size_name == "":                                  # a custom size: none of the listed papers
+            self.size_group.setExclusive(False)
+            for a in self.size_actions.values():
+                a.setChecked(False)
+            self.size_group.setExclusive(True)
         if orientation:
             self.orient = orientation
             for a in self.orient_menu.actions():

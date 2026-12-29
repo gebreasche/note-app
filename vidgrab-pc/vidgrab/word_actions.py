@@ -455,6 +455,8 @@ class Actions:
                     if shade:
                         refs["shade"] = shade
                 self._refs(f)
+        elif name == "Page Setup":
+            self._page_setup_dialog(0)
         else:
             self.unhandled.emit("dialog", name)
 
