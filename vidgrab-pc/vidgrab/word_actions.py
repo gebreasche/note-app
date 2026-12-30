@@ -465,8 +465,73 @@ class Actions:
                 d.pop("bdr", None)
         self._refs(f)
 
+    def font_now(self):
+        s = self.state()
+        cf = QTextCursor(self.cur)
+        if cf.hasSelection():
+            cf.setPosition(cf.selectionStart() + 1)
+        f = cf.charFormat()
+        fx = (f.property(FX) or "") if f.hasProperty(FX) else ""
+        s["color"] = f.foreground().color().name() if f.foreground().style() != Qt.NoBrush else ""
+        s["smallcaps"] = f.fontCapitalization() == QFont.SmallCaps
+        s["allcaps"] = f.fontCapitalization() == QFont.AllUppercase
+        s["outline"], s["shadow"] = "outline" in fx.split(","), "shadow" in fx.split(",")
+        return s
+
+    def para_now(self):
+        first, left, right = self.indent_state()
+        _l, _r, before, after = self.para_spacing_state()
+        bf = self.cur.blockFormat()
+        line = bf.lineHeight() / 100 if bf.lineHeightType() == QTextBlockFormat.LineHeightTypes.ProportionalHeight.value and bf.lineHeight() else 1.0
+        return {"align": self.state()["align"], "first": first, "left": left, "right": right, "before": before, "after": after, "line": line}
+
+    def _font_dialog(self):
+        from .word_dialogs import FontDialog
+        d = FontDialog(self.window(), self.font_now())
+        if not d.exec():
+            return
+        v, now = d.values(), self.font_now()
+        self.cmd_font(v["font"])
+        self.cmd_size(v["size"])
+        self.cmd_bold(v["bold"])
+        self.cmd_italic(v["italic"])
+        self.cmd_underline(v["underline"])
+        self.cmd_strike(v["strike"])
+        self.cmd_superscript(v["superscript"])
+        self.cmd_subscript(v["subscript"] and not v["superscript"])
+        self.cmd_fontcolor(v["color"])
+        for k in ("smallcaps", "allcaps", "outline", "shadow"):
+            have = self.font_now()[k]
+            if v[k] != have:
+                if k in ("smallcaps", "allcaps") and v[k] and self.font_now()["smallcaps" if k == "allcaps" else "allcaps"]:
+                    self.cmd_effect("smallcaps" if k == "allcaps" else "allcaps")      # only one capitals style at a time
+                self.cmd_effect(k)
+
+    def _paragraph_dialog(self):
+        from .word_dialogs import ParagraphDialog
+        d = ParagraphDialog(self.window(), self.para_now())
+        if not d.exec():
+            return
+        v = d.values()
+        from .word_frame import CM_PX
+
+        def f(bf):
+            bf.setAlignment({"left": Qt.AlignLeft, "center": Qt.AlignHCenter, "right": Qt.AlignRight, "justify": Qt.AlignJustify}[v["align"]])
+            bf.setLeftMargin(max(v["left"], -v["first"]) * CM_PX)
+            bf.setRightMargin(v["right"] * CM_PX)
+            bf.setTextIndent(v["first"] * CM_PX)
+            bf.setTopMargin(v["before"] * 96 / 72)
+            bf.setBottomMargin(v["after"] * 96 / 72)
+            bf.setLineHeight(v["line"] * 100, QTextBlockFormat.LineHeightTypes.ProportionalHeight.value)
+            bf.setProperty(SPACED, True)
+        self._paras(f)
+
     def cmd_dialog(self, name):
-        if name == "Borders and Shading":
+        if name == "Font":
+            self._font_dialog()
+        elif name == "Paragraph":
+            self._paragraph_dialog()
+        elif name == "Borders and Shading":
             from .word_borders import BordersDialog
             d = BordersDialog(self.window(), ref_fmt_of(self.cur.blockFormat()))
             if d.exec():
