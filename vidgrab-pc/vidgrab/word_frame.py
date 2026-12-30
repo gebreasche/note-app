@@ -813,9 +813,6 @@ class WordEditorPage(QWidget):
         self.nav_pane = QFrame()                      # the left "Navigation" pane, switched on from View
         self.nav_pane.setFixedWidth(250)
         self.nav_pane.setStyleSheet(f"QFrame{{background:{C['ribbon']};}} QLabel{{background:transparent;color:{C['text']};font-weight:700;}}")
-        nl = QVBoxLayout(self.nav_pane)
-        nl.addWidget(QLabel("Navigation"))
-        nl.addStretch(1)
         self.nav_pane.setVisible(False)
         g.addWidget(self.nav_pane, 0, 0, 3, 1)
         self.hruler = Ruler(True)
@@ -844,6 +841,12 @@ class WordEditorPage(QWidget):
         from .word_review_pane import ReviewPane
         self.review_pane = ReviewPane(self.canvas)
         g.addWidget(self.review_pane, 0, 3, 3, 1)
+        from .word_navpane import NavPane
+        old = self.nav_pane
+        self.nav_pane = NavPane(self.canvas)
+        self.nav_pane.setVisible(False)
+        g.replaceWidget(old, self.nav_pane)
+        old.deleteLater()
         self.canvas.pane_requested.connect(self.show_review_pane)
         self.canvas.review_state.connect(self._review_state)
         self.canvas.tracking_off.connect(lambda: self.review.set_tracking(False))

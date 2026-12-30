@@ -229,12 +229,29 @@ class DesignActions:
             self.doc.setModified(True)
             self.update()
 
+    def cmd_gridlines(self, on=True):
+        self.show_grid = bool(on)
+        self.update()
+
     # ---------------------------------------------------------------- drawing (called from draw_text)
     def draw_page_art(self, p, x, y, z, bare):
         e = self.meta.get("page_extra", {})
         w, h = self.page_px_at(z)
         if e.get("bg") and not bare:
             p.fillRect(QRectF(x, y, w, h), QColor(e["bg"]))
+        if getattr(self, "show_grid", False) and not bare:
+            p.save()
+            p.setPen(QPen(QColor(150, 160, 155, 70), 1))
+            step = 0.5 * 96 * z                      # a line every half inch
+            k = 1
+            while k * step < w:
+                p.drawLine(QPointF(x + k * step, y), QPointF(x + k * step, y + h))
+                k += 1
+            k = 1
+            while k * step < h:
+                p.drawLine(QPointF(x, y + k * step), QPointF(x + w, y + k * step))
+                k += 1
+            p.restore()
         wm = e.get("wm")
         if wm:
             text, mode = wm
