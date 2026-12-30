@@ -50,6 +50,9 @@ class MailingsActions:
         tab.set_fields(m["fields"])
         tab.set_recipients_connected(bool(m["fields"]), labels=m["type"] == "labels")
         tab.set_record(m["rec"] + 1, max(1, len(self._records())))
+        pdf = getattr(self._page(), "pdf_tab", None)
+        if pdf is not None:
+            pdf.set_merge_ready(bool(m["fields"]))
 
     def _records(self):
         m = self._mm()
@@ -341,11 +344,11 @@ class MailingsActions:
         return out
 
     # ---------------------------------------------------------------- finish
-    def merged_model(self):
+    def merged_model(self, only=None):
         """The whole merge as one Doc: one copy of the document (or one label) per recipient."""
         m = self._mm()
         model = self.to_model(self.meta.get("title", ""))
-        recs = self._records()
+        recs = self._records() if only is None else [self._records()[only]]
 
         def fill(blocks, rec):
             out = []
