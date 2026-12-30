@@ -21,7 +21,7 @@ class _Geo:
         return self.c.text_width()
 
     def page_of(self, y):
-        return max(0, bisect.bisect_right(self.c.starts(), y) - 1)
+        return max(0, bisect.bisect_right(self.c.starts(), y) - 1) // self.c.ncols()
 
 
 class ReferencesActions:
@@ -54,21 +54,21 @@ class ReferencesActions:
             out[pos] = self._note_doc(k, text).size().height()
         return out
 
-    def _draw_footnotes(self, p, i, x, y, z):
+    def _draw_footnotes(self, p, k, col, x, y, z):
         from PySide6.QtCore import QRectF
         from PySide6.QtGui import QColor, QPen
         from .word_canvas import NOTE_GAP
         marks = er.note_marks(self.doc, False)
         if not marks:
             return
-        lo, hi = self.page_range(i)
+        lo, hi = self.seg_range(k)
         lay = self.doc.documentLayout()
         mine = []
         for k, (pos, _n, text) in enumerate(marks, 1):
             blk = self.doc.findBlock(pos)
             ln = blk.layout().lineForTextPosition(pos - blk.position())
             top = lay.blockBoundingRect(blk).top() + (ln.y() if ln.isValid() else 0.0)
-            if lo <= top < hi or (i == len(self.starts()) - 1 and top >= lo):
+            if lo <= top < hi or (k == len(self.starts()) - 1 and top >= lo):
                 mine.append(self._note_doc(k, text))
         if not mine:
             return
@@ -79,8 +79,9 @@ class ReferencesActions:
         top = ph - b * CM_PX - total
         p.save()
         p.setPen(QPen(QColor("#555555"), max(1.0, z)))
-        p.drawLine(int(x + l * CM_PX * z), int(y + (top - NOTE_GAP / 2) * z), int(x + (l * CM_PX + self.text_width() / 3) * z), int(y + (top - NOTE_GAP / 2) * z))
-        p.translate(x + l * CM_PX * z, y + top * z)
+        cx = l * CM_PX + col * (self.text_width() + self.col_gap())
+        p.drawLine(int(x + cx * z), int(y + (top - NOTE_GAP / 2) * z), int(x + (cx + self.text_width() / 3) * z), int(y + (top - NOTE_GAP / 2) * z))
+        p.translate(x + cx * z, y + top * z)
         p.scale(z, z)
         for d in mine:
             d.drawContents(p)
@@ -281,7 +282,7 @@ class ReferencesActions:
         blk = self.doc.findBlock(pos)
         ln = blk.layout().lineForTextPosition(max(0, pos - blk.position()))
         y = self.doc.documentLayout().blockBoundingRect(blk).top() + (ln.y() if ln.isValid() else 0.0)
-        return max(0, bisect.bisect_right(self.starts(), y) - 1) + 1
+        return (max(0, bisect.bisect_right(self.starts(), y) - 1)) // self.ncols() + 1
 
     def _mark(self, value):
         """Put an index / authorities mark on the selected text (or the word at the cursor)."""

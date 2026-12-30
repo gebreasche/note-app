@@ -60,7 +60,9 @@ def test_breaks_and_unbuilt_ones(app):
     p.command.emit("break", "page")
     assert len(c.starts()) == 2
     p.command.emit("columns", "two")
-    assert "isn't available yet" in p._flash.text()
+    assert c.ncols() == 2
+    p.command.emit("columns", "left")                 # unequal columns are not built
+    assert c.ncols() == 2
     p.command.emit("break", "column")
     assert "Column break" in p._flash.text()
 

@@ -129,6 +129,39 @@ class LayoutActions:
         self.set_indent("right", float(cm))
         self.indent_done()
 
+    def cmd_columns(self, v):
+        n = {"one": 1, "two": 2, "three": 3}.get(v)
+        if n is None:
+            self.notice.emit("Columns of different widths (Left, Right) are not available yet.")
+            return
+        self.set_columns(n, self.meta.get("page_extra", {}).get("colgap", 36.0), self.meta.get("page_extra", {}).get("colline", False))
+
+    def cmd_columns_more(self, _v=None):
+        from PySide6.QtWidgets import QCheckBox, QDialog, QDialogButtonBox, QDoubleSpinBox, QFormLayout, QSpinBox
+        e = self.meta.get("page_extra", {})
+        d = QDialog(self.window())
+        d.setWindowTitle("Columns")
+        f = QFormLayout(d)
+        n = QSpinBox()
+        n.setRange(1, 4)
+        n.setValue(self.ncols())
+        gap = QDoubleSpinBox()
+        gap.setRange(0.2, 5.0)
+        gap.setSingleStep(0.1)
+        gap.setSuffix(" cm")
+        gap.setValue(float(e.get("colgap", 36.0)) / 72 * 2.54)
+        line = QCheckBox("Line between")
+        line.setChecked(bool(e.get("colline")))
+        f.addRow("Number of columns", n)
+        f.addRow("Spacing", gap)
+        f.addRow(line)
+        box = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        box.accepted.connect(d.accept)
+        box.rejected.connect(d.reject)
+        f.addRow(box)
+        if d.exec():
+            self.set_columns(n.value(), gap.value() / 2.54 * 72, line.isChecked())
+
     def cmd_break(self, kind):
         if kind in ("page", "next"):
             self.cmd_page_break()

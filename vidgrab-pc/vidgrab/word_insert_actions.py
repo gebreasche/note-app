@@ -398,7 +398,7 @@ class InsertActions:
         cache = getattr(self, "_hf_cache", None)
         if cache is None:
             cache = self._hf_cache = {}
-        key = (kind, page_no, self.pages, self.text_width())
+        key = (kind, page_no, self.pages, self.full_width())
         d = cache.get(key)
         if d is None:
             from .editor_bridge import doc_to_qt
@@ -419,7 +419,7 @@ class InsertActions:
             d.setDefaultFont(f)
             d.setDocumentMargin(0)
             from PySide6.QtCore import QSizeF
-            d.setPageSize(QSizeF(self.text_width(), -1))
+            d.setPageSize(QSizeF(self.full_width(), -1))
             if len(cache) > 200:
                 cache.clear()
             cache[key] = d

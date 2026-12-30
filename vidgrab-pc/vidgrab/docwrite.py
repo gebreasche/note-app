@@ -568,7 +568,7 @@ def _sectpr(page, cols, gap, new_page, first, doc_page, hdr_refs):
             f'<w:{s} w:val="single" w:sz="{sz}" w:space="24" w:color="{col}"/>' for s in ("top", "left", "bottom", "right")) + "</w:pgBorders>"
     if len(cols) > 1:
         equal = max(cols) - min(cols) < 2
-        x += f'<w:cols w:num="{len(cols)}" w:space="{int(gap * 20)}"' + (' w:equalWidth="1"/>' if equal else ' w:equalWidth="0">' + "".join(
+        x += f'<w:cols w:num="{len(cols)}" w:space="{int(gap * 20)}"' + (' w:sep="1"' if pg.get("colline") else "") + (' w:equalWidth="1"/>' if equal else ' w:equalWidth="0">' + "".join(
             f'<w:col w:w="{int(w * 20)}"' + (f' w:space="{int(gap * 20)}"' if i < len(cols) - 1 else "") + "/>" for i, w in enumerate(cols)) + "</w:cols>")
     if first and pg.get("first_blank"):
         x += "<w:titlePg/>"
@@ -624,7 +624,10 @@ def write_docx(doc, out, progress=None):
         sect = _sectpr(last.page, last.cols, last.gap, last.new_page, len(specs) == 1, pg, hdr_refs)
         items = [t for t in items if not t.startswith("\x00")]
     else:
-        sect = _sectpr({}, [], 0, True, True, pg, hdr_refs)
+        n = int(pg.get("cols") or 1)
+        gap = float(pg.get("colgap") or 36.0)
+        full = float(pg.get("w") or 595.3) - float(pg.get("ml") or 72) - float(pg.get("mr") or 72)
+        sect = _sectpr({}, [max(10.0, (full - gap * (n - 1)) / n)] * n if n > 1 else [], gap, True, True, pg, hdr_refs)
     # footnotes and endnotes: their own parts, with the separators Word expects
     note_parts = []
     for kind, lst in (("footnote", b.foots), ("endnote", b.ends)):

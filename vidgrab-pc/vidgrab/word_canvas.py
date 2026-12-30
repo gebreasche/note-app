@@ -62,7 +62,7 @@ NOTE_GAP = 14.0                                   # room for the short line abov
 NOTE_PT = 10.0
 
 
-def page_starts(doc, content_h, notes=None):
+def page_starts(doc, content_h, notes=None, cols=1):
     """Heights (in the text column) where page 2, 3, … begin. Lines and table rows are kept whole; a page break starts a new page."""
     layout = doc.documentLayout()
     layout.documentSize()
@@ -107,6 +107,8 @@ def page_starts(doc, content_h, notes=None):
     for top, bottom, before, after, nh in items:
         add = nh + (NOTE_GAP if nh and not reserve else 0.0)
         if top > start and (pending or before or bottom - start + reserve + add > content_h + 0.5):
+            if (pending or before) and cols > 1:           # a page break leaves the other columns of this page empty
+                breaks.extend([top] * ((-(len(breaks) + 1)) % cols))
             breaks.append(top)
             start, reserve = top, 0.0
             add = nh + (NOTE_GAP if nh else 0.0)
@@ -166,9 +168,33 @@ class DocCanvas(PdfActions, MailingsActions, ReferencesActions, DesignActions, R
         self._fit()
 
     # ---------------------------------------------------------------- geometry
-    def text_width(self):
+    def ncols(self):
+        return max(1, int(self.meta.get("page_extra", {}).get("cols", 1))) if hasattr(self, "meta") else 1
+
+    def col_gap(self):
+        return float(self.meta.get("page_extra", {}).get("colgap", 36.0)) * PX_PER_PT if hasattr(self, "meta") else 0.0
+
+    def full_width(self):
         l, r, _t, _b = self.margins_cm
         return max(60.0, (self.size_cm[0] - l - r) * CM_PX)
+
+    def text_width(self):
+        """The width text wraps at: the whole column of text, or one column of several."""
+        n = self.ncols()
+        if n == 1:
+            return self.full_width()
+        return max(30.0, (self.full_width() - (n - 1) * self.col_gap()) / n)
+
+    def set_columns(self, n, gap_pt=36.0, line=False):
+        e = self.meta.setdefault("page_extra", {})
+        if n <= 1:
+            for k in ("cols", "colgap", "colline"):
+                e.pop(k, None)
+        else:
+            e["cols"], e["colgap"], e["colline"] = int(n), float(gap_pt), bool(line)
+        self.doc.setModified(True)
+        self._fit()
+        self.update()
 
     def content_height(self):
         _l, _r, t, b = self.margins_cm
@@ -188,43 +214,61 @@ class DocCanvas(PdfActions, MailingsActions, ReferencesActions, DesignActions, R
         if abs(self.doc.pageSize().width() - self.text_width()) > 0.01:
             self.doc.setPageSize(QSizeF(self.text_width(), -1))
         self._dirty = True
-        self.pages = len(self.starts()) 
+        self.pages = self.npages()
         super()._fit()
 
     def starts(self):
         """Where each page begins in the text column (always at least [0])."""
         if self._dirty:
-            self._starts = [0.0] + page_starts(self.doc, self.content_height(), self.note_heights())
+            self._starts = [0.0] + page_starts(self.doc, self.content_height(), self.note_heights(), self.ncols())
             self._dirty = False
         return self._starts
 
-    def page_range(self, i):
+    def npages(self):
+        n = self.ncols()
+        return max(1, -(-len(self.starts()) // n))
+
+    def seg_range(self, k):
+        """Where column k (counting every column of every page) starts and ends in the text."""
         s = self.starts()
-        end = s[i + 1] if i + 1 < len(s) else max(self.doc.size().height(), s[i] + 1)
-        return s[i], end
+        k = max(0, min(k, len(s) - 1))
+        end = s[k + 1] if k + 1 < len(s) else max(self.doc.size().height(), s[k] + 1)
+        return s[k], end
+
+    def page_range(self, i):
+        n = self.ncols()
+        first = min(i * n, len(self.starts()) - 1)
+        last = min(i * n + n - 1, len(self.starts()) - 1)
+        return self.seg_range(first)[0], self.seg_range(last)[1]
 
     def to_view(self, x, y):
         """A point in the text column -> widget coordinates."""
         s = self.starts()
         k = max(0, bisect.bisect_right(s, y) - 1)
+        n = self.ncols()
         l, _r, t, _b = self.margins_cm
         z = self.zoom
-        return QPointF(self.page_left() + (l * CM_PX + x) * z, self.page_top(k) + (t * CM_PX + y - s[k]) * z)
+        off = (k % n) * (self.text_width() + self.col_gap())
+        return QPointF(self.page_left() + (l * CM_PX + off + x) * z, self.page_top(k // n) + (t * CM_PX + y - s[k]) * z)
 
     def to_doc(self, pt):
         """Widget coordinates -> a point in the text column (clicks in the margins or between pages are pulled to the nearest line)."""
         s = self.starts()
         z = self.zoom
         _w, h = self.page_px()
-        k = 0
-        for i in range(len(s)):
+        n = self.ncols()
+        pg = 0
+        for i in range(self.npages()):
             if pt.y() >= self.page_top(i) - 1:
-                k = i
+                pg = i
         l, _r, t, _b = self.margins_cm
-        lo, hi = self.page_range(k)
-        y = (pt.y() - self.page_top(k)) / z - t * CM_PX + s[k]
+        xrel = (pt.x() - self.page_left()) / z - l * CM_PX
+        col = 0 if n == 1 else max(0, min(n - 1, int(xrel // (self.text_width() + self.col_gap()))))
+        k = min(pg * n + col, len(s) - 1)
+        lo, hi = self.seg_range(k)
+        y = (pt.y() - self.page_top(pg)) / z - t * CM_PX + s[k]
         y = max(lo, min(hi - 0.01, y))
-        return QPointF((pt.x() - self.page_left()) / z - l * CM_PX, y)
+        return QPointF(xrel - col * (self.text_width() + self.col_gap()), y)
 
     def pos_at(self, pt):
         p = self.to_doc(pt)
@@ -307,9 +351,29 @@ class DocCanvas(PdfActions, MailingsActions, ReferencesActions, DesignActions, R
 
     def draw_text(self, p, i, x, y, z, bare=False):
         """Draws the text of page i with the sheet's top-left corner at (x, y); `bare` leaves out the cursor and selection (printing)."""
-        lo, hi = self.page_range(i)
         l, r, t, _b = self.margins_cm
         self.draw_page_art(p, x, y, z, bare)
+        n = self.ncols()
+        for c in range(n):
+            k = i * n + c
+            if k >= len(self.starts()):
+                break
+            self._draw_column(p, k, c, x, y, z, bare)
+        if n > 1 and self.meta.get("page_extra", {}).get("colline"):
+            lo, hi = self.page_range(i)
+            tw, gap = self.text_width(), self.col_gap()
+            p.save()
+            p.setPen(QPen(QColor("#777777"), max(1.0, z)))
+            for c in range(1, n):
+                gx = x + (l * CM_PX + c * (tw + gap) - gap / 2) * z
+                p.drawLine(QPointF(gx, y + t * CM_PX * z), QPointF(gx, y + (t * CM_PX + self.content_height()) * z))
+            p.restore()
+        self._draw_header_footer(p, i, x, y, z)
+
+    def _draw_column(self, p, k, col, x, y, z, bare):
+        lo, hi = self.seg_range(k)
+        l, r, t, _b = self.margins_cm
+        off = col * (self.text_width() + self.col_gap())
         lay = self.doc.documentLayout()
         ctx = QAbstractTextDocumentLayout.PaintContext()
         pal = QPalette()
@@ -317,7 +381,10 @@ class DocCanvas(PdfActions, MailingsActions, ReferencesActions, DesignActions, R
         pal.setColor(QPalette.Highlight, QColor("#b7e4cf"))
         pal.setColor(QPalette.HighlightedText, QColor("#000000"))
         ctx.palette = pal
-        ctx.clip = QRectF(-l * CM_PX, lo, self.text_width() + (l + r) * CM_PX, hi - lo)
+        if self.ncols() == 1:
+            ctx.clip = QRectF(-l * CM_PX, lo, self.text_width() + (l + r) * CM_PX, hi - lo)
+        else:
+            ctx.clip = QRectF(-self.col_gap() / 2, lo, self.text_width() + self.col_gap(), hi - lo)
         ctx.cursorPosition = -1
         if not bare:
             if self.cur.hasSelection():
@@ -328,7 +395,7 @@ class DocCanvas(PdfActions, MailingsActions, ReferencesActions, DesignActions, R
             elif self.hasFocus() and self._blink:
                 ctx.cursorPosition = self.cur.position()
         p.save()
-        p.translate(x + l * CM_PX * z, y + t * CM_PX * z)
+        p.translate(x + (l * CM_PX + off) * z, y + t * CM_PX * z)
         p.scale(z, z)
         p.translate(0, -lo)
         p.setClipRect(ctx.clip)
@@ -357,8 +424,7 @@ class DocCanvas(PdfActions, MailingsActions, ReferencesActions, DesignActions, R
                 elif k == "r":
                     p.drawLine(QPointF(x1 + gap, top), QPointF(x1 + gap, bot))
         p.restore()
-        self._draw_header_footer(p, i, x, y, z)
-        self._draw_footnotes(p, i, x, y, z)
+        self._draw_footnotes(p, k, col, x, y, z)
 
     def _draw_header_footer(self, p, i, x, y, z):
         l = self.margins_cm[0] * CM_PX
@@ -726,7 +792,7 @@ class DocCanvas(PdfActions, MailingsActions, ReferencesActions, DesignActions, R
         self.spell_code = rv_lang(model.lang)
         self.meta = {"title": model.title, "author": model.author, "lang": model.lang, "header": list(model.header or []),
                      "footer": list(model.footer or []), "sources": [dict(s) for s in (model.sources or [])],
-                     "page_extra": {k: pg[k] for k in ("hdr", "ftr", "first_blank", "font", "size", "pgbdr", "pgbdr_w", "bg", "wm") if k in pg}}
+                     "page_extra": {k: pg[k] for k in ("hdr", "ftr", "first_blank", "font", "size", "pgbdr", "pgbdr_w", "bg", "wm", "cols", "colgap", "colline") if k in pg}}
         self._reset_doc()
         if pg.get("w") and pg.get("h"):
             self.size_cm = (pg["w"] / 72 * 2.54, pg["h"] / 72 * 2.54)

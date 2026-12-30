@@ -87,7 +87,7 @@ class NavPane(QFrame):
     def _pages(self):
         c = self.canvas
         lay = c.doc.documentLayout()
-        for i, top in enumerate(c.starts()):
+        for i, top in enumerate(c.starts()[::c.ncols()]):
             pos = lay.hitTest(__import__("PySide6.QtCore", fromlist=["QPointF"]).QPointF(2, top + 1), Qt.FuzzyHit)
             blk = c.doc.findBlock(max(0, pos))
             self._add(f"Page {i + 1}   {blk.text().strip()[:28]}", max(0, pos))

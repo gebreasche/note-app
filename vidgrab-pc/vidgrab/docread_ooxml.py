@@ -692,6 +692,20 @@ def _page_and_headers(rd, body, z):
             page[key] = abs(v)
     if sp.find(W + "titlePg") is not None:
         page["first_blank"] = True
+    cs = sp.find(W + "cols")
+    if cs is not None:
+        try:
+            n = int(cs.get(W + "num") or 1)
+        except ValueError:
+            n = 1
+        if 1 < n <= 4:
+            page["cols"] = n
+            try:
+                page["colgap"] = int(cs.get(W + "space") or 720) / 20
+            except ValueError:
+                page["colgap"] = 36.0
+            if cs.get(W + "sep") in ("1", "true", "on"):
+                page["colline"] = True
     pb = sp.find(W + "pgBorders")
     if pb is not None and pb.find(W + "top") is not None:
         t = pb.find(W + "top")
