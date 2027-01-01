@@ -94,6 +94,7 @@ class _Docx:
         self.simple = ""                       # the instruction of the fldSimple being read
         self.cite = ""
         self.xe = ""
+        self.cc = ""
         self.rev = ""
         self.bms = []                          # bookmark events of the paragraph being read: [name, start chars, end chars]
         self.toc_end = False
@@ -278,7 +279,7 @@ class _Docx:
                     if text:
                         t = clean("".join(text))
                         self.chars += len(t)
-                        runs.append(Run(t, link=link, note=self._note(), field=self.cur_field(), cite=self.cite, xe=self.xe, rev=self.rev, **st))
+                        runs.append(Run(t, link=link, note=self._note(), field=self.cur_field(), cite=self.cite, xe=self.xe, cc=self.cc, rev=self.rev, **st))
                         text.clear()
 
                 for x in ch:
@@ -354,13 +355,15 @@ class _Docx:
             elif t == W + "sdt":
                 tag = ch.find(f"{W}sdtPr/{W}tag")
                 val = (tag.get(W + "val") or "") if tag is not None else ""
-                prev, prev_xe = self.cite, self.xe
+                prev, prev_xe, prev_cc = self.cite, self.xe, self.cc
                 if val.startswith("vgcite:"):
                     self.cite = val[7:]
                 elif val.startswith("vgxe:"):
                     self.xe = val[5:]
+                elif val.startswith("vgcc:"):
+                    self.cc = val[5:]
                 self.inline(ch, runs, blocks, link)
-                self.cite, self.xe = prev, prev_xe
+                self.cite, self.xe, self.cc = prev, prev_xe, prev_cc
             elif t in (W + "ins", W + "del") and KEEP_REVISIONS:
                 prev, self.rev = self.rev, f"{'ins' if t == W + 'ins' else 'del'}|{ch.get(W + 'author') or ''}|{ch.get(W + 'date') or ''}"
                 self.inline(ch, runs, blocks, link)

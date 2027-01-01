@@ -212,9 +212,11 @@ class _DocxBuilder:
             elif r.link.startswith("#") and len(r.link) > 1:
                 x = f'<w:hyperlink w:anchor="{xesc(r.link[1:])}" w:history="1">{x}</w:hyperlink>'
             if r.cite:
-                x = f'<w:sdt><w:sdtPr><w:tag w:val="vgcite:{xesc(r.cite)}"/></w:sdtPr><w:sdtContent>{x}</w:sdtContent></w:sdt>'
+                x = f'<w:sdt><w:sdtPr><w:tag w:val="vgcite:{xesc(r.cite, {chr(34): "&quot;"})}"/></w:sdtPr><w:sdtContent>{x}</w:sdtContent></w:sdt>'
+            if r.cc:
+                x = f'<w:sdt><w:sdtPr><w:tag w:val="vgcc:{xesc(r.cc, {chr(34): "&quot;"})}"/></w:sdtPr><w:sdtContent>{x}</w:sdtContent></w:sdt>'
             if r.xe:
-                x = f'<w:sdt><w:sdtPr><w:tag w:val="vgxe:{xesc(r.xe)}"/></w:sdtPr><w:sdtContent>{x}</w:sdtContent></w:sdt>'
+                x = f'<w:sdt><w:sdtPr><w:tag w:val="vgxe:{xesc(r.xe, {chr(34): "&quot;"})}"/></w:sdtPr><w:sdtContent>{x}</w:sdtContent></w:sdt>'
             out += x
         if open_note:
             out += self._close_comment(cid)

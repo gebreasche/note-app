@@ -24,6 +24,7 @@ def test_controls_work_as_commands(app):
     assert ("legacy_field", "check") in got
     activex = [a for a in m.actions() if a.text() == "Command Button"][0]
     assert not activex.isEnabled()
+    p.canvas.clear()                      # the clicks above put real controls in the document; start from an empty one
     D.w["design_mode"].click()
     assert ("design_mode", True) in got
     assert not D.w["control_properties"].isEnabled() and not D.w["control_group"].isEnabled()

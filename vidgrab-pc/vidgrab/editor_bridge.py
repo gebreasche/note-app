@@ -20,6 +20,7 @@ FOOT = QTextFormat.UserProperty + 10         # char properties of a footnote/end
 FEND = QTextFormat.UserProperty + 11         # ... whether it is an endnote,
 FIELD = QTextFormat.UserProperty + 12        # a field ("SEQ Figure", "REF name \\h", "PAGEREF name \\h"),
 CITE = QTextFormat.UserProperty + 13         # and the source a citation refers to
+CC = QTextFormat.UserProperty + 43             # char property: a content control
 XE = QTextFormat.UserProperty + 42             # char property: an index / authorities mark
 FX = QTextFormat.UserProperty + 41             # char property: text effects ("outline,shadow")
 REFFMT = QTextFormat.UserProperty + 14       # block property: JSON of the reference keys of Para.fmt (bm, cap, toc, tof, bib, ...)
@@ -120,6 +121,8 @@ class _To:
             f.setProperty(CITE, r.cite)
         if r.xe:
             f.setProperty(XE, r.xe)
+        if r.cc:
+            f.setProperty(CC, r.cc)
         if r.font and not code:
             f.setFontFamilies([r.font])
         if r.size and not heading:
@@ -563,7 +566,7 @@ def _run(cf, text, heading, kind):
             link=cf.anchorHref() if anchor else "", color=color, size=round(size, 1), font=font, hl=hl,
             note=cf.property(COMMENT) if cf.hasProperty(COMMENT) else "", caps=cap,
             foot=cf.property(FOOT) if cf.hasProperty(FOOT) else "", fx=fx or "", fend=bool(cf.property(FEND)) if cf.hasProperty(FEND) else False,
-            field=cf.property(FIELD) if cf.hasProperty(FIELD) else "", cite=cf.property(CITE) if cf.hasProperty(CITE) else "", xe=cf.property(XE) if cf.hasProperty(XE) else "")
+            field=cf.property(FIELD) if cf.hasProperty(FIELD) else "", cite=cf.property(CITE) if cf.hasProperty(CITE) else "", xe=cf.property(XE) if cf.hasProperty(XE) else "", cc=cf.property(CC) if cf.hasProperty(CC) else "")
     if cf.hasProperty(REV) and cf.property(REV):
         r.rev = cf.property(REV)
         try:

@@ -21,6 +21,7 @@ from .word_review_actions import ReviewActions
 from .word_references_actions import ReferencesActions
 from .word_mailings_actions import MailingsActions
 from .word_pdf_actions import PdfActions
+from .word_developer_actions import DeveloperActions
 from .word_design_actions import DesignActions
 from .word_frame import C, CM_PX, PageCanvas
 
@@ -117,7 +118,7 @@ def page_starts(doc, content_h, notes=None, cols=1):
     return breaks
 
 
-class DocCanvas(PdfActions, MailingsActions, ReferencesActions, DesignActions, ReviewActions, LayoutActions, InsertActions, Actions, PageCanvas):
+class DocCanvas(DeveloperActions, PdfActions, MailingsActions, ReferencesActions, DesignActions, ReviewActions, LayoutActions, InsertActions, Actions, PageCanvas):
     """PageCanvas with real text on it."""
     format_changed = Signal()                    # the cursor moved or the formatting under it changed
     text_changed = Signal()                      # the text itself changed
@@ -405,6 +406,8 @@ class DocCanvas(PdfActions, MailingsActions, ReferencesActions, DesignActions, R
             if shade and bot >= lo and top <= hi:
                 p.fillRect(QRectF(lm, top, tw - rm - lm, bot - top), QColor(shade))
         self._shadow_pass(p, lo, hi)
+        for rc in self.cc_boxes(lo, hi):
+            p.fillRect(rc.adjusted(-1, 0, 1, 0), QColor(120, 170, 150, 45 if not getattr(self, "design_mode", False) else 90))
         lay.draw(p, ctx)
         for top, bot, lm, rm, bdr, shade in deco:
             if not bdr or bot < lo or top > hi:
@@ -519,6 +522,8 @@ class DocCanvas(PdfActions, MailingsActions, ReferencesActions, DesignActions, R
         self.setFocus()
         pos = self.pos_at(e.position())
         if pos < 0:
+            return
+        if not (e.modifiers() & Qt.ShiftModifier) and not getattr(self, "design_mode", False) and self.click_control(pos, e.globalPosition().toPoint()):
             return
         import time
         now = time.monotonic()

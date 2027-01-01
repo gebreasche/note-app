@@ -903,6 +903,7 @@ class WordEditorPage(QWidget):
         h.set_align(s["align"])
         h.show_style(s["style"])
         self.hruler.set_indents(self.canvas.indent_state(), self.canvas.tab_state())
+        self.developer.set_control_selected(self.canvas.cc_at(self.canvas.cur.position()) is not None)
         left, right, before, after = self.canvas.para_spacing_state()
         self.layout_tab.set_paragraph(left, right, before, after)
 
