@@ -229,6 +229,10 @@ class DesignActions:
             self.doc.setModified(True)
             self.update()
 
+    def draw_paper_page(self, p, x, y, z):
+        w, h = self.page_px_at(z)
+        self.draw_paper(p, w, h, x, y, z)
+
     def cmd_gridlines(self, on=True):
         self.show_grid = bool(on)
         self.update()

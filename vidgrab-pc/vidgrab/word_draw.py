@@ -303,7 +303,7 @@ class Draw(Builder):
         m.addMenu(lines)
         m.addMenu(grid)
         m.addSeparator()
-        m.addAction("Page Color…", lambda: self.cmd("page_color"))
+        m.addAction("Page Color…", lambda: self.cmd("page_color_more"))
         m.addAction("Fill Effects…", lambda: self.cmd("fill_effects"))
         g.body.addWidget(self.tall("format_background", "Format Background — lined or grid paper and page colour", "bgformat",
                                    "Format Background", 112, m))

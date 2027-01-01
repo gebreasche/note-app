@@ -39,7 +39,9 @@ def test_pen_panel_colour_thickness_effect(app):
     assert slot.effect is None
 
 
-def test_add_pen_eraser_and_buttons(app):
+def test_add_pen_eraser_and_buttons(app, monkeypatch):
+    from PySide6.QtWidgets import QColorDialog
+    monkeypatch.setattr(QColorDialog, "getColor", lambda *a, **k: a[0].__class__())
     p, got = make(app)
     d = p.draw
     [a for a in d.w["add_pen"].menu().actions() if a.text() == "Add Pencil"][0].trigger()
@@ -52,7 +54,7 @@ def test_add_pen_eraser_and_buttons(app):
     d.w["ink_to_shape"].click()
     assert ("ruler", True) in got and ("ink_to_shape", True) in got and ("ink_replay", None) in got
     [a for a in d.w["format_background"].menu().actions() if a.text() == "Page Color…"][0].trigger()
-    assert ("page_color", None) in got
+    assert ("page_color_more", None) in got
     sub = [a for a in d.w["format_background"].menu().actions() if a.text() == "Rule Lines"][0].menu()
     [a for a in sub.actions() if a.text() == "College"][0].trigger()
     assert ("page_lines", "college") in got

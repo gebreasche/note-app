@@ -832,6 +832,13 @@ def read_docx(path):
     bg = root.find(W + "background")
     if bg is not None and re.fullmatch(r"[0-9a-fA-F]{6}", bg.get(W + "color") or ""):
         rd.doc.page = {**rd.doc.page, "bg": "#" + bg.get(W + "color").lower()}
+    if "customXml/vidgrab-ink.json" in z.namelist():
+        try:
+            ink = json.loads(z.read("customXml/vidgrab-ink.json").decode("utf8"))
+            if isinstance(ink, list):
+                rd.doc.page = {**rd.doc.page, "ink": [s for s in ink if isinstance(s, dict) and isinstance(s.get("pts"), list) and s["pts"]]}
+        except (ValueError, UnicodeDecodeError):
+            pass
     if "customXml/vidgrab-sources.json" in z.namelist():
         try:
             data = json.loads(z.read("customXml/vidgrab-sources.json").decode("utf8"))

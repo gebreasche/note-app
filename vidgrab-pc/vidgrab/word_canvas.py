@@ -22,6 +22,7 @@ from .word_references_actions import ReferencesActions
 from .word_mailings_actions import MailingsActions
 from .word_pdf_actions import PdfActions
 from .word_developer_actions import DeveloperActions
+from .word_ink import InkActions
 from .word_design_actions import DesignActions
 from .word_frame import C, CM_PX, PageCanvas
 
@@ -118,7 +119,7 @@ def page_starts(doc, content_h, notes=None, cols=1):
     return breaks
 
 
-class DocCanvas(DeveloperActions, PdfActions, MailingsActions, ReferencesActions, DesignActions, ReviewActions, LayoutActions, InsertActions, Actions, PageCanvas):
+class DocCanvas(InkActions, DeveloperActions, PdfActions, MailingsActions, ReferencesActions, DesignActions, ReviewActions, LayoutActions, InsertActions, Actions, PageCanvas):
     """PageCanvas with real text on it."""
     format_changed = Signal()                    # the cursor moved or the formatting under it changed
     text_changed = Signal()                      # the text itself changed
@@ -164,6 +165,7 @@ class DocCanvas(DeveloperActions, PdfActions, MailingsActions, ReferencesActions
         self.doc.contentsChanged.connect(self._contents_changed)
         self._init_actions()
         self.geez_table, self._geez_prev = "", None
+        self._ink_init()
         self._init_review()
         self.doc.setModified(False)
         self._fit()
@@ -360,6 +362,9 @@ class DocCanvas(DeveloperActions, PdfActions, MailingsActions, ReferencesActions
             if k >= len(self.starts()):
                 break
             self._draw_column(p, k, c, x, y, z, bare)
+        if not bare:
+            self.draw_paper_page(p, x, y, z)
+        self.draw_ink(p, i, x, y, z)
         if n > 1 and self.meta.get("page_extra", {}).get("colline"):
             lo, hi = self.page_range(i)
             tw, gap = self.text_width(), self.col_gap()
@@ -520,6 +525,9 @@ class DocCanvas(DeveloperActions, PdfActions, MailingsActions, ReferencesActions
         if e.button() != Qt.LeftButton:
             return super().mousePressEvent(e)
         self.setFocus()
+        if self.ink_press(e):
+            e.accept()
+            return
         pos = self.pos_at(e.position())
         if pos < 0:
             return
@@ -553,6 +561,8 @@ class DocCanvas(DeveloperActions, PdfActions, MailingsActions, ReferencesActions
             self._moved()
 
     def mouseMoveEvent(self, e):
+        if (self._ink_cur is not None or self._ink_drag) and self.ink_move(e):
+            return
         if self._drag and e.buttons() & Qt.LeftButton:
             pos = self.pos_at(e.position())
             if pos >= 0:
@@ -562,6 +572,8 @@ class DocCanvas(DeveloperActions, PdfActions, MailingsActions, ReferencesActions
             super().mouseMoveEvent(e)
 
     def mouseReleaseEvent(self, e):
+        if (self._ink_cur is not None or self._ink_drag) and self.ink_release(e):
+            return
         self._drag = False
         self._after_select()
         super().mouseReleaseEvent(e)
@@ -573,6 +585,9 @@ class DocCanvas(DeveloperActions, PdfActions, MailingsActions, ReferencesActions
     def keyPressEvent(self, e):
         c, key, mods = self.cur, e.key(), e.modifiers()
         if self.geez_table and self.geez_key(e):
+            e.accept()
+            return
+        if key in (Qt.Key_Delete, Qt.Key_Backspace) and self.ink_sel and self.delete_selected_ink():
             e.accept()
             return
         ctrl, shift = bool(mods & Qt.ControlModifier), bool(mods & Qt.ShiftModifier)
@@ -797,7 +812,7 @@ class DocCanvas(DeveloperActions, PdfActions, MailingsActions, ReferencesActions
         self.spell_code = rv_lang(model.lang)
         self.meta = {"title": model.title, "author": model.author, "lang": model.lang, "header": list(model.header or []),
                      "footer": list(model.footer or []), "sources": [dict(s) for s in (model.sources or [])],
-                     "page_extra": {k: pg[k] for k in ("hdr", "ftr", "first_blank", "font", "size", "pgbdr", "pgbdr_w", "bg", "wm", "cols", "colgap", "colline") if k in pg}}
+                     "page_extra": {k: pg[k] for k in ("hdr", "ftr", "first_blank", "font", "size", "pgbdr", "pgbdr_w", "bg", "wm", "cols", "colgap", "colline", "ink", "lines", "grid") if k in pg}}
         self._reset_doc()
         if pg.get("w") and pg.get("h"):
             self.size_cm = (pg["w"] / 72 * 2.54, pg["h"] / 72 * 2.54)

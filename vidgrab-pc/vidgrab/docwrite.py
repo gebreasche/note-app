@@ -691,6 +691,8 @@ def write_docx(doc, out, progress=None):
                    + ('<w:displayBackgroundShape/>' if bgxml else "") + '<w:defaultTabStop w:val="720"/>'
                    + ('<w:footnotePr><w:footnote w:id="-1"/><w:footnote w:id="0"/></w:footnotePr>' if "footnote" in note_parts else "")
                    + ('<w:endnotePr><w:endnote w:id="-1"/><w:endnote w:id="0"/></w:endnotePr>' if "endnote" in note_parts else "") + '</w:settings>')
+        if (doc.page or {}).get("ink"):
+            z.writestr("customXml/vidgrab-ink.json", json.dumps(doc.page["ink"], ensure_ascii=False))
         if doc.sources:
             z.writestr("customXml/vidgrab-sources.json", json.dumps(doc.sources, ensure_ascii=False))
         if b.comments:
