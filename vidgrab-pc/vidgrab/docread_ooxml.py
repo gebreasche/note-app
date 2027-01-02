@@ -501,6 +501,17 @@ class _Docx:
         sd = ppr.find(W + "shd")
         if sd is not None and re.fullmatch(r"[0-9a-fA-F]{6}", (sd.get(W + "fill") or "")) and (sd.get(W + "val") or "clear") != "nil":
             f["shade"] = "#" + sd.get(W + "fill").lower()
+        tb = ppr.find(W + "tabs")
+        if tb is not None:
+            stops = []
+            for t in tb.findall(W + "tab"):
+                al = {"left": "left", "start": "left", "num": "left", "center": "center", "right": "right", "end": "right", "decimal": "decimal"}.get(t.get(W + "val") or "left")
+                pos = t.get(W + "pos")
+                if al and pos and re.fullmatch(r"-?\d+", pos) and int(pos) > 0:
+                    ld = {"dot": "dot", "hyphen": "hyphen", "underscore": "underscore", "heavy": "underscore", "middleDot": "dot"}.get(t.get(W + "leader") or "", "")
+                    stops.append((int(pos) / 20, al, ld))
+            if stops:
+                f["tabs"] = sorted(stops)
         sp = ppr.find(W + "spacing")
         num = lambda v: int(v) if v is not None and re.fullmatch(r"-?\d+", v) else None      # noqa: E731
         if sp is not None:
@@ -510,7 +521,9 @@ class _Docx:
             if a is not None:
                 f["after"] = a / 20
             if ln:
-                if sp.get(W + "lineRule") in ("exact", "atLeast"):
+                if sp.get(W + "lineRule") == "atLeast":
+                    f["atleast"] = ln / 20
+                elif sp.get(W + "lineRule") == "exact":
                     f["exact"] = ln / 20
                 else:
                     f["line"] = round(ln / 240, 2)

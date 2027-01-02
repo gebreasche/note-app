@@ -388,6 +388,8 @@ class _DocxBuilder:
                 sp += f' w:after="{int(round(f["after"] * 20))}"'
             if f.get("exact"):
                 sp += f' w:line="{int(round(f["exact"] * 20))}" w:lineRule="exact"'
+            elif f.get("atleast"):
+                sp += f' w:line="{int(round(f["atleast"] * 20))}" w:lineRule="atLeast"'
             elif f.get("line"):
                 sp += f' w:line="{int(round(f["line"] * 240))}" w:lineRule="auto"'
             x += f"<w:spacing{sp}/>"

@@ -54,6 +54,8 @@ def apply_spacing(bf, f):
     bf.setTextIndent(f.get("first", 0.0) * PX)
     if f.get("exact"):
         bf.setLineHeight(f["exact"] * PX, QTextBlockFormat.FixedHeight.value)
+    elif f.get("atleast"):
+        bf.setLineHeight(f["atleast"] * PX, QTextBlockFormat.MinimumHeight.value)
     elif f.get("line") and abs(f["line"] - 1.0) > 0.01:
         bf.setLineHeight(f["line"] * 100, QTextBlockFormat.ProportionalHeight.value)
     else:
@@ -70,6 +72,8 @@ def spacing_of(bf):
     t = bf.lineHeightType()
     if t == QTextBlockFormat.FixedHeight.value:
         f["exact"] = round(bf.lineHeight() / PX, 1)
+    elif t == QTextBlockFormat.MinimumHeight.value:
+        f["atleast"] = round(bf.lineHeight() / PX, 1)
     elif t == QTextBlockFormat.ProportionalHeight.value and bf.lineHeight() > 0:
         f["line"] = round(bf.lineHeight() / 100, 2)
     return f
@@ -157,7 +161,7 @@ class _To:
         elif b.kind == "quote":
             bf.setLeftMargin(32)
             bf.setProperty(KIND, "quote")
-        if b.kind in ("p", "quote") and b.fmt and any(k in b.fmt for k in ("before", "after", "line", "exact", "left", "right", "first")):
+        if b.kind in ("p", "quote") and b.fmt and any(k in b.fmt for k in ("before", "after", "line", "exact", "atleast", "left", "right", "first")):
             apply_spacing(bf, b.fmt)
         refs = {k: b.fmt[k] for k in REF_KEYS if b.fmt and k in b.fmt}
         if refs:

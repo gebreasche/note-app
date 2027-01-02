@@ -482,8 +482,12 @@ class Actions:
         first, left, right = self.indent_state()
         _l, _r, before, after = self.para_spacing_state()
         bf = self.cur.blockFormat()
-        line = bf.lineHeight() / 100 if bf.lineHeightType() == QTextBlockFormat.LineHeightTypes.ProportionalHeight.value and bf.lineHeight() else 1.0
-        return {"align": self.state()["align"], "first": first, "left": left, "right": right, "before": before, "after": after, "line": line}
+        t = bf.lineHeightType()
+        line = bf.lineHeight() / 100 if t == QTextBlockFormat.LineHeightTypes.ProportionalHeight.value and bf.lineHeight() else 1.0
+        kind = {QTextBlockFormat.LineHeightTypes.MinimumHeight.value: "atleast", QTextBlockFormat.LineHeightTypes.FixedHeight.value: "exact"}.get(t, "multiple")
+        pt = round(bf.lineHeight() * 72 / 96, 1) if kind != "multiple" else 12.0
+        return {"align": self.state()["align"], "first": first, "left": left, "right": right, "before": before, "after": after, "line": line,
+                "line_kind": kind, "line_pt": pt, "tabs": [tuple(t) for t in ref_fmt_of(bf).get("tabs", [])]}
 
     def _font_dialog(self):
         from .word_dialogs import FontDialog
@@ -522,8 +526,23 @@ class Actions:
             bf.setTextIndent(v["first"] * CM_PX)
             bf.setTopMargin(v["before"] * 96 / 72)
             bf.setBottomMargin(v["after"] * 96 / 72)
-            bf.setLineHeight(v["line"] * 100, QTextBlockFormat.LineHeightTypes.ProportionalHeight.value)
+            if v["line_kind"] == "multiple":
+                bf.setLineHeight(v["line"] * 100, QTextBlockFormat.LineHeightTypes.ProportionalHeight.value)
+            else:
+                kind = QTextBlockFormat.LineHeightTypes.MinimumHeight if v["line_kind"] == "atleast" else QTextBlockFormat.LineHeightTypes.FixedHeight
+                bf.setLineHeight(v["line_pt"] * 96 / 72, kind.value)
             bf.setProperty(SPACED, True)
+            d = ref_fmt_of(bf)
+            if v["tabs"]:
+                d["tabs"] = [list(t) for t in v["tabs"]]
+                bf.setTabPositions([tab_stop(t) for t in v["tabs"]])
+            else:
+                d.pop("tabs", None)
+                bf.setTabPositions([])
+            if d:
+                bf.setProperty(REFFMT, json.dumps(d))
+            elif bf.hasProperty(REFFMT):
+                bf.clearProperty(REFFMT)
         self._paras(f)
 
     def cmd_dialog(self, name):
