@@ -42,7 +42,7 @@ LINE_SEP = "\u2028"
 OBJ = "\ufffc"
 BREAK_TEXT = "──────  page break  ──────"
 SECT_TEXT = {"next": "──────  section break (next page)  ──────", "even": "──────  section break (even page)  ──────",
-             "odd": "──────  section break (odd page)  ──────", "continuous": "──────  section break (continuous)  ──────"}
+             "odd": "──────  section break (odd page)  ──────", "column": "──────  column break  ──────", "continuous": "──────  section break (continuous)  ──────"}
 
 
 def apply_spacing(bf, f):

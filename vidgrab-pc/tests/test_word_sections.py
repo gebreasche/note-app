@@ -9,9 +9,10 @@ def page(app):
     return p
 
 
-def build(p, kind):
+def build(p, kind, cols=1):
     c = p.canvas
     c.clear()
+    c.set_columns(cols)
     c.cur.insertText("First section")
     c.do("break", kind)
     c.cur.insertText("Second section")
@@ -36,3 +37,15 @@ def test_section_kind_survives_docx(app, tmp_path):
         docwrite.write_docx(c.to_model("t"), str(f))
         back = docread.read_document(str(f))
         assert any(getattr(b, "sect", "") == kind for b in back.blocks)
+
+
+def test_column_break(app, tmp_path):
+    from vidgrab import docread, docwrite
+    p = page(app)
+    c = build(p, "column", 2)
+    assert c.npages() == 1 and len(c.starts()) == 2         # the second section starts in the second column of the same page
+    f = tmp_path / "col.docx"
+    docwrite.write_docx(c.to_model("t"), str(f))
+    back = docread.read_document(str(f))
+    assert any(getattr(b, "sect", "") == "column" for b in back.blocks)
+    assert build(p, "column").npages() == 2                  # in a single column it acts as a page break

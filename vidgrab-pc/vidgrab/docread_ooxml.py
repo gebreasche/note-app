@@ -319,7 +319,7 @@ class _Docx:
                     elif x.tag in (W + "tab", W + "ptab"):
                         text.append("\t")
                     elif x.tag in (W + "br", W + "cr"):
-                        if x.get(W + "type") == "page":
+                        if x.get(W + "type") == "page" or (x.get(W + "type") == "column" and self.sect):
                             flush()
                             blocks.append("PAGEBREAK:" + self.sect if self.sect else "PAGEBREAK")
                         else:

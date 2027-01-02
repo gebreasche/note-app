@@ -110,7 +110,7 @@ def page_starts(doc, content_h, notes=None, cols=1):
     for top, bottom, before, after, nh in items:
         add = nh + (NOTE_GAP if nh and not reserve else 0.0)
         if top > start and (pending or before or bottom - start + reserve + add > content_h + 0.5):
-            if (pending or before) and cols > 1:           # a page break leaves the other columns of this page empty
+            if (before or (pending and pending != "column")) and cols > 1:           # a page break leaves the other columns of this page empty
                 breaks.extend([top] * ((-(len(breaks) + 1)) % cols))
             elif pending in ("even", "odd") and (len(breaks) + 2) % 2 != (0 if pending == "even" else 1):
                 breaks.append(top)                          # a blank page, so the section starts on an even / odd page

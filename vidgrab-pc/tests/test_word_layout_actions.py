@@ -1,3 +1,4 @@
+from PySide6.QtGui import QTextFormat
 from test_editor import app  # noqa: F401
 from PySide6.QtTest import QTest
 
@@ -63,8 +64,8 @@ def test_breaks_and_unbuilt_ones(app):
     assert c.ncols() == 2
     p.command.emit("columns", "left")                 # unequal columns are not built
     assert c.ncols() == 2
-    p.command.emit("break", "column")
-    assert "Column break" in p._flash.text()
+    p.command.emit("break", "column")                 # now a real column break
+    assert any(c.doc.findBlockByNumber(i).blockFormat().hasProperty(QTextFormat.UserProperty + 44) for i in range(c.doc.blockCount()))
 
 
 def test_page_setup_dialog_values_and_names(app):
