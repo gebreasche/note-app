@@ -110,6 +110,7 @@ class Image:
 class Rule:
     """A page / slide / chapter divider."""
     page: bool = True
+    sect: str = ""                      # a section break: "next" | "even" | "odd" | "continuous" (a plain page break when empty)
 
 
 @dataclass

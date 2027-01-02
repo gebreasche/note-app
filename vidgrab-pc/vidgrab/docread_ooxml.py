@@ -93,6 +93,7 @@ class _Docx:
         self.fstack = []                       # complex fields being read: {"instr", "stage"}
         self.simple = ""                       # the instruction of the fldSimple being read
         self.cite = ""
+        self.sect = ""
         self.xe = ""
         self.cc = ""
         self.rev = ""
@@ -320,7 +321,7 @@ class _Docx:
                     elif x.tag in (W + "br", W + "cr"):
                         if x.get(W + "type") == "page":
                             flush()
-                            blocks.append("PAGEBREAK")
+                            blocks.append("PAGEBREAK:" + self.sect if self.sect else "PAGEBREAK")
                         else:
                             text.append("\n")
                     elif x.tag == W + "noBreakHyphen":
@@ -362,7 +363,12 @@ class _Docx:
                     self.xe = val[5:]
                 elif val.startswith("vgcc:"):
                     self.cc = val[5:]
+                elif val.startswith("vgsect:"):
+                    self.sect = val[7:]
+                    if self.sect == "continuous":
+                        blocks.append("PAGEBREAK:continuous")
                 self.inline(ch, runs, blocks, link)
+                self.sect = "" if val.startswith("vgsect:") else self.sect
                 self.cite, self.xe, self.cc = prev, prev_xe, prev_cc
             elif t in (W + "ins", W + "del") and KEEP_REVISIONS:
                 prev, self.rev = self.rev, f"{'ins' if t == W + 'ins' else 'del'}|{ch.get(W + 'author') or ''}|{ch.get(W + 'date') or ''}"
@@ -424,7 +430,7 @@ class _Docx:
         elif text or not extra:
             out.append(Para(runs, "p", 1, False, align, fmt={**self.para_fmt(ppr), **extra_fmt}))
         for e in extra:
-            out.append(Rule(True) if e == "PAGEBREAK" else e)
+            out.append(Rule(True, e[10:]) if isinstance(e, str) and e.startswith("PAGEBREAK:") else Rule(True) if e == "PAGEBREAK" else e)
 
     def _style_name(self, ppr):
         e = ppr.find(W + "pStyle") if ppr is not None else None

@@ -13,7 +13,7 @@ from PySide6.QtGui import (QAbstractTextDocumentLayout, QColor, QFont, QGuiAppli
                            QTextOption)
 from PySide6.QtWidgets import QApplication, QScrollArea
 
-from .editor_bridge import KIND
+from .editor_bridge import KIND, SECT
 from .word_actions import Actions
 from .word_insert_actions import InsertActions
 from .word_layout_actions import LayoutActions
@@ -77,7 +77,8 @@ def page_starts(doc, content_h, notes=None, cols=1):
         bf = block.blockFormat()
         is_break = bf.property(KIND) == "pagebreak"          # the marker stays at the foot of its page; what follows starts the next
         force_before = bool(bf.pageBreakPolicy() & QTextFormat.PageBreak_AlwaysBefore) and not is_break
-        force_after = is_break
+        sect = (bf.property(SECT) if bf.hasProperty(SECT) else "") or "next"
+        force_after = sect if is_break and sect != "continuous" else ""      # "next" | "even" | "odd": how the following page starts
         cur = QTextCursor(block)
         table = cur.currentTable()
         if table is not None:
@@ -96,7 +97,7 @@ def page_starts(doc, content_h, notes=None, cols=1):
                     top = r.top() + ln.y()
                     a = block.position() + ln.textStart()
                     nh = sum(notes[q] for q in npos if a <= q < a + max(1, ln.textLength())) if npos else 0.0
-                    items.append([top, top + ln.height(), force_before and i == 0, force_after and i == lay.lineCount() - 1, nh])
+                    items.append([top, top + ln.height(), force_before and i == 0, force_after if i == lay.lineCount() - 1 else "", nh])
                 else:
                     items.append([r.top(), r.bottom(), force_before, force_after, 0.0])
         block = block.next()
@@ -111,6 +112,8 @@ def page_starts(doc, content_h, notes=None, cols=1):
         if top > start and (pending or before or bottom - start + reserve + add > content_h + 0.5):
             if (pending or before) and cols > 1:           # a page break leaves the other columns of this page empty
                 breaks.extend([top] * ((-(len(breaks) + 1)) % cols))
+            elif pending in ("even", "odd") and (len(breaks) + 2) % 2 != (0 if pending == "even" else 1):
+                breaks.append(top)                          # a blank page, so the section starts on an even / odd page
             breaks.append(top)
             start, reserve = top, 0.0
             add = nh + (NOTE_GAP if nh else 0.0)

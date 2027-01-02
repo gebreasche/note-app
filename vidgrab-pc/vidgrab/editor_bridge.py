@@ -20,6 +20,7 @@ FOOT = QTextFormat.UserProperty + 10         # char properties of a footnote/end
 FEND = QTextFormat.UserProperty + 11         # ... whether it is an endnote,
 FIELD = QTextFormat.UserProperty + 12        # a field ("SEQ Figure", "REF name \\h", "PAGEREF name \\h"),
 CITE = QTextFormat.UserProperty + 13         # and the source a citation refers to
+SECT = QTextFormat.UserProperty + 44           # block property on a page-break marker: the kind of section break
 CC = QTextFormat.UserProperty + 43             # char property: a content control
 XE = QTextFormat.UserProperty + 42             # char property: an index / authorities mark
 FX = QTextFormat.UserProperty + 41             # char property: text effects ("outline,shadow")
@@ -40,6 +41,8 @@ BODY_PT = 12
 LINE_SEP = "\u2028"
 OBJ = "\ufffc"
 BREAK_TEXT = "──────  page break  ──────"
+SECT_TEXT = {"next": "──────  section break (next page)  ──────", "even": "──────  section break (even page)  ──────",
+             "odd": "──────  section break (odd page)  ──────", "continuous": "──────  section break (continuous)  ──────"}
 
 
 def apply_spacing(bf, f):
@@ -252,7 +255,7 @@ class _To:
                 first = False
             elif isinstance(b, Rule):
                 if b.page:
-                    self.page_break(cur, first)
+                    self.page_break(cur, first, b.sect)
                 else:
                     bf = QTextBlockFormat()
                     bf.setProperty(QTextFormat.BlockTrailingHorizontalRulerWidth, QTextLength(QTextLength.PercentageLength, 100))
@@ -262,10 +265,12 @@ class _To:
                         cur.insertBlock(bf, QTextCharFormat())
                     first = False
 
-    def page_break(self, cur, first):
+    def page_break(self, cur, first, sect=""):
         bf = QTextBlockFormat()
         bf.setAlignment(Qt.AlignHCenter)
         bf.setProperty(KIND, "pagebreak")
+        if sect:
+            bf.setProperty(SECT, sect)
         bf.setPageBreakPolicy(QTextFormat.PageBreak_AlwaysBefore)
         cf = QTextCharFormat()
         cf.setForeground(QColor("#9aa5a0"))
@@ -274,7 +279,7 @@ class _To:
             cur.setBlockFormat(bf)
         else:
             cur.insertBlock(bf, cf)
-        cur.insertText(BREAK_TEXT, cf)
+        cur.insertText(SECT_TEXT.get(sect, BREAK_TEXT), cf)
 
     def image_fmt(self, im):
         self.n += 1
@@ -389,12 +394,12 @@ def insert_image(qdoc, images, cur, im, max_width=600):
     cur.insertImage(to.image_fmt(im))
 
 
-def insert_page_break(qdoc, cur):
+def insert_page_break(qdoc, cur, sect=""):
     to = _To(qdoc)
     cur.beginEditBlock()
     if cur.block().text():
         cur.insertBlock(QTextBlockFormat(), QTextCharFormat())
-    to.page_break(cur, True)
+    to.page_break(cur, True, sect)
     cur.insertBlock(QTextBlockFormat(), QTextCharFormat())
     cur.endEditBlock()
 
@@ -664,7 +669,7 @@ def _para_of(block, images, out, list_cache):
     bf = block.blockFormat()
     kind_prop = bf.property(KIND) if bf.hasProperty(KIND) else ""
     if kind_prop == "pagebreak":
-        out.append(Rule(True))
+        out.append(Rule(True, bf.property(SECT) if bf.hasProperty(SECT) else ""))
         return
     if bf.hasProperty(QTextFormat.BlockTrailingHorizontalRulerWidth):
         out.append(Rule(False))

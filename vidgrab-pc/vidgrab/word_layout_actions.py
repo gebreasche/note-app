@@ -163,11 +163,14 @@ class LayoutActions:
             self.set_columns(n.value(), gap.value() / 2.54 * 72, line.isChecked())
 
     def cmd_break(self, kind):
-        if kind in ("page", "next"):
+        if kind == "page":
             self.cmd_page_break()
+        elif kind in ("next", "even", "odd", "continuous"):
+            from .editor_bridge import insert_page_break
+            self._leave_table()
+            insert_page_break(self.doc, self.cur, kind)
         else:
-            self.unhandled.emit("break", {"column": "Column break", "wrap": "Text wrapping break", "continuous": "Continuous section break",
-                                          "even": "Even page section break", "odd": "Odd page section break"}.get(kind, kind))
+            self.unhandled.emit("break", {"column": "Column break", "wrap": "Text wrapping break"}.get(kind, kind))
 
     def para_spacing_state(self):
         """(left, right, before, after) of the paragraph at the caret: indents in cm, spacing in points."""

@@ -459,6 +459,9 @@ class _DocxBuilder:
                 out.append(self.table(b, in_cell, nxt))
             elif isinstance(b, Image):
                 out.append(self.image(b))
+            elif isinstance(b, Rule) and b.sect and b.page and not in_cell:
+                br = '' if b.sect == "continuous" else '<w:r><w:br w:type="page"/></w:r>'
+                out.append(f'<w:p><w:sdt><w:sdtPr><w:tag w:val="vgsect:{b.sect}"/></w:sdtPr><w:sdtContent>{br or "<w:r><w:t></w:t></w:r>"}</w:sdtContent></w:sdt></w:p>')
             elif isinstance(b, Rule):
                 out.append('<w:p><w:r><w:br w:type="page"/></w:r></w:p>' if b.page and not in_cell else
                            '<w:p><w:pPr><w:pBdr><w:bottom w:val="single" w:sz="6" w:space="1" w:color="999999"/></w:pBdr></w:pPr></w:p>')
