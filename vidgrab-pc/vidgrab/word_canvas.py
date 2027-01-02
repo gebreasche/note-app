@@ -14,6 +14,7 @@ from PySide6.QtGui import (QAbstractTextDocumentLayout, QColor, QFont, QGuiAppli
 from PySide6.QtWidgets import QApplication, QScrollArea
 
 from .editor_bridge import KIND, SECT
+from .word_insert_extra import InsertExtras
 from .word_actions import Actions
 from .word_insert_actions import InsertActions
 from .word_layout_actions import LayoutActions
@@ -122,7 +123,7 @@ def page_starts(doc, content_h, notes=None, cols=1):
     return breaks
 
 
-class DocCanvas(InkActions, DeveloperActions, PdfActions, MailingsActions, ReferencesActions, DesignActions, ReviewActions, LayoutActions, InsertActions, Actions, PageCanvas):
+class DocCanvas(InsertExtras, InkActions, DeveloperActions, PdfActions, MailingsActions, ReferencesActions, DesignActions, ReviewActions, LayoutActions, InsertActions, Actions, PageCanvas):
     """PageCanvas with real text on it."""
     format_changed = Signal()                    # the cursor moved or the formatting under it changed
     text_changed = Signal()                      # the text itself changed
