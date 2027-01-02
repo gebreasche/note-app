@@ -584,10 +584,12 @@ class WordEditorPage(QWidget):
     page_changed = Signal(int)
     view_changed = Signal(str)                     # print | read | web | focus (the View tab follows it)
     command = Signal(str, object)                  # (what the ribbon asked for, its value) — the text engine listens
+    name_changed = Signal(str)                     # the document's name, for the tab of the Editor's document bar
 
     def __init__(self, win=None):
         super().__init__()
         self.win = win
+        self.host = None                             # the tab bar that holds this editor, when it has one
         self.setObjectName("wf")
         self.setStyleSheet(style())
         self.doc_name = "Document1"
@@ -1170,6 +1172,7 @@ class WordEditorPage(QWidget):
     def set_document_name(self, name):
         self.doc_name = name or "Document1"
         self.title_lbl.setText(f"{self.doc_name} - Editor")
+        self.name_changed.emit(self.doc_name)
 
     def add_files(self, paths):
         self.files.add_files(paths)

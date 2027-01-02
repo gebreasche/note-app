@@ -36,6 +36,7 @@ class FileOps(QObject):
         self.path = ""
         self.choice = None
         self.busy = False
+        self.opening = False
         self.sid = uuid.uuid4().hex[:10]
         self.recent_mem = []
         self._auto_rev = -1
@@ -99,6 +100,10 @@ class FileOps(QObject):
         return True
 
     def new(self, force=False):
+        host = getattr(self.page, "host", None)
+        if host is not None and not force:
+            host.new_tab()                      # a new document opens in its own tab
+            return True
         if not force and not self.ask_discard():
             return False
         self.canvas.clear()
@@ -107,18 +112,33 @@ class FileOps(QObject):
         return True
 
     def open_dialog(self):
+        host = getattr(self.page, "host", None)
+        if host is not None:
+            host.open_dialog()
+            return
         f, _ = QFileDialog.getOpenFileName(self.page, "Open a document", "", BOOK_FILTER)
         if f:
             self.open_path(f)
 
     def add_files(self, paths):
-        if paths:
+        host = getattr(self.page, "host", None)
+        if host is not None:
+            host.open_paths(paths)
+        elif paths:
             self.open_path(paths[0])
 
     def open_path(self, path):
+        host = getattr(self.page, "host", None)
+        if host is not None:
+            host.open_paths([path])
+        else:
+            self.open_path_here(path)
+
+    def open_path_here(self, path):
         if not self.ask_discard():
             return
         self.flash("Opening…")
+        self.opening = True
 
         def read():
             from . import docread, docread_ooxml
@@ -128,9 +148,13 @@ class FileOps(QObject):
             finally:
                 docread_ooxml.KEEP_REVISIONS = False
 
-        run_bg(read, lambda d: self._opened(path, d), lambda e: self.flash("⚠ " + e))
+        def failed(e):
+            self.opening = False
+            self.flash("⚠ " + e)
+        run_bg(read, lambda d: self._opened(path, d), failed)
 
     def _opened(self, path, doc):
+        self.opening = False
         self.canvas.set_model(doc)
         self._reset(path)
         if path and self.persist():

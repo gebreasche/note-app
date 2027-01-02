@@ -28,7 +28,7 @@ READER_EXTS = NATIVE_EXTS | CONVERT_EXTS
 from .reader_gui import ReaderPage
 from .store_gui import StorePage
 from .tools_gui import ToolsPage
-from .word_frame import WordEditorPage
+from .word_tabs import WordEditorHost
 from .widgets import ElidedLabel, fmt_size, fmt_time, load_thumb, open_path, reveal, run_bg
 
 SITES = [
@@ -533,7 +533,7 @@ class MainWindow(QMainWindow):
         self.tabs.addTab(self.tools, "🛠   Tools")
         self.reader = ReaderPage(self)
         self.tabs.addTab(self.reader, "📖   Reader")
-        self.word = WordEditorPage(self)
+        self.word = WordEditorHost(self)
         self.tabs.addTab(self.word, "✍   Editor")
         QTimer.singleShot(4000, self.tools.pages["sync"].auto_start)
         self._build_settings_tab()
@@ -967,6 +967,9 @@ class MainWindow(QMainWindow):
 
     def dropEvent(self, e):  # noqa: N802
         files = [u.toLocalFile() for u in e.mimeData().urls() if u.isLocalFile()]
+        if files and self.tabs.stack.currentWidget() is self.word:
+            self.word.open_paths([f for f in files if os.path.isfile(f)])
+            return
         if files:
             from .tools_gui import local_media
             if local_media(files):
@@ -1042,6 +1045,14 @@ class MainWindow(QMainWindow):
                 row.update_from(it)
 
     def closeEvent(self, e):  # noqa: N802
+        left = self.word.unsaved()
+        if left:
+            self.tabs.setCurrentIndex(self.tabs.stack.indexOf(self.word))
+            names = ", ".join((p.files.path and os.path.basename(p.files.path)) or p.doc_name for p in left)
+            r = QMessageBox.question(self, "Unsaved documents", f"These Editor documents have unsaved changes: {names}. Quit without saving?")
+            if r != QMessageBox.Yes:
+                e.ignore()
+                return
         ed = self.tools.pages.get("editor")
         if ed is not None and ed.has_unsaved():
             self.tabs.setCurrentIndex(self.TOOLS_INDEX)
