@@ -80,3 +80,34 @@ def test_applied_and_saved(app, tmp_path):
     back = docread.read_document(str(f))
     para = next(b for b in back.blocks if getattr(b, "text", "").startswith("a"))
     assert para.fmt.get("atleast") == 24.0 and para.fmt["tabs"][0] == (113.4, "right", "dot")
+
+
+def test_leader_is_painted(app):
+    import json
+    from PySide6.QtGui import QImage, QPainter, QColor
+    from PySide6.QtGui import QTextCharFormat  # noqa: F401
+    from vidgrab.editor_bridge import REFFMT, tab_stop
+    p = page(app)
+    c = p.canvas
+    c.clear()
+    c.cur.insertText("Chapter\t7")
+
+    def cnt():
+        img = QImage(800, 1200, QImage.Format_RGB32)
+        img.fill(QColor("white"))
+        q = QPainter(img)
+        c.draw_text(q, 0, 0, 0, 1.0, True)
+        q.end()
+        dark = 0
+        for yy in range(0, 200):
+            for xx in range(60, 500):
+                if img.pixelColor(xx, yy).red() < 100:
+                    dark += 1
+        return dark
+    before = cnt()
+    bf = c.cur.blockFormat()
+    bf.setProperty(REFFMT, json.dumps({"tabs": [[300.0, "right", "dot"]]}))
+    bf.setTabPositions([tab_stop((300.0, "right", "dot"))])
+    c.cur.setBlockFormat(bf)
+    c._fit()
+    assert cnt() > before + 20

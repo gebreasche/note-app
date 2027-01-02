@@ -417,6 +417,7 @@ class DocCanvas(InkActions, DeveloperActions, PdfActions, MailingsActions, Refer
         for rc in self.cc_boxes(lo, hi):
             p.fillRect(rc.adjusted(-1, 0, 1, 0), QColor(120, 170, 150, 45 if not getattr(self, "design_mode", False) else 90))
         lay.draw(p, ctx)
+        self._leader_pass(p, lo, hi)
         for top, bot, lm, rm, bdr, shade in deco:
             if not bdr or bot < lo or top > hi:
                 continue
@@ -464,6 +465,55 @@ class DocCanvas(InkActions, DeveloperActions, PdfActions, MailingsActions, Refer
             self.doc.documentLayout().documentSize()
             self._deco = collect_deco(self.doc)
         return self._deco
+
+    def _leader_pass(self, p, lo, hi):
+        """Dots, hyphens or a line in the gap before a tab that lands on a tab stop with a leader."""
+        from .editor_bridge import REFFMT, ref_fmt_of
+        lay = self.doc.documentLayout()
+        blk = self.doc.findBlock(max(0, lay.hitTest(QPointF(0, lo), Qt.FuzzyHit)))
+        while blk.isValid():
+            r = lay.blockBoundingRect(blk)
+            if r.top() > hi:
+                break
+            bf = blk.blockFormat()
+            if r.bottom() >= lo and bf.hasProperty(REFFMT) and "\t" in blk.text():
+                stops = [(float(t[0]) * PX_PER_PT, t[2]) for t in ref_fmt_of(bf).get("tabs", []) if len(t) > 2]
+                if any(s[1] for s in stops):
+                    text = blk.text()
+                    for i, ch in enumerate(text):
+                        if ch != "\t":
+                            continue
+                        a = self.cursor_rect(self._cur_at(blk.position() + i))
+                        b = self.cursor_rect(self._cur_at(blk.position() + i + 1))
+                        if abs(a.top() - b.top()) > 2 or b.left() - a.left() < 10 or not (lo <= a.top() < hi):
+                            continue
+                        near = min(stops, key=lambda s: abs(s[0] + bf.leftMargin() - b.left()))
+                        if not near[1]:
+                            continue
+                        y = a.top() + a.height() * 0.78
+                        x0, x1 = a.left() + 3, b.left() - 3
+                        p.save()
+                        pen = QPen(QColor("#000000"))
+                        pen.setWidthF(1.0)
+                        if near[1] == "underscore":
+                            p.setPen(pen)
+                            p.drawLine(QPointF(x0, y + 1), QPointF(x1, y + 1))
+                        elif near[1] == "hyphen":
+                            p.setPen(pen)
+                            xx = x0
+                            while xx + 4 <= x1:
+                                p.drawLine(QPointF(xx, y - 2), QPointF(xx + 4, y - 2))
+                                xx += 7
+                        else:
+                            pen.setWidthF(1.4)
+                            pen.setCapStyle(Qt.RoundCap)
+                            p.setPen(pen)
+                            xx = x0 + 1
+                            while xx <= x1:
+                                p.drawPoint(QPointF(xx, y))
+                                xx += 4.5
+                        p.restore()
+            blk = blk.next()
 
     def _shadow_pass(self, p, lo, hi):
         """Text with the Shadow effect gets a grey copy drawn just behind it."""
